@@ -15,6 +15,7 @@
 #include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
 #include "build/build_config.h"
+#include "components/anttp/buildflags.h"
 #include "components/policy/core/browser/browser_policy_connector.h"
 #include "components/policy/core/common/policy_service.h"
 
@@ -122,6 +123,13 @@ class ChromeBrowserPolicyConnector : public BrowserPolicyConnector {
     return command_line_provider_;
   }
 
+#if BUILDFLAG(ENABLE_ANTTP)
+  // anttp's lowest-priority policy defaults, or nullptr if they are off.
+  ConfigurationPolicyProvider* anttp_policy_provider() {
+    return anttp_provider_;
+  }
+#endif  // BUILDFLAG(ENABLE_ANTTP)
+
   // Set ProxyPolicyProvider for testing, caller needs to init and shutdown the
   // provider.
   void SetProxyPolicyProviderForTesting(
@@ -205,6 +213,11 @@ class ChromeBrowserPolicyConnector : public BrowserPolicyConnector {
 
   // Owned by base class.
   raw_ptr<ConfigurationPolicyProvider> command_line_provider_ = nullptr;
+
+#if BUILDFLAG(ENABLE_ANTTP)
+  // Owned by base class.
+  raw_ptr<ConfigurationPolicyProvider> anttp_provider_ = nullptr;
+#endif  // BUILDFLAG(ENABLE_ANTTP)
 
   raw_ptr<ConfigurationPolicyProvider> local_test_provider_for_testing_ =
       nullptr;

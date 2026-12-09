@@ -17,6 +17,10 @@ inline constexpr char kDefaultProxyServer[] = "localhost:18888";
 // Skips every default that anttp would otherwise add to the command line.
 inline constexpr char kDisableAnttpDefaultsSwitch[] = "disable-anttp-defaults";
 
+// Keeps omnibox search on. By default anttp turns the default search provider
+// off, so typed input opens as a host instead of a search.
+inline constexpr char kEnableAnttpSearchSwitch[] = "enable-anttp-search";
+
 }  // namespace anttp
 
 #endif  // COMPONENTS_ANTTP_COMMON_ANTTP_CONSTANTS_H_

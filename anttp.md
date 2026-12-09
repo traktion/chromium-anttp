@@ -28,16 +28,19 @@ components/anttp/
 ├── DEPS
 ├── README.md
 ├── common/                  used by browser and renderer processes
-│   ├── anttp_constants.h    "anttp", "localhost:18888", --disable-anttp-defaults
+│   ├── anttp_constants.h    "anttp", "localhost:18888", --disable-anttp-defaults,
+│   │                        --enable-anttp-search
 │   ├── anttp_url.{h,cc}     anttp <-> http URL / origin / site-for-cookies mapping
 │   ├── anttp_schemes.{h,cc} scheme registration (url, content, cookies)
 │   ├── anttp_switches.{h,cc} default command-line switches
-│   └── *_unittest.cc        12 unit tests
+│   └── *_unittest.cc        13 unit tests
 ├── browser/                 browser process only
 │   ├── anttp_url_loader_factory.{h,cc}   anttp -> http transport + redirects
 │   ├── anttp_redirect_interceptor.{h,cc} http(s) -> anttp navigation redirect
 │   ├── anttp_content_browser.{h,cc}      glue for ContentBrowserClient hooks
 │   └── anttp_prefs.{h,cc}                profile pref default overrides
+├── policy/
+│   └── anttp_policy_provider.{h,cc}  lowest-priority policy defaults (no omnibox search)
 └── renderer/
     └── anttp_renderer.{h,cc}  Blink scheme registration (fetch, SW, referrer)
 ```
@@ -56,8 +59,12 @@ All the hook calls are wrapped in `#if BUILDFLAG(ENABLE_ANTTP)`.
 | `chrome/browser/prefs/browser_prefs.cc` | `anttp::OverrideProfilePrefDefaults()` at the end of `RegisterProfilePrefs()` |
 | `chrome/renderer/chrome_content_renderer_client.cc` | `anttp::RegisterRendererSchemes()` at the start of `RenderThreadStarted()` |
 | `chrome/browser/ui/startup/bad_flags_prompt.cc` | Skips the "unsupported command-line flag" warning for anttp's own default `--host-resolver-rules` value (`anttp::IsDefaultSwitchValue()`) |
+| `chrome/browser/policy/chrome_browser_policy_connector.{h,cc}` | `anttp::CreatePolicyProvider()` is added last in `CreatePolicyProviders()` (lowest priority), kept in `anttp_provider_` and exposed through `anttp_policy_provider()`. Not counted by `HasMachineLevelPolicies()` |
+| `chrome/browser/policy/profile_policy_connector.cc` | `Init()` adds `connector->anttp_policy_provider()` to the profile's providers, because the default search pref is a profile pref |
+| `components/omnibox/browser/autocomplete_input.cc` | Typed hosts with labels over 63 characters are classed as URLs (not search queries) when the `RejectNonCompliantHttpHosts` net feature is disabled, as anttp does. Other host rules still apply. No anttp dependency; upstream behaviour is unchanged because the feature is on by default |
 | `net/cookies/cookie_monster.{h,cc}` | New `static AddDefaultCookieableScheme()`. The default cookieable scheme list (http, https, ws, wss) was hard-coded and is now a `base::NoDestructor` vector that can be extended |
-| `chrome/BUILD.gn`, `chrome/app/BUILD.gn`, `chrome/browser/BUILD.gn`, `chrome/browser/profiles/BUILD.gn`, `chrome/browser/prefs/BUILD.gn`, `chrome/browser/ui/startup/BUILD.gn`, `chrome/common/BUILD.gn`, `chrome/renderer/BUILD.gn`, `components/BUILD.gn` | deps on `//components/anttp/...` |
+| `chrome/BUILD.gn`, `chrome/app/BUILD.gn`, `chrome/browser/BUILD.gn`, `chrome/browser/profiles/BUILD.gn`, `chrome/browser/prefs/BUILD.gn`, `chrome/browser/ui/startup/BUILD.gn`, `chrome/browser/policy/BUILD.gn`, `chrome/common/BUILD.gn`, `chrome/renderer/BUILD.gn`, `components/BUILD.gn` | deps on `//components/anttp/...` |
+| `chrome/test/BUILD.gn` | adds `anttp_omnibox_browsertest.cc` to `browser_tests` when `enable_anttp` is set |
 
 Total: 44 files, about 1,600 lines added, most of them in `components/anttp/`.
 
@@ -84,6 +91,18 @@ Total: 44 files, about 1,600 lines added, most of them in `components/anttp/`.
   therefore injected as switches, which beat the OS proxy settings, and any
   switch the user passes wins. `--disable-anttp-defaults` turns all of them
   off.
+* **Omnibox search is off through a lowest-priority policy.** The default
+  search manager only honours "search disabled" when the pref is managed or
+  recommended, so a pref default can't do it. `AnttpPolicyProvider` supplies
+  `DefaultSearchProviderEnabled=false` at `POLICY_LEVEL_RECOMMENDED` with
+  `POLICY_SOURCE_ENTERPRISE_DEFAULT`. Real policy at either level wins, and a
+  user-chosen search engine in Settings wins over a recommended value. Typed
+  input then becomes a URL, and the redirect interceptor moves it to
+  `anttp://`. `--enable-anttp-search` or `--disable-anttp-defaults` keeps
+  search on. For bare Autonomi addresses (`<64-hex>/index.html`) to open, the
+  omnibox also accepts labels over 63 characters whenever
+  `RejectNonCompliantHttpHosts` is disabled; otherwise it would class them
+  as search queries and, with search off, open nothing.
 * **One swappable transport endpoint.** Only the network factory handed to
   `AnttpURLLoaderFactory::Create()` knows about the proxy hop. Embedding
   AntTP later means swapping that factory.
@@ -260,8 +279,15 @@ sequenceDiagram
 ## 5. Testing done
 
 * **Unit tests:** `anttp_unittests` (also part of `components_unittests`),
-  12/12 passing. They cover URL, origin and site-for-cookies mapping, and the
-  merging of default switches.
+  22/22 passing. They cover URL, origin and site-for-cookies mapping, the
+  merging of default switches, and the policy provider (its bundle, opt-out
+  switches, and that real mandatory or recommended policy wins).
+* **Browser tests:** `chrome/browser/anttp/anttp_omnibox_browsertest.cc`
+  (in `browser_tests` when `enable_anttp` is set): typed `example` and
+  `<64-hex>/index.html` end on `anttp://`, a user-chosen engine turns search
+  back on, and `--disable-anttp-defaults` / `--enable-anttp-search` keep
+  search. `AutocompleteInputTest.InputTypeWithLongLabels` covers the
+  omnibox long-label rule (in `components_unittests`).
 * **End-to-end (headless Chrome against a stand-in proxy):**
   * a 64-character host label loads; its origin is `anttp://…`, it is a
     secure context, and localStorage works
@@ -283,8 +309,8 @@ sequenceDiagram
 
 Tracked in GitHub issue #2 (and #3 for omnibox search).
 
-- [ ] **Omnibox search:** disable search by default via an anttp hook, so
-      typed input opens as a host (#3).
+- [x] **Omnibox search:** disable search by default via an anttp hook, so
+      typed input opens as a host (#3). Done with `AnttpPolicyProvider`.
 - [ ] **Omnibox:** make scheme-less input and suggestions default to
       `anttp://` instead of relying on the http(s) redirect.
 - [ ] **Spellcheck dictionary download:** stop the request to

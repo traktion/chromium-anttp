@@ -33,6 +33,7 @@
 #endif
 #include "chrome/browser/infobars/infobar_features.h"
 #include "chrome/browser/policy/chrome_browser_policy_connector.h"
+#include "components/anttp/buildflags.h"
 #include "components/infobars/content/content_infobar_manager.h"
 #include "components/infobars/core/infobar.h"
 #include "components/infobars/core/infobar_delegate.h"
@@ -542,6 +543,12 @@ void ProfilePolicyConnector::Init(
   if (configuration_policy_provider) {
     policy_providers_.push_back(configuration_policy_provider);
   }
+
+#if BUILDFLAG(ENABLE_ANTTP) && !BUILDFLAG(IS_CHROMEOS)
+  if (connector->anttp_policy_provider()) {
+    policy_providers_.push_back(connector->anttp_policy_provider());
+  }
+#endif  // BUILDFLAG(ENABLE_ANTTP) && !BUILDFLAG(IS_CHROMEOS)
 
 #if BUILDFLAG(IS_CHROMEOS)
   if (!user) {

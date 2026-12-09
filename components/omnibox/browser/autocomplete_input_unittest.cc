@@ -11,6 +11,7 @@
 
 #include "base/logging.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/test/scoped_feature_list.h"
 #include "base/test/task_environment.h"
 #include "build/build_config.h"
 #include "components/omnibox/browser/test_scheme_classifier.h"
@@ -18,6 +19,7 @@
 #include "components/search_engines/template_url.h"
 #include "components/search_engines/template_url_data.h"
 #include "components/search_engines/template_url_service.h"
+#include "net/base/features.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "third_party/metrics_proto/omnibox_event.pb.h"
 #include "third_party/metrics_proto/omnibox_input_type.pb.h"
@@ -238,6 +240,44 @@ TEST(AutocompleteInputTest, InputType) {
                             TestSchemeClassifier());
     input.set_prevent_inline_autocomplete(true);
     EXPECT_EQ(input_cases[i].type, input.type());
+  }
+}
+
+// Labels over 63 characters are a search unless the HTTP stack accepts them
+// (RejectNonCompliantHttpHosts disabled); other host rules still apply.
+TEST(AutocompleteInputTest, InputTypeWithLongLabels) {
+  const std::u16string long_label(64, u'a');
+  struct Case {
+    std::u16string input;
+    metrics::OmniboxInputType rejected;
+    metrics::OmniboxInputType accepted;
+  };
+  const auto cases = std::to_array<Case>({
+      {long_label + u"/index.html", metrics::OmniboxInputType::QUERY,
+       metrics::OmniboxInputType::URL},
+      {u"sub." + long_label + u"/index.html", metrics::OmniboxInputType::QUERY,
+       metrics::OmniboxInputType::URL},
+      {long_label + u".com", metrics::OmniboxInputType::UNKNOWN,
+       metrics::OmniboxInputType::URL},
+      // Still not a host: invalid character or a space.
+      {u"a!" + long_label + u"/index.html", metrics::OmniboxInputType::QUERY,
+       metrics::OmniboxInputType::QUERY},
+      {u"foo " + long_label, metrics::OmniboxInputType::QUERY,
+       metrics::OmniboxInputType::QUERY},
+  });
+
+  for (bool reject : {true, false}) {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitWithFeatureState(
+        net::features::kRejectNonCompliantHttpHosts, reject);
+    for (const Case& test_case : cases) {
+      SCOPED_TRACE(test_case.input);
+      SCOPED_TRACE(reject);
+      AutocompleteInput input(test_case.input,
+                              metrics::OmniboxEventProto::OTHER,
+                              TestSchemeClassifier());
+      EXPECT_EQ(reject ? test_case.rejected : test_case.accepted, input.type());
+    }
   }
 }
 

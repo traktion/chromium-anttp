@@ -34,6 +34,22 @@ AntTP proxy (by default `localhost:18888`), which serves Autonomi content.
   Profile pref defaults (`browser/anttp_prefs.cc`) also change; a user's own
   setting still wins: preloading (preconnect, prefetch, DNS prefetch) is off.
 
+* **Omnibox input opens as a host, not a search.** `policy/anttp_policy_provider.cc`
+  is a policy provider with the lowest priority. It sets
+  `DefaultSearchProviderEnabled=false` at the recommended level, with the
+  enterprise-default source. Typed input such as `example` or
+  `<64-hex>/index.html` becomes a URL, and the redirect interceptor moves it to
+  `anttp://`. A real enterprise policy (mandatory or recommended) wins, and a
+  search engine the user picks in Settings wins too. `--enable-anttp-search`
+  (or `--disable-anttp-defaults`) keeps search on. A plain pref default isn't
+  enough here: the default search manager only honours "disabled" when the
+  pref comes from policy. The provider is not counted as machine policy, so
+  the browser doesn't show as managed. `chrome://policy` lists the policy with
+  the source "Default". The omnibox also accepts host labels over 63
+  characters when `RejectNonCompliantHttpHosts` is disabled (one check in
+  `components/omnibox/browser/autocomplete_input.cc`), so bare Autonomi
+  addresses open instead of being classed as searches.
+
   Command-line proxy settings outrank the OS proxy settings, so the system
   proxy cannot silently override AntTP. Enterprise policy and extensions still
   outrank the command line.
@@ -56,6 +72,11 @@ Behind the `enable_anttp` GN arg (default true). Embedder hooks in `//chrome`:
 | `chrome/browser/prefs/browser_prefs.cc` | `anttp::OverrideProfilePrefDefaults()` |
 | `chrome/renderer/chrome_content_renderer_client.cc` | `anttp::RegisterRendererSchemes()` |
 | `chrome/browser/ui/startup/bad_flags_prompt.cc` | `anttp::IsDefaultSwitchValue()` (no warning for anttp's own defaults) |
+| `chrome/browser/policy/chrome_browser_policy_connector.{h,cc}` | `anttp::CreatePolicyProvider()`, added last, plus an `anttp_policy_provider()` accessor |
+| `chrome/browser/policy/profile_policy_connector.cc` | adds `anttp_policy_provider()` to the profile's providers |
+
+One `//components/omnibox` change: `autocomplete_input.cc` treats long host
+labels as valid when `RejectNonCompliantHttpHosts` is disabled.
 
 One `//net` change: `net::CookieMonster::AddDefaultCookieableScheme()`, which
 `anttp::RegisterSchemes()` calls so `document.cookie` works on `anttp://`

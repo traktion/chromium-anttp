@@ -4,10 +4,12 @@
 
 #include "components/omnibox/browser/autocomplete_input.h"
 
+#include <algorithm>
 #include <optional>
 #include <string_view>
 #include <vector>
 
+#include "base/feature_list.h"
 #include "base/i18n/case_conversion.h"
 #include "base/logging.h"
 #include "base/strings/strcat.h"
@@ -24,6 +26,7 @@
 #include "components/search_engines/template_url_starter_pack_data.h"
 #include "components/url_formatter/url_fixer.h"
 #include "components/url_formatter/url_formatter.h"
+#include "net/base/features.h"
 #include "net/base/registry_controlled_domains/registry_controlled_domain.h"
 #include "net/base/url_util.h"
 #include "third_party/metrics_proto/omnibox_event.pb.h"
@@ -46,6 +49,32 @@ namespace {
 
 // Hardcode constant to avoid any dependencies on content/.
 const char kViewSourceScheme[] = "view-source";
+
+// Returns whether `host` is a navigable hostname. When the HTTP stack is set to
+// accept hosts with labels longer than 63 characters
+// (RejectNonCompliantHttpHosts disabled), so does the omnibox; every other rule
+// still applies.
+bool IsHostCompliant(std::string_view host) {
+  if (net::IsCanonicalizedHostCompliant(host)) {
+    return true;
+  }
+  if (base::FeatureList::IsEnabled(
+          net::features::kRejectNonCompliantHttpHosts)) {
+    return false;
+  }
+  constexpr size_t kMaxLabelLength = 63;
+  std::vector<std::string_view> labels = base::SplitStringPiece(
+      host, ".", base::KEEP_WHITESPACE, base::SPLIT_WANT_ALL);
+  if (std::ranges::none_of(labels, [](std::string_view label) {
+        return label.size() > kMaxLabelLength;
+      })) {
+    return false;
+  }
+  for (std::string_view& label : labels) {
+    label = label.substr(0, kMaxLabelLength);
+  }
+  return net::IsCanonicalizedHostCompliant(base::JoinString(labels, "."));
+}
 
 void AdjustCursorPositionIfNecessary(size_t num_leading_chars_removed,
                                      size_t* cursor_position) {
@@ -410,7 +439,7 @@ metrics::OmniboxInputType AutocompleteInput::Parse(
   const std::u16string original_host(
       text.substr(parts->host.begin, parts->host.len));
   if (text != u"invalid" && (host_info.family == url::CanonHostInfo::NEUTRAL) &&
-      (!net::IsCanonicalizedHostCompliant(canonicalized_url->GetHost()) ||
+      (!IsHostCompliant(canonicalized_url->GetHost()) ||
        canonicalized_url->DomainIs("invalid"))) {
     // Invalid hostname.  There are several possible cases:
     // * The user is typing a multi-word query.  If we see a space anywhere in
