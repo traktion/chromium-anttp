@@ -12,7 +12,8 @@
 #import <vector>
 
 #import "base/callback_list.h"
-#import "base/functional/callback_forward.h"
+#import "base/functional/callback.h"
+#import "base/location.h"
 #import "base/memory/raw_ptr.h"
 #import "base/memory/weak_ptr.h"
 #import "base/sequence_checker.h"
@@ -37,14 +38,13 @@ class WebState;
 
 namespace actor {
 
-class ActorEnterprisePolicyCheckerIOS;
 class ActorTask;
 class ActorTaskBackgroundWorker;
 class ActorToolRequest;
 class ActorToolFactory;
 class AggregatedJournal;
 class ProfileContextResolver;
-struct TaskSourceInfo;
+struct ActorTaskOptions;
 
 // Service responsible for handling Actor requests. The normal flow is to
 // `CreateTask` and reuse this ID for an entire Actor task (journey).
@@ -56,8 +56,9 @@ struct TaskSourceInfo;
 // from anywhere on the service's sequence, including from observer and
 // delegate callbacks:
 // - Commands (`PerformActions`, `PauseTask`, `ResumeTask`, `InterruptTask`,
-//   `StopTask`) are enqueued and return immediately. They run in call order,
-//   each as its own task, so task logic never runs on the caller's stack.
+//   `StopTask`, `StopTaskControllingWebState`) are enqueued and return
+//   immediately. They run in call order, each as its own task, so task logic
+//   never runs on the caller's stack.
 // - Task setup (`CreateTask`, `AddControlledWebState`) applies immediately, so
 //   that the task is usable as soon as the call returns.
 // - Replies and notifications are posted, in the order of the effects that
@@ -82,10 +83,10 @@ class ActorService : public KeyedService {
   // KeyedService:
   void Shutdown() override;
 
-  // Creates a new task. `source_info` identifies the client creating the task.
-  ActorTaskId CreateTask(const std::string& title,
-                         const TaskSourceInfo& source_info,
-                         bool allow_incognito_web_states);
+  // Creates a new task configured with `options`. Fails closed (returning a
+  // null task ID) if `options.policy_checker` is null or disallows web
+  // actuation.
+  ActorTaskId CreateTask(ActorTaskOptions options);
 
   // Enqueues `actions` for the active task identified by `task_id` with
   // `task_update` (a short blurb telling the user what the Actor is currently
@@ -106,7 +107,10 @@ class ActorService : public KeyedService {
   // `added_writable_mainframe_origins` are added to the task. If the user
   // paused the task since the last reply, it runs with a single
   // `mojom::ActionResultCode::kTaskPaused` result without executing the
-  // actions, once the task resumes.
+  // actions, once the task resumes. If the user pauses the task while the
+  // actions run, while waiting on the user, or while their page loads are
+  // awaited, it also runs with a single `kTaskPaused` result once the task
+  // resumes, dropping the results of actions that completed before the pause.
   // Unless the request is rejected or the task stops, `page_contexts` holds an
   // observation of the task's first live controlled WebState, if any, even if
   // an action failed.
@@ -152,9 +156,23 @@ class ActorService : public KeyedService {
                      InterventionResultCallback<InterruptTaskResult> callback);
 
   // Enqueues a stop of a task. The task remains active, e.g. for getters,
-  // until the command runs. A stop still queued at `Shutdown()` never runs: the
-  // task is then destroyed without `ActorTask::Stop()` nor a stop notification.
-  void StopTask(ActorTaskId task_id, ActorTaskStoppedReason reason);
+  // until the command runs. `callback` runs after the task has stopped and
+  // been destroyed (or after any queued stops finish if the task is already
+  // gone). A stop still queued at `Shutdown()` never runs: the task is then
+  // destroyed without `ActorTask::Stop()` nor a stop notification. `callback`
+  // is destroyed without running if the service shuts down first.
+  // TODO(crbug.com/593071081): Remove `callback` once `CreateTask()` waits for
+  // stopped tasks to be torn down.
+  void StopTask(ActorTaskId task_id,
+                ActorTaskStoppedReason reason,
+                base::OnceClosure callback = {});
+
+  // Enqueues a stop, with `reason`, of the active task controlling
+  // `web_state`. The task is resolved immediately, so `web_state` may be
+  // destroyed before the stop runs. No-op if `web_state` is null or if no
+  // active task controls it.
+  void StopTaskControllingWebState(web::WebState* web_state,
+                                   ActorTaskStoppedReason reason);
 
   // Returns the aggregated journal for this service.
   AggregatedJournal* GetJournal() {
@@ -219,11 +237,9 @@ class ActorService : public KeyedService {
   // Journal used for logging task tools, state transitions, and results.
   std::unique_ptr<AggregatedJournal> journal_;
 
-  // Enterprise policy checker for this profile.
-  std::unique_ptr<ActorEnterprisePolicyCheckerIOS> policy_checker_;
-
-  // Subscription for enterprise policy changes to the actuation capability.
-  base::CallbackListSubscription can_act_on_web_subscription_;
+  // Per-task subscriptions to enterprise policy actuation-capability updates.
+  std::map<ActorTaskId, base::CallbackListSubscription>
+      task_policy_subscriptions_;
 
   // Map of active tasks, keyed by their task ID.
   std::map<ActorTaskId, std::unique_ptr<ActorTask>> active_tasks_;
@@ -242,17 +258,20 @@ class ActorService : public KeyedService {
   // answered on the next request instead of this one.
   std::map<web::WebStateID, PageContextWrapper*> pending_observations_;
 
-  // Posts `method` with `args` as a command. Commands run in call order, each
-  // as its own task, so that task logic never runs on a caller's stack. Bound
-  // to `weak_this_`, so commands still queued at `Shutdown()`, or enqueued
-  // after it, never run.
+  // Posts `method` with `args` as a command from `location`. Commands run in
+  // call order, each as its own task, so that task logic never runs on a
+  // caller's stack. Bound to `weak_this_`, so commands still queued at
+  // `Shutdown()`, or enqueued after it, never run.
   template <typename Method, typename... Args>
-  void EnqueueCommand(Method method, Args&&... args);
+  void EnqueueCommand(const base::Location& location,
+                      Method method,
+                      Args&&... args);
 
   // Posts `reply`, a caller's callback bound to its result, so that callers
   // are never re-entered from within the service. Bound to `weak_this_`, so
   // replies still pending at `Shutdown()`, or posted after it, never run.
-  void PostReply(base::OnceClosure reply);
+  void PostReply(base::OnceClosure reply,
+                 const base::Location& location = base::Location::Current());
 
   // Runs a reply posted by `PostReply`.
   void RunReply(base::OnceClosure reply);
@@ -270,7 +289,9 @@ class ActorService : public KeyedService {
       InterventionResultCallback<InterruptTaskResult> callback);
   void DoPauseTask(ActorTaskId task_id);
   void DoResumeTask(ActorTaskId task_id);
-  void DoStopTask(ActorTaskId task_id, ActorTaskStoppedReason reason);
+  void DoStopTask(ActorTaskId task_id,
+                  ActorTaskStoppedReason reason,
+                  base::OnceClosure callback);
 
   // Starts a PageContext extraction of `web_state` for the task `task_id`.
   // `callback` may run synchronously, and is destroyed without running if the
@@ -342,8 +363,8 @@ class ActorService : public KeyedService {
       ActorTask* task,
       const std::vector<std::unique_ptr<ActorToolRequest>>& actions);
 
-  // Stops all active tasks when enterprise policy disables web actuation.
-  void OnCanActOnWebChanged(bool can_act_on_web);
+  // Stops `task_id` when its enterprise policy checker disables web actuation.
+  void OnTaskCanActOnWebChanged(ActorTaskId task_id, bool can_act_on_web);
 
   // Ensures the service is only used on the sequence it was created on.
   SEQUENCE_CHECKER(sequence_checker_);

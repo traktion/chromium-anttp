@@ -9,6 +9,7 @@
 #include "base/android/callback_android.h"
 #include "base/android/jni_android.h"
 #include "base/android/jni_string.h"
+#include "base/check.h"
 #include "base/functional/bind.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/cancelable_task_tracker.h"
@@ -125,6 +126,8 @@ const int kMaxQueryCount = 150;
 BrowsingHistoryBridge::BrowsingHistoryBridge(JNIEnv* env,
                                              const JavaRef<jobject>& obj,
                                              Profile* profile) {
+  CHECK(profile);
+  CHECK(!profile->IsOffTheRecord());
   profile_ = profile;
 
   history::HistoryService* local_history = HistoryServiceFactory::GetForProfile(
@@ -163,7 +166,12 @@ void BrowsingHistoryBridge::QueryHistory(
   history::QueryOptions options;
   options.max_count = kMaxQueryCount;
   options.policy_for_404_visits = history::VisitQuery404sPolicy::kExclude404s;
-  options.duplicate_policy = history::QueryOptions::REMOVE_DUPLICATES_PER_DAY;
+  // `BrowsingHistoryService` merges same-day visits and keeps each app's visits
+  // separate. Deduplicating in the database would ignore app_id and drop the
+  // visit IDs of the merged visits.
+  // TODO(crbug.com/594396315): Removing the Chrome entry (no app_id) of a
+  // URL-day also deletes other apps' visits to that URL on that day.
+  options.duplicate_policy = history::QueryOptions::KEEP_ALL_DUPLICATES;
   options.include_user_visits = include_user_visits;
   options.include_actor_visits = include_actor_visits;
   options.app_id = app_id;
@@ -187,6 +195,10 @@ void BrowsingHistoryBridge::QueryHistoryContinuation(
   }
   j_query_result_obj_.Reset(env, j_result_obj);
   std::move(query_history_continuation_).Run();
+}
+
+void BrowsingHistoryBridge::RetryPendingWebHistoryNow() {
+  browsing_history_service_->RetryPendingWebHistoryNow();
 }
 
 void BrowsingHistoryBridge::GetAllAppIds() {

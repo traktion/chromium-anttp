@@ -563,7 +563,13 @@ void DevToolsSession::DispatchProtocolMessageInternal(
       crdtp::SpanEquals(crdtp::SpanFrom(kResumeMethod),
                         dispatchable.Method())) {
     if (runtime_resume_) {
+      base::WeakPtr<DevToolsSession> weak_this = weak_factory_.GetWeakPtr();
       std::move(runtime_resume_).Run();
+      // Resuming can finish a navigation synchronously and destroy this
+      // session along with its target.
+      if (!weak_this) {
+        return;
+      }
     }
     if (browser_only_) {
       DispatchProtocolMessageToClient(
@@ -882,6 +888,12 @@ DevToolsSession* DevToolsSession::AttachChildSession(
     base::OnceClosure resume_callback) {
   DCHECK(!agent_host->SessionByClient(client));
   DCHECK(!root_session_);
+  // Sessions on external proxies forward messages to the external agent as
+  // is, and messages from it reach the client without a sessionId (see
+  // TurnIntoExternalProxy()), so they cannot be flattened child sessions.
+  if (agent_host->IsExternalProxy()) {
+    return nullptr;
+  }
   std::unique_ptr<DevToolsSession> session(
       new DevToolsSession(client, session_id, this, mode));
   session->SetRuntimeResumeCallback(std::move(resume_callback));
@@ -919,7 +931,15 @@ void DevToolsSession::RemoveObserver(ChildObserver* obs) {
 void DevToolsSession::PrepareForReload(std::string script_to_evaluate_on_load) {
   session_state_cookie_->browser_originating_session_state
       ->script_to_evaluate_on_load_once = std::move(script_to_evaluate_on_load);
-  io_session_->UnpauseAndTerminate();
+  // There may be no renderer agent to unpause.  For example, when reloading a
+  // crashed frame without an early RenderFrameHost swap (see
+  // ShouldSkipEarlyCommitPendingForCrashedFrame()), the session is still
+  // attached to the crashed RenderFrameHost at ReadyToCommitNavigation time.
+  // The script above will still be delivered when the session attaches to the
+  // agent in the new RenderFrameHost.
+  if (io_session_) {
+    io_session_->UnpauseAndTerminate();
+  }
 }
 
 void DevToolsSession::EnableDurableMessageCollector(

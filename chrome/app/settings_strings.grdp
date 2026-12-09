@@ -21,6 +21,9 @@
     <message name="IDS_SETTINGS_COLUMN_HEADING_WHEN_USED" desc="The header used above a bulleted section on a Settings page that describes the behavior of a particular feature.">
       When used
     </message>
+    <message name="IDS_SETTINGS_RELATED_SETTINGS_TITLE" desc="Header for the Related settings cross-link section at the bottom of a Settings page.">
+      Related settings
+    </message>
 
     <if expr="not is_chromeos">
       <message name="IDS_RELAUNCH_CONFIRMATION_DIALOG_BODY" desc="The body of the modal dialog that we show when users click on relaunch and they have open Incognito windows. The dialog serves to warn the users about losing their Incognito windows if they proceed with the relaunch.">
@@ -76,6 +79,9 @@
     </if>
 
     <!-- Accessibility Page -->
+    <message name="IDS_SETTINGS_ACCESSIBILITY_PAGE_CONTENT_TITLE" desc="Heading for the Page content section on the Accessibility settings page.">
+      Page content
+    </message>
     <message name="IDS_SETTINGS_MORE_FEATURES_LINK" desc="Link which opens page where users can install extensions which provide additional accessibility features.">
       Add accessibility features
     </message>
@@ -364,8 +370,8 @@
     <message name="IDS_TRAVEL_SUBMENU_OPTION" desc="Text label of the Travel item in the Your saved info 3-dot submenu">
       Travel
     </message>
-    <message name="IDS_OFFERS_AND_LOYALTY_CARDS_SUBMENU_OPTION" desc="Text label of the Offers and loyalty cards item in the Your saved info 3-dot submenu">
-      Offers and loyalty cards
+    <message name="IDS_DEALS_AND_REWARDS_SUBMENU_OPTION" desc="Text label of the Deals and rewards item in the Your saved info 3-dot submenu">
+      Deals and rewards
     </message>
     <message name="IDS_SETTINGS_YOUR_SAVED_INFO_DESCRIPTION" desc="Description of the 'Your saved info' page.">
       Manage your autofill info for faster browsing &#x2014; info like passwords, payment methods, addresses, and ID cards
@@ -385,11 +391,11 @@
     <message name="IDS_SETTINGS_YOUR_SAVED_INFO_PAYMENTS_SUBLABEL" desc="Sublabel for the Payments link row on the 'Your saved info' page.">
       Credit and debit cards, IBANs, and loyalty cards
     </message>
-    <message name="IDS_SETTINGS_YOUR_SAVED_INFO_PAYMENTS_SUBLABEL_WITHOUT_LOYALTY_CARDS" desc="Sublabel for the Payments link row on the 'Your saved info' page, shown when loyalty cards are managed on the separate 'Offers and loyalty cards' page.">
+    <message name="IDS_SETTINGS_YOUR_SAVED_INFO_PAYMENTS_SUBLABEL_WITHOUT_LOYALTY_CARDS" desc="Sublabel for the Payments link row on the 'Your saved info' page, shown when loyalty cards are managed on the separate 'Deals and rewards' page.">
       Credit and debit cards and IBANs
     </message>
-    <message name="IDS_SETTINGS_YOUR_SAVED_INFO_OFFERS_AND_LOYALTY_CARDS_SUBLABEL" desc="Sublabel for the 'Offers and loyalty cards' link row on the 'Your saved info' page. The page lists the user's offers (such as promo codes) and loyalty cards saved in Google Wallet.">
-      Promo codes and loyalty cards
+    <message name="IDS_SETTINGS_YOUR_SAVED_INFO_OFFERS_AND_LOYALTY_CARDS_SUBLABEL" desc="Sublabel for the 'Deals and rewards' link row on the 'Your saved info' page. The page lists the user's offers (such as promo codes) and loyalty cards saved in Google Wallet.">
+      Offers and loyalty cards
     </message>
     <message name="IDS_SETTINGS_YOUR_SAVED_INFO_CONTACT_INFO_SUBLABEL" desc="Sublabel for the Contact info link row on the 'Your saved info' page.">
       Home, work, and more
@@ -4218,4 +4224,15 @@
   <message name="IDS_SETTINGS_DICTATION_SHORTCUT_CLEAR_LABEL" translateable="false" desc="Accessibility label for the clear keyboard shortcut button icon.">
     Clear keyboard shortcut
   </message>
+  <message name="IDS_SETTINGS_DICTATION_ON_DEVICE_LABEL" translateable="false" desc="Label for the toggle to use an on-device speech recognition model in Dictation settings page.">
+    Use on-device model
+  </message>
+  <message name="IDS_SETTINGS_DICTATION_ON_DEVICE_SUBLABEL" translateable="false" desc="Sublabel for the toggle to use an on-device speech recognition model in Dictation settings page.">
+    Turning this on will download a local Live Caption and Transcription Model.
+  </message>
+  <if expr="_google_chrome">
+    <message name="IDS_SETTINGS_DICTATION_ON_DEVICE_SUBLABEL_WITH_LINK" translateable="false" desc="Sublabel with a link to On-device AI settings for the toggle to use an on-device speech recognition model in Dictation settings page.">
+      Turning this on will download a local Live Caption and Transcription Model. You can manage all your on-device models <ph name="BEGIN_LINK">&lt;a href="$1"&gt;</ph>here<ph name="END_LINK">&lt;/a&gt;</ph>.
+    </message>
+  </if>
 </grit-part>

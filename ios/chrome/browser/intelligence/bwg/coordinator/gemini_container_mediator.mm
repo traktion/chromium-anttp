@@ -1029,16 +1029,19 @@ class GeminiContainerMediatorTabHelperObserver
   // the current user.
   if (tracker && gemini::IsFeatureAvailable(gemini::Feature::kLive, _profile) &&
       !IsGeminiLiveIPHDisabled()) {
-    config.shouldShowGeminiLiveIPH = tracker->ShouldTriggerHelpUI(
+    config.shouldShowGeminiLiveTooltip = tracker->ShouldTriggerHelpUI(
         feature_engagement::kIPHiOSGeminiLiveIPHFeature);
     config.shouldShowGeminiLiveNewBadge = tracker->ShouldTriggerHelpUI(
         feature_engagement::kIPHiOSGeminiLiveNewBadgeFeature);
-    _hasTriggeredGeminiLiveIPH = config.shouldShowGeminiLiveIPH;
+    _hasTriggeredGeminiLiveIPH = config.shouldShowGeminiLiveTooltip;
     _hasTriggeredGeminiLiveNewBadge = config.shouldShowGeminiLiveNewBadge;
   } else {
-    config.shouldShowGeminiLiveIPH = NO;
+    config.shouldShowGeminiLiveTooltip = NO;
     config.shouldShowGeminiLiveNewBadge = NO;
   }
+  // TODO(crbug.com/516087005): Remove once ios_internal migrates to
+  // `shouldShowGeminiLiveTooltip`.
+  config.shouldShowGeminiLiveIPH = config.shouldShowGeminiLiveTooltip;
   config.geminiLiveIPHText = l10n_util::GetNSString(IDS_IOS_GEMINI_LIVE_IPH);
 
   config.geminiLocationPermissionState =
@@ -1112,6 +1115,14 @@ class GeminiContainerMediatorTabHelperObserver
   if (_stateManager.currentUIState.detent == kMedium) {
     [self.containerHandler animateAssistantContainerToDetent:kMedium];
   }
+}
+
+- (void)containerDidRequestActuationIntervention {
+  if (!_stateManager.currentUIState.actuating) {
+    return;
+  }
+  // The medium detent fits the compact worklog and the intervention.
+  [self.containerHandler animateAssistantContainerToDetent:kMedium];
 }
 
 #pragma mark - TabGridStateObserving

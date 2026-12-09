@@ -65,6 +65,7 @@ class SidePanelUIBase : public SidePanelUI {
   void Show(SidePanelEntry::Key entry_key,
             std::optional<SidePanelOpenTrigger> open_trigger,
             bool suppress_animations) override;
+  void ResetLoadingEntry(const SidePanelEntry::Key& key) override;
   std::optional<SidePanelEntry::Id> GetCurrentEntryId() const override;
   int GetCurrentEntryDefaultContentWidth() const override;
   bool CanShow() const override;
@@ -115,7 +116,7 @@ class SidePanelUIBase : public SidePanelUI {
   // This method does not show the side panel. Instead, it queues the side panel
   // to be shown once the contents have been loaded. This process may be either
   // synchronous or asynchronous.
-  virtual void Show(const UniqueKey& entry,
+  virtual void Show(UniqueKey entry,
                     std::optional<SidePanelOpenTrigger> open_trigger,
                     bool suppress_animations) = 0;
 

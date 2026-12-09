@@ -220,6 +220,11 @@ IN_PROC_BROWSER_TEST_F(NewTabPageTest, PresetChip) {
   RunTest("new_tab_page/preset_chip/preset_chip_test.js", "mocha.run()");
 }
 
+IN_PROC_BROWSER_TEST_F(NewTabPageTest, FocusModeToggle) {
+  RunTest("new_tab_page/focus_mode_toggle/focus_mode_toggle_test.js",
+          "mocha.run()");
+}
+
 using NewTabPageNtpPromoTest = NewTabPageBrowserTest;
 
 IN_PROC_BROWSER_TEST_F(NewTabPageNtpPromoTest, IndividualPromosTest) {
@@ -234,6 +239,16 @@ IN_PROC_BROWSER_TEST_F(NewTabPageModulesTest, ModuleWrapper) {
 
 IN_PROC_BROWSER_TEST_F(NewTabPageModulesTest, ModulesV2) {
   RunTest("new_tab_page/modules/modules_test.js", "mocha.run()");
+}
+
+IN_PROC_BROWSER_TEST_F(NewTabPageModulesTest, WidgetPlatform) {
+  RunTest("new_tab_page/modules/widget_platform/widget_platform_test.js",
+          "mocha.run()");
+}
+
+IN_PROC_BROWSER_TEST_F(NewTabPageModulesTest, WidgetDragController) {
+  RunTest("new_tab_page/modules/widget_platform/widget_drag_controller_test.js",
+          "mocha.run()");
 }
 
 IN_PROC_BROWSER_TEST_F(NewTabPageModulesTest, ModuleHeaderV2) {
@@ -289,7 +304,13 @@ IN_PROC_BROWSER_TEST_F(NewTabPageModulesTest, OutlookCalendarModule) {
           "mocha.run()");
 }
 
-IN_PROC_BROWSER_TEST_F(NewTabPageModulesTest, DriveModuleV2) {
+// TODO(crbug.com/593164378): Flaky on Mac.
+#if BUILDFLAG(IS_MAC)
+#define MAYBE_DriveModuleV2 DISABLED_DriveModuleV2
+#else
+#define MAYBE_DriveModuleV2 DriveModuleV2
+#endif
+IN_PROC_BROWSER_TEST_F(NewTabPageModulesTest, MAYBE_DriveModuleV2) {
   RunTest("new_tab_page/modules/file_suggestion/drive_module_test.js",
           "mocha.run()");
 }
@@ -321,6 +342,11 @@ IN_PROC_BROWSER_TEST_F(NewTabPageModulesTest, TabGroupsModule) {
 
 IN_PROC_BROWSER_TEST_F(NewTabPageModulesTest, LaunchpadWidget) {
   RunTest("new_tab_page/modules/launchpad/launchpad_widget_test.js",
+          "mocha.run()");
+}
+
+IN_PROC_BROWSER_TEST_F(NewTabPageModulesTest, OnboardingBanner) {
+  RunTest("new_tab_page/modules/widget_platform/onboarding_banner_test.js",
           "mocha.run()");
 }
 

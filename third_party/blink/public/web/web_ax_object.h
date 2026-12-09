@@ -97,6 +97,13 @@ class BLINK_EXPORT WebAXObject {
                                                   ax::mojom::Role role);
   static WebAXObject FromWebDocumentFocused(const WebDocument&);
   static bool IsDirty(const WebDocument&);
+  // Returns true if |document| and its ancestor local frames are attached with
+  // clean layout, pre-paint, and paint properties, invalidation is allowed, no
+  // lifecycle update is in progress, and (when |document| already has an
+  // AXObjectCache) any open popup document is also clean, matching the layout
+  // check in RunAfterLayoutClean(). This checks only frame-tree layout
+  // cleanliness, not AX dirty/frozen state or display-lock throttling.
+  static bool IsLayoutClean(const WebDocument&);
 
   // Schedules |callback| on |document|'s existing AXObjectCache to run
   // asynchronously once layout and the accessibility tree are clean. Queued
@@ -111,6 +118,9 @@ class BLINK_EXPORT WebAXObject {
   static void RunAfterLayoutClean(const WebDocument& document,
                                   base::OnceClosure callback,
                                   bool allow_unthrottle);
+  static void SetAutofillSuggestionAvailability(
+      const WebNode&,
+      WebAXAutofillSuggestionAvailability);
 
   void Reset();
   void Assign(const WebAXObject&);
@@ -131,7 +141,6 @@ class BLINK_EXPORT WebAXObject {
   void Serialize(ui::AXNodeData* node_data,
                  ui::AXMode accessibility_mode) const;
 
-  void OnLoadInlineTextBoxes() const;
   void SetImageAsDataNodeId(const gfx::Size& max_size) const;
   int ImageDataNodeId() const;
 
@@ -323,9 +332,6 @@ class BLINK_EXPORT WebAXObject {
   // Returns a brief description of the object, suitable for debugging. E.g. its
   // role and name.
   WebString ToString(bool verbose = true) const;
-
-  void HandleAutofillSuggestionAvailabilityChanged(
-      WebAXAutofillSuggestionAvailability suggestion_availability) const;
 
   // Methods for plugins to stitch a tree into this node.
 

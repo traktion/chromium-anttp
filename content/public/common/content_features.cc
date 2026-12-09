@@ -47,6 +47,12 @@ BASE_FEATURE(kAndroidFallbackToNextSlot, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kAndroidForceTextInputStateUpdateUponFocus,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
+// Forces an active text input state update calculation and push from the
+// renderer process to browser whenever the window gains focus, and resets the
+// IME adapter when window focus is lost.
+BASE_FEATURE(kAndroidForceTextInputStateUpdateUponWindowFocus,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
 // Enables IMEs to insert media content such as images, gifs and stickers.
 BASE_FEATURE(kAndroidMediaInsertion, base::FEATURE_DISABLED_BY_DEFAULT);
 
@@ -441,9 +447,11 @@ BASE_FEATURE(kFedCmAmbientUI, base::FEATURE_DISABLED_BY_DEFAULT);
 // Enables usage of the FedCM Delegation API.
 BASE_FEATURE(kFedCmDelegation, base::FEATURE_DISABLED_BY_DEFAULT);
 
-// Enables the Email Verification Protocol (EVP) in Autofill on all sites. This
-// is also the kill switch: disabling it, e.g. via Finch, turns EVP off
-// everywhere.
+// Enables the Email Verification Protocol (EVP).
+// Note that actual exposure of the EVP API to web content is controlled by the
+// flag in RuntimeEnabledFeatures on the blink side. See also the use of
+// kSetOnlyIfOverridden in content/child/runtime_features.cc. We enable it here
+// by default to support use in origin trials.
 BASE_FEATURE(kEmailVerificationProtocol, base::FEATURE_ENABLED_BY_DEFAULT);
 
 // Enforce same-origin check for dedicated worker script URLs.
@@ -637,17 +645,23 @@ BASE_FEATURE(kInstalledAppProvider, base::FEATURE_ENABLED_BY_DEFAULT);
 // Subtlety: A renderer hosting a hidden frame playing audio will have
 // user-blocking priority. Without this feature, an isolate in this renderer
 // would have best-effort priority (derived from the visibility), whereas with
-// the feature it would be user-blocking. To keep isolates in hidden renderers
-// at best-effort priority, but otherwise use the process priority, enable this
-// feature along with "IsolatesPriorityBestEffortWhenHidden".
+// the feature it would be user-blocking.
 BASE_FEATURE(kIsolatesPriorityUseProcessPriority,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
-// When enabled, forces the priority of isolates in hidden renderers to
-// best-effort, overriding the effect of kIsolatesPriorityUseProcessPriority
-// (isolates in visible renderer will still get their priority derived from
-// process priority).
-BASE_FEATURE(kIsolatesPriorityBestEffortWhenHidden,
+// When enabled along with kIsolatesPriorityUseProcessPriority, renderers with
+// user-visible process priority get best-effort isolate priority. In v8, the
+// user-visible and best-effort isolate priorities only differ in memory-saving
+// GC behaviour (memory-optimized GC and memory reducer activation), so this
+// keeps the memory savings of best-effort isolates for renderers that are not
+// user-blocking (e.g. hidden renderers loading in the background), while still
+// deriving isolate priority from process priority.
+//
+// Works best with performance_manager's kAudibleFrameUserVisiblePriority
+// feature enabled: otherwise, hidden renderers playing audio have user-blocking
+// process priority, so they get user-blocking isolates and lose the memory
+// savings.
+BASE_FEATURE(kIsolatesPriorityUserVisibleAsBestEffort,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
 // Enable support for isolated web apps. This will guard features like serving
@@ -1284,6 +1298,13 @@ const base::FeatureParam<base::TimeDelta>
 // When enabled, OOPIFs will not try to reuse compatible processes from
 // unrelated tabs.
 BASE_FEATURE(kDisableProcessReuse, base::FEATURE_DISABLED_BY_DEFAULT);
+
+// When enabled, SpareRenderProcessHostManager::MaybeTakeSpare() allows a
+// privileged SiteInstance (SiteInstanceImpl::IsPrivileged()) to adopt a warm
+// generic spare RenderProcessHost instead of refusing it and cold-spawning a
+// new process.
+BASE_FEATURE(kSpareRendererForPrivilegedWebContents,
+             base::FEATURE_DISABLED_BY_DEFAULT);
 
 // Controls whether SpareRenderProcessHostManager tries to always have a warm
 // spare renderer process around for the most recently requested BrowserContext.

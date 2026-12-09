@@ -49,6 +49,7 @@ chromium-metrics-reviews@google.com.
   <int value="17" label="Bolt"/>
   <int value="18" label="Image Create"/>
   <int value="19" label="Prompt Suggestion"/>
+  <int value="20" label="Schedule Auto"/>
 </enum>
 
 <!-- LINT.ThenChange(//components/omnibox/browser/suggest_template_info.mojom:IconType) -->
@@ -512,7 +513,7 @@ chromium-metrics-reviews@google.com.
   <int value="21" label="Chrome color clicked"/>
   <int value="22" label="Custom color clicked"/>
   <int value="23" label="Show footer toggle clicked"/>
-  <int value="24" label="Show action chips toggle clicked"/>
+  <int value="24" label="(Obsolete) Show action chips toggle clicked"/>
 </enum>
 
 <enum name="NTPCustomizedFeatures">
@@ -573,6 +574,15 @@ chromium-metrics-reviews@google.com.
   <int value="12" label="Action Chips"/>
   <int value="13" label="Threads Rail"/>
 </enum>
+
+<!-- LINT.IfChange(NtpFakeSearchBoxHintAnimationEvent) -->
+
+<enum name="NtpFakeSearchBoxHintAnimationEvent">
+  <int value="0" label="Shown"/>
+  <int value="1" label="Plus button clicked"/>
+</enum>
+
+<!-- LINT.ThenChange(//chrome/android/java/src/org/chromium/chrome/browser/ntp/search/SearchBoxMediator.java:HintAnimationEvent) -->
 
 <!-- LINT.IfChange(NTPFileAction) -->
 

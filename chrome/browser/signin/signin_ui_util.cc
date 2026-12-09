@@ -73,8 +73,18 @@
 #endif  // BUILDFLAG(IS_CHROMEOS)
 
 #if BUILDFLAG(ENABLE_DICE_SUPPORT)
+#include "chrome/browser/signin/cross_device_signin_promo_manager.h"
 #include "chrome/browser/signin/dice_tab_helper.h"
 #include "chrome/browser/signin/signin_ui_delegate_impl_dice.h"
+#include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
+#include "chrome/browser/ui/signin/dice_migration_service.h"
+#include "chrome/browser/ui/signin/dice_migration_service_factory.h"
+#include "chrome/browser/ui/signin/signin_view_controller.h"
+#include "chrome/browser/ui/toasts/toast_controller.h"
+#include "chrome/browser/ui/user_education/browser_user_education_interface.h"
+#include "chrome/browser/ui/views/frame/toolbar_button_provider.h"
+#include "chrome/browser/ui/views/profiles/profile_menu_coordinator.h"
+#include "chrome/browser/ui/views/toolbar/avatar_toolbar_button_interface.h"
 #endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
 
 namespace signin_ui_util {
@@ -241,14 +251,24 @@ void ShowReauthForAccount(Profile* profile,
 #endif
 }
 
-void SignInFromSingleAccountPromo(Profile* profile,
-                                  const CoreAccountInfo& account,
-                                  signin_metrics::AccessPoint access_point) {
+SignInFromSingleAccountPromoResult SignInFromSingleAccountPromo(
+    Profile* profile,
+    const CoreAccountInfo& account,
+    signin_metrics::AccessPoint access_point) {
 #if BUILDFLAG(ENABLE_DICE_SUPPORT)
   CHECK(!profile->IsOffTheRecord(), base::NotFatalUntil::M162);
 
   signin::IdentityManager* identity_manager =
       IdentityManagerFactory::GetForProfile(profile);
+
+  // The user is already signed in as a different account (including when
+  // `account` is empty from a stale signed-out promo).
+  if (identity_manager->HasPrimaryAccount(signin::ConsentLevel::kSignin) &&
+      identity_manager->GetPrimaryAccountId(signin::ConsentLevel::kSignin) !=
+          account.account_id) {
+    return SignInFromSingleAccountPromoResult::
+        kAlreadySignedInAsDifferentAccount;
+  }
 
   // No account with refresh tokens is present.
   if (account.IsEmpty()) {
@@ -256,7 +276,7 @@ void SignInFromSingleAccountPromo(Profile* profile,
         profile, /*enable_history_sync=*/false, access_point,
         GetPromoActionForNewAccount(*identity_manager),
         /*extension_name=*/"");
-    return;
+    return SignInFromSingleAccountPromoResult::kSignInUiShown;
   }
 
   CHECK(!account.account_id.empty());
@@ -270,12 +290,10 @@ void SignInFromSingleAccountPromo(Profile* profile,
       identity_manager->HasAccountWithRefreshTokenInPersistentErrorState(
           account.account_id);
 
-  // The user is already signed in.
+  // The user is already signed in as `account`. Only allow re-authentication.
   if (identity_manager->HasPrimaryAccount(signin::ConsentLevel::kSignin) &&
-      identity_manager->GetPrimaryAccountId(signin::ConsentLevel::kSignin) ==
-          account.account_id &&
       !needs_reauth_before_signin) {
-    return;
+    return SignInFromSingleAccountPromoResult::kAlreadySignedIn;
   }
 
   if (needs_reauth_before_signin) {
@@ -283,7 +301,7 @@ void SignInFromSingleAccountPromo(Profile* profile,
         profile, account.email,
         /*enable_history_sync=*/false, access_point,
         signin_metrics::PromoAction::PROMO_ACTION_WITH_DEFAULT);
-    return;
+    return SignInFromSingleAccountPromoResult::kReauthUiShown;
   }
 
   // If the account's refresh token are fine, sign in directly.
@@ -294,6 +312,7 @@ void SignInFromSingleAccountPromo(Profile* profile,
       ->GetPrimaryAccountMutator()
       ->SetPrimaryAccount(account.account_id, signin::ConsentLevel::kSignin,
                           access_point);
+  return SignInFromSingleAccountPromoResult::kSignedIn;
 #else
   NOTREACHED();
 #endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
@@ -577,5 +596,101 @@ void SignInAndEnableHistorySync(BrowserWindowInterface* browser,
   NOTREACHED();
 #endif
 }
+
+#if BUILDFLAG(ENABLE_DICE_SUPPORT)
+namespace {
+
+bool IsShowingSigninAvatarUiInBrowser(BrowserWindowInterface* browser) {
+  if (!browser || browser->IsDeleteScheduled()) {
+    return false;
+  }
+
+  if (SigninViewController* signin_view_controller =
+          SigninViewController::From(browser);
+      signin_view_controller &&
+      signin_view_controller->HasActiveOrPendingSigninUi()) {
+    return true;
+  }
+
+  if (ToastController* toast_controller = ToastController::From(browser);
+      toast_controller && toast_controller->IsShowingToast()) {
+    return true;
+  }
+
+  if (BrowserUserEducationInterface* user_education =
+          BrowserUserEducationInterface::From(browser);
+      user_education && user_education->IsAnyFeaturePromoActive()) {
+    return true;
+  }
+
+  if (ProfileMenuCoordinator* profile_menu_coordinator =
+          ProfileMenuCoordinator::From(browser);
+      profile_menu_coordinator && profile_menu_coordinator->IsShowing()) {
+    return true;
+  }
+
+  if (ToolbarButtonProvider* toolbar_button_provider =
+          ToolbarButtonProvider::From(browser)) {
+    if (AvatarToolbarButtonInterface* avatar_button =
+            toolbar_button_provider->GetAvatarToolbarButtonInterface()) {
+      if (avatar_button->HasExplicitButtonState() ||
+          avatar_button->HasActivePromo() ||
+          avatar_button->GetDialogDelegate() != nullptr) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
+}  // namespace
+
+bool IsShowingSigninAvatarUi(BrowserWindowInterface* browser_window) {
+  if (!browser_window) {
+    return false;
+  }
+
+  if (IsShowingSigninAvatarUiInBrowser(browser_window)) {
+    return true;
+  }
+
+  Profile* profile = browser_window->GetProfile();
+  if (!profile) {
+    return false;
+  }
+
+  if (DiceMigrationService* dice_migration_service =
+          DiceMigrationServiceFactory::GetForProfileIfExists(profile);
+      dice_migration_service && dice_migration_service->IsToastPending()) {
+    return true;
+  }
+
+  if (IsCrossDeviceSigninPromoBubbleOpen(profile)) {
+    return true;
+  }
+
+  if (ProfileBrowserCollection* browser_collection =
+          ProfileBrowserCollection::GetForProfile(profile)) {
+    bool is_showing_ui = false;
+    browser_collection->ForEach(
+        [browser_window, &is_showing_ui](BrowserWindowInterface* browser) {
+          if (browser == browser_window) {
+            return true;
+          }
+          if (IsShowingSigninAvatarUiInBrowser(browser)) {
+            is_showing_ui = true;
+            return false;
+          }
+          return true;
+        });
+    if (is_showing_ui) {
+      return true;
+    }
+  }
+
+  return false;
+}
+#endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
 
 }  // namespace signin_ui_util

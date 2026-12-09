@@ -248,6 +248,10 @@ TEST(ResolveExtraHeadersTest, ExpandsPlaceholdersAndEnforcesTypes) {
                        ProxyExtraHeader::HeaderType::kVariable),
       ProxyExtraHeader(kTestHeaderKeyLanguages, "${accept_language}",
                        ProxyExtraHeader::HeaderType::kVariable),
+      ProxyExtraHeader("X-Isolated-Placeholder", "${is_isolated_mode}",
+                       ProxyExtraHeader::HeaderType::kVariable),
+      ProxyExtraHeader("X-Isolated-Camel-Placeholder", "${isIsolatedMode}",
+                       ProxyExtraHeader::HeaderType::kVariable),
 
       // kVariable header with direct variable names (expanded)
       ProxyExtraHeader("X-Profile-Camel", "profileId",
@@ -257,6 +261,10 @@ TEST(ResolveExtraHeadersTest, ExpandsPlaceholdersAndEnforcesTypes) {
       ProxyExtraHeader("X-Lang-Camel", "acceptLanguage",
                        ProxyExtraHeader::HeaderType::kVariable),
       ProxyExtraHeader("X-Lang-Snake", "accept_language",
+                       ProxyExtraHeader::HeaderType::kVariable),
+      ProxyExtraHeader("X-Isolated-Camel", "isIsolatedMode",
+                       ProxyExtraHeader::HeaderType::kVariable),
+      ProxyExtraHeader("X-Isolated-Snake", "is_isolated_mode",
                        ProxyExtraHeader::HeaderType::kVariable),
 
       // kVariable header with static value (kept)
@@ -269,7 +277,8 @@ TEST(ResolveExtraHeadersTest, ExpandsPlaceholdersAndEnforcesTypes) {
   };
 
   net::HttpRequestHeaders headers = ResolveExtraHeadersWithValues(
-      extra_headers, kTestProfileId, kTestAcceptLanguages);
+      extra_headers, kTestProfileId, kTestAcceptLanguages,
+      /*is_isolated_mode=*/false);
 
   ExpectHeader(headers, kTestHeaderKeyResourceKey, "static_value");
   ExpectHeader(headers, "X-Constant-Literal-Placeholder",
@@ -277,12 +286,24 @@ TEST(ResolveExtraHeadersTest, ExpandsPlaceholdersAndEnforcesTypes) {
   ExpectHeader(headers, kTestHeaderKeyProfileId,
                "profile_" + std::string(kTestProfileId));
   ExpectHeader(headers, kTestHeaderKeyLanguages, kTestAcceptLanguages);
+  ExpectHeader(headers, "X-Isolated-Placeholder", "false");
+  ExpectHeader(headers, "X-Isolated-Camel-Placeholder", "false");
   ExpectHeader(headers, "X-Profile-Camel", kTestProfileId);
   ExpectHeader(headers, "X-Profile-Snake", kTestProfileId);
   ExpectHeader(headers, "X-Lang-Camel", kTestAcceptLanguages);
   ExpectHeader(headers, "X-Lang-Snake", kTestAcceptLanguages);
+  ExpectHeader(headers, "X-Isolated-Camel", "false");
+  ExpectHeader(headers, "X-Isolated-Snake", "false");
   ExpectHeader(headers, "X-Variable-Static", "hello");
   EXPECT_FALSE(headers.HasHeader("X-Variable-Unknown"));
+
+  net::HttpRequestHeaders isolated_headers = ResolveExtraHeadersWithValues(
+      extra_headers, kTestProfileId, kTestAcceptLanguages,
+      /*is_isolated_mode=*/true);
+  ExpectHeader(isolated_headers, "X-Isolated-Placeholder", "true");
+  ExpectHeader(isolated_headers, "X-Isolated-Camel-Placeholder", "true");
+  ExpectHeader(isolated_headers, "X-Isolated-Camel", "true");
+  ExpectHeader(isolated_headers, "X-Isolated-Snake", "true");
 }
 
 TEST(ParseProxyProvisioningDomainPolicyTest, ParsesValidPolicyDict) {
@@ -413,7 +434,8 @@ TEST(ParseProxyProvisioningDomainPolicyTest,
   EXPECT_EQ(policy->extra_headers, expected_headers);
 
   net::HttpRequestHeaders resolved = ResolveExtraHeadersWithValues(
-      policy->extra_headers, kTestProfileId, kTestAcceptLanguages);
+      policy->extra_headers, kTestProfileId, kTestAcceptLanguages,
+      /*is_isolated_mode=*/false);
 
   ExpectHeader(resolved, "x-resource-key", "arbitrary-resource-key-value");
   ExpectHeader(resolved, "x-profile-id", kTestProfileId);
@@ -424,6 +446,82 @@ TEST(ParseProxyProvisioningDomainPolicyTest,
   ExpectHeader(resolved, "x-explicit-constant-placeholder", "${profile_id}");
 }
 
+TEST(IsValidProvisioningDomainIdTest, AcceptsValidAuthorities) {
+  EXPECT_TRUE(IsValidProvisioningDomainId("api.prod.securegateway.goog"));
+  EXPECT_TRUE(IsValidProvisioningDomainId("api.prod.securegateway.goog:443"));
+  EXPECT_TRUE(IsValidProvisioningDomainId("API.PROD.SECUREGATEWAY.GOOG:443"));
+  EXPECT_TRUE(IsValidProvisioningDomainId("xn--bcher-kva.example.com"));
+  EXPECT_TRUE(IsValidProvisioningDomainId("xn--bcher-kva.example.com:8443"));
+  EXPECT_TRUE(IsValidProvisioningDomainId("pvd.example.com."));
+  EXPECT_TRUE(IsValidProvisioningDomainId("localhost:8443"));
+  EXPECT_TRUE(IsValidProvisioningDomainId("127.0.0.1:8443"));
+  EXPECT_TRUE(IsValidProvisioningDomainId("[::1]"));
+  EXPECT_TRUE(IsValidProvisioningDomainId("[::1]:8443"));
+
+  // Maximum valid DNS label length (63 octets).
+  EXPECT_TRUE(IsValidProvisioningDomainId(std::string(63, 'a') + ".com"));
+
+  // Maximum valid DNS hostname length: 253 octets without trailing dot, and
+  // 254 octets with trailing dot.
+  const std::string label63(63, 'a');
+  const std::string max_host_253 =
+      label63 + "." + label63 + "." + label63 + "." + std::string(61, 'b');
+  ASSERT_EQ(253u, max_host_253.size());
+  EXPECT_TRUE(IsValidProvisioningDomainId(max_host_253));
+  EXPECT_TRUE(IsValidProvisioningDomainId(max_host_253 + ":443"));
+  EXPECT_TRUE(IsValidProvisioningDomainId(max_host_253 + "."));
+}
+
+TEST(IsValidProvisioningDomainIdTest, RejectsInvalidAuthorities) {
+  // Embedded NUL byte and control / non-ASCII bytes.
+  EXPECT_FALSE(
+      IsValidProvisioningDomainId(std::string_view("pvd.example.com\0a", 17)));
+  EXPECT_FALSE(IsValidProvisioningDomainId("pvd.example.com\x01"));
+  EXPECT_FALSE(IsValidProvisioningDomainId("pvd.example.com\x7f"));
+  EXPECT_FALSE(
+      IsValidProvisioningDomainId("b\xc3\xbc"
+                                  "cher.example.com"));
+  EXPECT_FALSE(IsValidProvisioningDomainId("pvd.example.com\x80"));
+
+  // DNS label > 63 octets and total hostname length > 253 (or > 254 with
+  // trailing dot).
+  EXPECT_FALSE(IsValidProvisioningDomainId(std::string(64, 'a') + ".com"));
+  const std::string label63(63, 'a');
+  const std::string overlong_host_254 =
+      label63 + "." + label63 + "." + label63 + "." + std::string(62, 'b');
+  ASSERT_EQ(254u, overlong_host_254.size());
+  EXPECT_FALSE(IsValidProvisioningDomainId(overlong_host_254));
+  EXPECT_FALSE(IsValidProvisioningDomainId(overlong_host_254 + "."));
+
+  // Schemes, paths, queries, fragments, userinfo, whitespace, percent-encoding,
+  // wildcards, empty labels, and invalid ports.
+  const char* const kInvalidIds[] = {
+      "",
+      "https://api.prod.securegateway.goog:443",
+      "api.prod.securegateway.goog/path",
+      "api.prod.securegateway.goog?q=1",
+      "api.prod.securegateway.goog#frag",
+      "user@api.prod.securegateway.goog",
+      " api.prod.securegateway.goog",
+      "api.prod.securegateway.goog\\path",
+      "api.prod.securegateway.goog%20",
+      "api%2eprod.securegateway.goog",
+      "*.securegateway.goog",
+      ".",
+      "example..com",
+      "foo!bar",
+      "api.prod.securegateway.goog:",
+      "api.prod.securegateway.goog:0",
+      "api.prod.securegateway.goog:99999",
+      ":443",
+      "::1",
+  };
+  for (const char* invalid_id : kInvalidIds) {
+    SCOPED_TRACE(invalid_id);
+    EXPECT_FALSE(IsValidProvisioningDomainId(invalid_id));
+  }
+}
+
 TEST(ParseProxyProvisioningDomainPolicyTest, RejectsInvalidPolicyDict) {
   base::DictValue missing_pvd_id;
   missing_pvd_id.Set("some_other_key", "value");
@@ -431,6 +529,11 @@ TEST(ParseProxyProvisioningDomainPolicyTest, RejectsInvalidPolicyDict) {
   std::optional<ProvisioningDomainConfig> policy =
       ParseProxyProvisioningDomainPolicy(missing_pvd_id);
   EXPECT_FALSE(policy.has_value());
+
+  base::DictValue scheme_prefixed_pvd_id;
+  scheme_prefixed_pvd_id.Set("pvd_id", "https://example.pvd.com:443");
+  EXPECT_FALSE(
+      ParseProxyProvisioningDomainPolicy(scheme_prefixed_pvd_id).has_value());
 }
 
 TEST(ParseProvisioningDomainConfigTest, ParsesValidPvdResponse) {
@@ -805,12 +908,12 @@ TEST(ProvisioningDomainConfigToDictTest, SerializesConfigToDict) {
   policy.extra_headers = {ProxyExtraHeader("x-custom-key", "custom-value")};
 
   base::DictValue dict = ProvisioningDomainConfigToDict(policy);
-  EXPECT_EQ("example.pvd.com", *dict.FindString("pvd_id"));
+  EXPECT_EQ("example.pvd.com", dict.FindStr("pvd_id"));
   ASSERT_NE(nullptr, dict.FindDict("auth_config"));
   EXPECT_EQ("profile_bearer_token",
-            *dict.FindDict("auth_config")->FindString("type"));
+            dict.FindDict("auth_config")->FindStr("type"));
   EXPECT_EQ("cloud_secure_gateway",
-            *dict.FindDict("auth_config")->FindString("scope"));
+            dict.FindDict("auth_config")->FindStr("scope"));
   ASSERT_NE(nullptr, dict.FindList("extra_headers"));
   EXPECT_EQ(1u, dict.FindList("extra_headers")->size());
 }
@@ -835,8 +938,8 @@ TEST(ProvisioningDomainProxyConfigToDictTest, ParseAndSerializeRoundtrip) {
   ASSERT_TRUE(config.has_value());
 
   base::DictValue dict = ProvisioningDomainProxyConfigToDict(*config);
-  EXPECT_EQ("api.example.com", *dict.FindString("identifier"));
-  EXPECT_EQ("RefreshNeeded", *dict.FindString("state"));
+  EXPECT_EQ("api.example.com", dict.FindStr("identifier"));
+  EXPECT_EQ("RefreshNeeded", dict.FindStr("state"));
 
   const base::ListValue* proxies = dict.FindList("proxies");
   ASSERT_NE(nullptr, proxies);
@@ -845,32 +948,31 @@ TEST(ProvisioningDomainProxyConfigToDictTest, ParseAndSerializeRoundtrip) {
   // Verify detailed values of proxy endpoint "test-proxy-1".
   const base::DictValue* proxy1_dict = nullptr;
   for (const auto& entry : *proxies) {
-    if (entry.is_dict() && entry.GetDict().FindString("identifier") &&
-        *entry.GetDict().FindString("identifier") == kTestProxyIdentity1) {
+    if (entry.is_dict() && entry.GetDict().FindStr("identifier") &&
+        *entry.GetDict().FindStr("identifier") == kTestProxyIdentity1) {
       proxy1_dict = &entry.GetDict();
       break;
     }
   }
   ASSERT_NE(nullptr, proxy1_dict);
-  EXPECT_EQ(kTestProxyIdentity1, *proxy1_dict->FindString("identifier"));
-  EXPECT_EQ("https-connect", *proxy1_dict->FindString("protocol"));
-  EXPECT_EQ("https://proxy1.example.com:443",
-            *proxy1_dict->FindString("proxy"));
+  EXPECT_EQ(kTestProxyIdentity1, proxy1_dict->FindStr("identifier"));
+  EXPECT_EQ("https-connect", proxy1_dict->FindStr("protocol"));
+  EXPECT_EQ("https://proxy1.example.com:443", proxy1_dict->FindStr("proxy"));
 
   const base::DictValue* chrome_dict = proxy1_dict->FindDict("google_chrome");
   ASSERT_NE(nullptr, chrome_dict);
 
   const base::DictValue* auth_dict = chrome_dict->FindDict("auth");
   ASSERT_NE(nullptr, auth_dict);
-  EXPECT_EQ("profile_bearer_token", *auth_dict->FindString("type"));
-  EXPECT_EQ("cloud_secure_gateway", *auth_dict->FindString("scope"));
+  EXPECT_EQ("profile_bearer_token", auth_dict->FindStr("type"));
+  EXPECT_EQ("cloud_secure_gateway", auth_dict->FindStr("scope"));
 
   const base::ListValue* headers = chrome_dict->FindList("extra_headers");
   ASSERT_NE(nullptr, headers);
   EXPECT_EQ(2u, headers->size());
-  EXPECT_EQ("x-chrome-custom", *(*headers)[0].GetDict().FindString("key"));
-  EXPECT_EQ("custom-value", *(*headers)[0].GetDict().FindString("value"));
-  EXPECT_EQ("constant", *(*headers)[0].GetDict().FindString("type"));
+  EXPECT_EQ("x-chrome-custom", (*headers)[0].GetDict().FindStr("key"));
+  EXPECT_EQ("custom-value", (*headers)[0].GetDict().FindStr("value"));
+  EXPECT_EQ("constant", (*headers)[0].GetDict().FindStr("type"));
 
   // Verify detailed values of proxy-match routing rules.
   const base::ListValue* rules = dict.FindList("proxy-match");
@@ -881,13 +983,13 @@ TEST(ProvisioningDomainProxyConfigToDictTest, ParseAndSerializeRoundtrip) {
   const base::ListValue* rule0_proxies = rule0.FindList("proxies");
   ASSERT_NE(nullptr, rule0_proxies);
   EXPECT_EQ(1u, rule0_proxies->size());
-  EXPECT_EQ(kTestProxyIdentity1, (*rule0_proxies)[0].GetString());
+  EXPECT_EQ(kTestProxyIdentity1, (*rule0_proxies)[0].GetStr());
 
   const base::ListValue* rule0_matchers = rule0.FindList("domains");
   ASSERT_NE(nullptr, rule0_matchers);
   std::vector<std::string> rule0_matcher_strings;
   for (const auto& matcher : *rule0_matchers) {
-    rule0_matcher_strings.push_back(matcher.GetString());
+    rule0_matcher_strings.emplace_back(matcher.GetStr());
   }
 #if BUILDFLAG(IS_IOS)
   // Stripping the port also preserves the subnet matcher: `10.0.0.0/8:443` is

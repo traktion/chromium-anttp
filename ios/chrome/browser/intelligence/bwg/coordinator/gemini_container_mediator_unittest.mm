@@ -597,7 +597,7 @@ TEST_F(GeminiContainerMediatorTest, TestGeminiLiveIPHAndNewBadgeFET) {
   GeminiConfiguration* config =
       [mediator_ createGeminiConfigurationForActiveWebState:startup_state_
                                                 pageContext:nil];
-  EXPECT_TRUE(config.shouldShowGeminiLiveIPH);
+  EXPECT_TRUE(config.shouldShowGeminiLiveTooltip);
   EXPECT_TRUE(config.shouldShowGeminiLiveNewBadge);
 
   EXPECT_CALL(
@@ -635,7 +635,7 @@ TEST_F(GeminiContainerMediatorTest,
   GeminiConfiguration* config =
       [mediator_ createGeminiConfigurationForActiveWebState:startup_state_
                                                 pageContext:nil];
-  EXPECT_FALSE(config.shouldShowGeminiLiveIPH);
+  EXPECT_FALSE(config.shouldShowGeminiLiveTooltip);
   EXPECT_FALSE(config.shouldShowGeminiLiveNewBadge);
 
   EXPECT_CALL(
@@ -677,7 +677,7 @@ TEST_F(GeminiContainerMediatorTest,
   GeminiConfiguration* config =
       [mediator_ createGeminiConfigurationForActiveWebState:startup_state_
                                                 pageContext:nil];
-  EXPECT_FALSE(config.shouldShowGeminiLiveIPH);
+  EXPECT_FALSE(config.shouldShowGeminiLiveTooltip);
   EXPECT_FALSE(config.shouldShowGeminiLiveNewBadge);
 
   [mediator_ disconnect];
@@ -1458,6 +1458,47 @@ TEST_F(GeminiContainerMediatorTest, TestActuationLifecycle) {
   [mediator_ setActuationActive:NO];
   EXPECT_OCMOCK_VERIFY(mock_container_handler_);
   EXPECT_FALSE(consumer.isActuationActive);
+}
+
+// Tests that requesting the actuation intervention is ignored when not
+// actuating.
+TEST_F(GeminiContainerMediatorTest,
+       TestRequestActuationInterventionIgnoredWhenNotActuating) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeatures(
+      {kAssistantContainer, kIOSGeminiBottomSheetMigration}, {});
+  // Held strongly since `consumer` is a weak property.
+  FakeGeminiContainerConsumer* consumer =
+      [[FakeGeminiContainerConsumer alloc] init];
+  mediator_.consumer = consumer;
+
+  OCMReject([mock_container_handler_
+      animateAssistantContainerToDetent:AssistantContainerDetent::kMedium]);
+  [mediator_ containerDidRequestActuationIntervention];
+  EXPECT_OCMOCK_VERIFY(mock_container_handler_);
+}
+
+// Tests that requesting the actuation intervention while actuating in the
+// minimized detent expands the sheet to the medium detent.
+TEST_F(GeminiContainerMediatorTest,
+       TestRequestActuationInterventionExpandsMinimizedToMedium) {
+  base::test::ScopedFeatureList scoped_feature_list;
+  scoped_feature_list.InitWithFeatures(
+      {kAssistantContainer, kIOSGeminiBottomSheetMigration}, {});
+  AppendActiveWebState();
+  FakeGeminiContainerConsumer* consumer =
+      [[FakeGeminiContainerConsumer alloc] init];
+  mediator_.consumer = consumer;
+  [mediator_ didPresentContainer];
+  [mediator_ setActuationActive:YES];
+  [mediator_ assistantContainer:nil
+                didChangeDetent:AssistantContainerDetent::kMinimized];
+  ASSERT_EQ(ActuationWorklogDisplayModeMinimized, consumer.worklogDisplayMode);
+
+  OCMExpect([mock_container_handler_
+      animateAssistantContainerToDetent:AssistantContainerDetent::kMedium]);
+  [mediator_ containerDidRequestActuationIntervention];
+  EXPECT_OCMOCK_VERIFY(mock_container_handler_);
 }
 
 // Tests that a Gemini actuation task start/stop is forwarded to the delegate,
@@ -2896,7 +2937,7 @@ TEST_F(GeminiContainerMediatorTest,
   base::test::ScopedFeatureList scoped_feature_list;
   scoped_feature_list.InitWithFeatures(
       {kAssistantContainer, kIOSGeminiBottomSheetMigration},
-      {kFullscreenRefactoring});
+      {kFullscreenRefactoring, kChromeNextIa});
 
   TestFullscreenController* fullscreen_controller =
       TestFullscreenController::FromBrowser(browser_.get());
@@ -3303,7 +3344,7 @@ TEST_F(GeminiContainerMediatorTest,
   base::test::ScopedFeatureList scoped_feature_list;
   scoped_feature_list.InitWithFeatures(
       {kAssistantContainer, kIOSGeminiBottomSheetMigration},
-      {kFullscreenRefactoring});
+      {kFullscreenRefactoring, kChromeNextIa});
 
   TestFullscreenController* fullscreen_controller =
       TestFullscreenController::FromBrowser(browser_.get());

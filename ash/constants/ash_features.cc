@@ -351,6 +351,9 @@ BASE_FEATURE(kClipboardHistoryPolicy, base::FEATURE_ENABLED_BY_DEFAULT);
 // will cause the clipboard history menu to show. From there, the user can
 // select a clipboard history item to replace the initially pasted content.
 
+// Enables cloud Office file handling in Managed Guest Sessions (MGS).
+BASE_FEATURE(kCloudUploadForMgs, base::FEATURE_DISABLED_BY_DEFAULT);
+
 // Controls enabling/disabling conch.
 BASE_FEATURE(kConch, base::FEATURE_DISABLED_BY_DEFAULT);
 
@@ -470,6 +473,10 @@ BASE_FEATURE(kDemoModeWallpaperUpdate, base::FEATURE_ENABLED_BY_DEFAULT);
 // sign in is enable. No-op if demo mode sign in is disabled.
 BASE_FEATURE(kDemoModeSignInFileCleanup, base::FEATURE_ENABLED_BY_DEFAULT);
 
+// When enabled, disables the built-in QuickOffice component extension on
+// ChromeOS.
+BASE_FEATURE(kDeprecateQuickOffice, base::FEATURE_DISABLED_BY_DEFAULT);
+
 // Enable the do not disturb shortcut.
 BASE_FEATURE(kDoNotDisturbShortcut, base::FEATURE_ENABLED_BY_DEFAULT);
 
@@ -515,9 +522,6 @@ BASE_FEATURE(kEcheSWADisableStunServer, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kEnableExternalKeyboardsInDiagnostics,
              "EnableExternalKeyboardsInDiagnosticsApp",
              base::FEATURE_DISABLED_BY_DEFAULT);
-
-// Enables OAuth support when printing via the IPP protocol.
-BASE_FEATURE(kEnableOAuthIpp, base::FEATURE_DISABLED_BY_DEFAULT);
 
 // Enables RFC8925 (prefer IPv6-only on an IPv6-only-capable network).
 BASE_FEATURE(kEnableRFC8925, base::FEATURE_ENABLED_BY_DEFAULT);
@@ -1623,9 +1627,6 @@ BASE_FEATURE(kDataLeakPreventionFilesRestriction,
 BASE_FEATURE(kFileTransferEnterpriseConnector,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
-BASE_FEATURE(kFileTransferEnterpriseConnectorUI,
-             base::FEATURE_ENABLED_BY_DEFAULT);
-
 // Enables or disables the Happiness Tracking System for the General survey.
 BASE_FEATURE(kHappinessTrackingSystem, base::FEATURE_DISABLED_BY_DEFAULT);
 
@@ -1883,6 +1884,10 @@ bool IsClipboardHistoryPolicyEnabled() {
   return base::FeatureList::IsEnabled(kClipboardHistoryPolicy);
 }
 
+bool IsCloudUploadForMgsEnabled() {
+  return base::FeatureList::IsEnabled(kCloudUploadForMgs);
+}
+
 bool IsCoralFeatureEnabled() {
   return base::FeatureList::IsEnabled(kCoralFeature) &&
          base::FeatureList::IsEnabled(kCoralFeatureAllowed);
@@ -1932,6 +1937,10 @@ bool IsDemoModeWallpaperUpdateEnabled() {
 
 bool IsDemoModeSignInFileCleanupEnabled() {
   return base::FeatureList::IsEnabled(kDemoModeSignInFileCleanup);
+}
+
+bool IsDeprecateQuickOfficeEnabled() {
+  return base::FeatureList::IsEnabled(kDeprecateQuickOffice);
 }
 
 bool IsDeskTemplateSyncEnabled() {
@@ -2240,10 +2249,6 @@ bool AreEphemeralNetworkPoliciesEnabled() {
 
 bool IsNotificationLimitEnabled() {
   return base::FeatureList::IsEnabled(kNotificationLimit);
-}
-
-bool IsOAuthIppEnabled() {
-  return base::FeatureList::IsEnabled(kEnableOAuthIpp);
 }
 
 bool IsNotificationsInContextMenuEnabled() {

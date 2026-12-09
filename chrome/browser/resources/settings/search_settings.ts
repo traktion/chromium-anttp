@@ -52,6 +52,7 @@ const IGNORED_ELEMENTS: Set<string> = new Set([
   'IRON-LIST',
   'PAPER-RIPPLE',
   'PAPER-SPINNER-LITE',
+  'RELATED-SETTINGS-SECTION',
   'SLOT',
   'STYLE',
   'TEMPLATE',
@@ -213,14 +214,12 @@ interface Queues {
 
 class TaskQueue {
   private request_: SearchRequest;
-  private queues_: Queues;
+  private queues_: Queues = {high: [], low: []};
   private running_: boolean;
   private onEmptyCallback_: (() => void)|null = null;
 
   constructor(request: SearchRequest) {
     this.request_ = request;
-
-    this.reset();
 
     /**
      * Whether a task is currently running.

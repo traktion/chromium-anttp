@@ -210,6 +210,10 @@
     "META": {"sizes": {"includes": [10]}},
     "includes": [2755],
   },
+  "<(SHARED_INTERMEDIATE_DIR)/chrome/browser/resources/agents_flyout/resources.grd": {
+    "META": {"sizes": {"includes": [10]}},
+    "includes": [2757],
+  },
   "<(SHARED_INTERMEDIATE_DIR)/chrome/browser/resources/app_home/resources.grd": {
     "META": {"sizes": {"includes": [20]}},
     "includes": [2760],
@@ -526,6 +530,10 @@
     "META": {"sizes": {"includes": [30]}},
     "includes": [4033],
   },
+  "<(SHARED_INTERMEDIATE_DIR)/chrome/browser/resources/glic/tab_picker/resources.grd": {
+    "META": {"sizes": {"includes": [15]}},
+    "includes": [4034],
+  },
     "<(SHARED_INTERMEDIATE_DIR)/chrome/browser/resources/guest_view_shared/resources.grd": {
     "META": {"sizes": {"includes": [10]}},
     "includes": [4035],
@@ -773,10 +781,6 @@
   "<(SHARED_INTERMEDIATE_DIR)/chrome/browser/resources/side_panel/customize_chrome/resources.grd": {
     "META": {"sizes": {"includes": [100],}},
     "includes": [4840],
-  },
-  "<(SHARED_INTERMEDIATE_DIR)/chrome/browser/resources/side_panel/history/resources.grd": {
-    "META": {"sizes": {"includes": [5],}},
-    "includes": [4850],
   },
   "<(SHARED_INTERMEDIATE_DIR)/chrome/browser/resources/side_panel/history_clusters/resources.grd": {
     "META": {"sizes": {"includes": [5],}},

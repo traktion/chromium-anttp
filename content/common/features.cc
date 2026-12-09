@@ -96,11 +96,11 @@ BASE_FEATURE(kAuraDragDropSessionId,
 // on the stack. This results in re-entrancy which is unsafe and triggers a
 // CHECK.
 //
-// Embedders like Android WebView cannot guarantee that re-entrancy would never
-// occur - in particular, there are existing Android WebView apps that do the
-// problematic sync navigation. Hence Android WebView entirely disables this
-// feature via
-// ContentBrowserClient::SupportsAvoidUnnecessaryBeforeUnloadCheckSync().
+// Embedders like Android WebView currently opt out of synchronous continuation
+// via ContentBrowserClient::SupportsAvoidUnnecessaryBeforeUnloadCheckSync() as
+// a precaution against potential re-entrancy. kDumpWithoutCrashing mode can
+// still be enabled to verify whether re-entrancy actually occurs in the field
+// (see b/512745436).
 //
 // The eventual goal of this feature flag is to make it possible to continue
 // navigation synchronously for some platforms
@@ -120,6 +120,8 @@ BASE_FEATURE(kAvoidUnnecessaryBeforeUnloadCheckSync,
 
 constexpr base::FeatureParam<AvoidUnnecessaryBeforeUnloadCheckSyncMode>::Option
     kAvoidUnnecessaryBeforeUnloadCheckSyncModeOption[] = {
+        {AvoidUnnecessaryBeforeUnloadCheckSyncMode::kDumpWithoutCrashing,
+         "DumpWithoutCrashing"},
         {AvoidUnnecessaryBeforeUnloadCheckSyncMode::kWithSendBeforeUnload,
          "WithSendBeforeUnload"},
         {AvoidUnnecessaryBeforeUnloadCheckSyncMode::kWithoutSendBeforeUnload,
@@ -280,6 +282,14 @@ BASE_FEATURE(kEnforceGamepadPermissionsPolicy,
 BASE_FEATURE(kEnforceSameDocumentOriginInvariants,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
+// Enforces same-origin validation for dedicated and shared worker main script
+// loads and redirects. This acts as a kill switch for
+// https://crbug.com/585384388.
+// TODO(crbug.com/585384388): Remove this kill switch once the checks have
+// shipped safely.
+BASE_FEATURE(kEnforceWorkerScriptSameOriginCheck,
+             base::FEATURE_ENABLED_BY_DEFAULT);
+
 // Content counterpart of ExperimentalContentSecurityPolicyFeatures in
 // third_party/blink/renderer/platform/runtime_enabled_features.json5. Enables
 // experimental Content Security Policy features ('navigate-to').
@@ -341,6 +351,11 @@ BASE_FEATURE_ENUM_PARAM(FontDataServiceTypefaceType,
                         &font_data_service_typeface);
 #endif  // BUILDFLAG(IS_LINUX)
 #endif  // BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)
+
+// Caches resolved SkTypeface instances in FontDataManager by browser typeface
+// ID so repeated lookups resolving to the same font reuse the same SkTypeface.
+BASE_FEATURE(kFontDataManagerCacheResolvedTypefaces,
+             base::FEATURE_ENABLED_BY_DEFAULT);
 
 // Enables speculative font family prewarming through FontDataManager.
 BASE_FEATURE(kFontDataManagerPrewarming, base::FEATURE_DISABLED_BY_DEFAULT);
@@ -553,6 +568,11 @@ BASE_FEATURE(kMediaDevicesSystemMonitorCache,
 // Allow cross-context transfer of MediaStreamTracks.
 BASE_FEATURE(kMediaStreamTrackTransfer, base::FEATURE_DISABLED_BY_DEFAULT);
 
+// When enabled, the browser reports a bad message if a frame requests
+// MidiSessionProvider while the "midi" Permissions Policy is disabled.
+BASE_FEATURE(kMidiPermissionsPolicyBadMessage,
+             base::FEATURE_ENABLED_BY_DEFAULT);
+
 // If enabled Mojo uses a dedicated background thread to listen for incoming
 // IPCs. Otherwise it's configured to use Content's IO thread for that purpose.
 BASE_FEATURE(kMojoDedicatedThread, base::FEATURE_DISABLED_BY_DEFAULT);
@@ -608,6 +628,11 @@ BASE_FEATURE(kPointerLockRestoreScreenPosition,
 // stable for a few milestones.
 BASE_FEATURE(kPopupWidgetRequiresFocusedCreator,
              base::FEATURE_ENABLED_BY_DEFAULT);
+
+// If enabled, NavigationControllerImpl::SetActive() posts the load of a tab
+// that needs a reload (e.g., a discarded or crashed tab becoming visible)
+// instead of starting it synchronously. See https://crbug.com/592511776.
+BASE_FEATURE(kPostLoadIfNecessaryOnSetActive, base::FEATURE_ENABLED_BY_DEFAULT);
 
 // If enabled, responses with an operative Cookie-Indices will not be used
 // if the relevant cookie values have changed.
@@ -847,8 +872,11 @@ BASE_FEATURE(kServiceWorkerSuppressTimeoutWhenPaymentWindowOpen,
 BASE_FEATURE(kServiceWorkerClientUrlIsCreationUrl,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
-// Kill switch for crbug.com/499449324.
-BASE_FEATURE(kServiceWorkerOptionalTimeoutIterator,
+// Kill switch for crbug.com/499449324. When enabled, `ServiceWorkerVersion`
+// stores request timeout metadata directly on `InflightRequest` and scans
+// `inflight_requests_` in `OnTimeoutTimer()` instead of maintaining a
+// secondary `request_timeouts_` set with back-iterators.
+BASE_FEATURE(kServiceWorkerInlineRequestTimeouts,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
 // If enabled, the browser process verifies that the URL of a main script
@@ -882,6 +910,15 @@ BASE_FEATURE(kSessionHistoryUseFrameCommittedEntry,
 // SharedWorker connection from its own authoritative ground truth
 // (PolicyContainerHost) instead of trusting the renderer-supplied parameter.
 BASE_FEATURE(kSharedWorkerSecureContextDerivationFromBrowser,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
+// When enabled, main-frame same-document commits that replace the current
+// normal (non-initial) entry without changing its entry index, URL, or virtual
+// URL (e.g. `history.replaceState()` with the current URL) skip requesting
+// NavigationStateChanged() invalidations and redundant
+// VisibleSecurityStateChanged() notifications when no pending entry was
+// discarded.
+BASE_FEATURE(kSkipAllInvalidationsForUnchangedSameDocumentReplacement,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
 // Enables skipping the early call to CommitPending when navigating away from a

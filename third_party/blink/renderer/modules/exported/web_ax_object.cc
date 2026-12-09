@@ -60,6 +60,7 @@
 #include "third_party/blink/renderer/modules/accessibility/ax_object.h"
 #include "third_party/blink/renderer/modules/accessibility/ax_object_cache_impl.h"
 #include "third_party/blink/renderer/modules/accessibility/ax_position.h"
+#include "third_party/blink/renderer/modules/accessibility/ax_post_layout_callback_queue.h"
 #include "third_party/blink/renderer/modules/accessibility/ax_range.h"
 #include "third_party/blink/renderer/modules/accessibility/ax_selection.h"
 #include "third_party/blink/renderer/platform/wtf/text/string_builder.h"
@@ -203,13 +204,6 @@ void WebAXObject::AddDirtyObjectToSerializationQueue(
     return;
   private_->AXObjectCache().AddDirtyObjectToSerializationQueue(
       private_.Get(), event_from, event_from_action, event_intents);
-}
-
-void WebAXObject::OnLoadInlineTextBoxes() const {
-  if (IsDetached())
-    return;
-
-  private_->LoadInlineTextBoxes();
 }
 
 BLINK_EXPORT void WebAXObject::SetImageAsDataNodeId(
@@ -447,16 +441,6 @@ WebString WebAXObject::Language() const {
 bool WebAXObject::PerformAction(const ui::AXActionData& action_data) const {
   if (IsDetached())
     return false;
-
-  Document* document = private_->GetDocument();
-  if (!document)
-    return false;
-
-  document->View()->UpdateAllLifecyclePhasesExceptPaint(
-      DocumentUpdateReason::kAccessibility);
-
-  if (IsDetached())
-    return false;  // Updating lifecycle could detach object.
 
   ScopedActionAnnotator annotater(*private_, action_data.action);
   return private_->PerformAction(action_data);
@@ -999,16 +983,6 @@ bool WebAXObject::ScrollToMakeVisibleWithSubFocus(
   return private_->PerformAction(action_data);
 }
 
-void WebAXObject::HandleAutofillSuggestionAvailabilityChanged(
-    blink::WebAXAutofillSuggestionAvailability suggestion_availability) const {
-  if (IsDetached() || !private_->GetLayoutObject()) {
-    return;
-  }
-
-  private_->HandleAutofillSuggestionAvailabilityChanged(
-      suggestion_availability);
-}
-
 int WebAXObject::GenerateAXID() {
   DCHECK(private_->GetDocument() && private_->GetDocument()->IsActive());
   return private_->AXObjectCache().GenerateAXID();
@@ -1163,6 +1137,13 @@ bool WebAXObject::IsDirty(const WebDocument& web_document) {
 }
 
 // static
+bool WebAXObject::IsLayoutClean(const WebDocument& web_document) {
+  const Document* document = web_document.ConstUnwrap<Document>();
+  return document &&
+         AXPostLayoutCallbackQueue::IsFrameTreeLayoutClean(*document);
+}
+
+// static
 void WebAXObject::RunAfterLayoutClean(const WebDocument& web_document,
                                       base::OnceClosure callback,
                                       bool allow_unthrottle) {
@@ -1171,6 +1152,18 @@ void WebAXObject::RunAfterLayoutClean(const WebDocument& web_document,
   const Document* document = web_document.ConstUnwrap<Document>();
   if (auto* cache = To<AXObjectCacheImpl>(document->ExistingAXObjectCache())) {
     cache->RunAfterLayoutClean(std::move(callback), allow_unthrottle);
+  }
+}
+
+// static
+void WebAXObject::SetAutofillSuggestionAvailability(
+    const WebNode& web_node,
+    WebAXAutofillSuggestionAvailability availability) {
+  CHECK(!web_node.IsNull());
+  const Node* node = web_node.ConstUnwrap<Node>();
+  if (auto* cache =
+          To<AXObjectCacheImpl>(node->GetDocument().ExistingAXObjectCache())) {
+    cache->SetAutofillSuggestionAvailability(*node, availability);
   }
 }
 

@@ -995,13 +995,11 @@ AgentClusterKey SiteInfo::GetAgentClusterKeyForURL(
           isolation_context.default_isolation_state());
 
   // Skip process isolation for an ad URL without an explicit OAC header.
-  // `is_ad_tagged_for_site_keying` is only set after checking
-  // AreAdsExcludedFromOriginKeyedProcesses(), or from an existing site-keyed by
-  // default lock when PerformJailAndCitadelChecks() recomputes the expected
-  // ProcessLock. We explicitly do not re-evaluate
-  // AreAdsExcludedFromOriginKeyedProcesses() here, since its policy inputs can
-  // change mid-session after the decision or lock was established. Check the
-  // feature last, since it activates the field trial.
+  // NavigationRequest sets `is_ad_tagged_for_site_keying` only from its frozen
+  // ad decision, which checks AreAdsExcludedFromOriginKeyedProcesses(). Do not
+  // call AreAdsExcludedFromOriginKeyedProcesses() again here, because its
+  // policy inputs can change mid-session after that decision. Check the feature
+  // last, because it activates the field trial.
   if (url_info.is_ad_tagged_for_site_keying &&
       !url_info.oac_header_request.has_value() &&
       oac_isolation_state.is_origin_agent_cluster() &&
@@ -1403,7 +1401,15 @@ SiteShard SiteInfo::GetShardForUrlInfo(BrowserContext* browser_context,
     return SiteShard::kDefault;
   }
 
-  return browser_context_impl->GetShardForSite(net::SchemefulSite(url));
+  // A trailing dot shouldn't be able to move a site out of its shard: if
+  // https://foo.com is in a shard, https://foo.com. should be in the same
+  // shard. net::SchemefulSite preserves the trailing dot, so strip it before
+  // the lookup. Configured sites never have a trailing dot (see
+  // BrowserContextImpl::SetSitesForEmbedderShard()).
+  const std::optional<GURL> url_without_trailing_dot =
+      IsolatedOriginUtil::RemoveTrailingDotFromUrlIfNecessary(url);
+  return browser_context_impl->GetShardForSite(
+      net::SchemefulSite(url_without_trailing_dot.value_or(url)));
 }
 
 // static

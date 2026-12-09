@@ -28,6 +28,7 @@ BASE_DECLARE_FEATURE(kSettingsSearchEngineJourney);
 BASE_DECLARE_FEATURE(kSettingsSitesDashboardJourney);
 BASE_DECLARE_FEATURE(kSettingsSuperchargedSearchJourney);
 BASE_DECLARE_FEATURE(kCustomizeChromeJourney);
+BASE_DECLARE_FEATURE(kEditPdfJourney);
 BASE_DECLARE_FEATURE(kReadAnythingJourney);
 BASE_DECLARE_FEATURE(kShareUrlJourney);
 BASE_DECLARE_FEATURE(kSplitViewJourney);
@@ -62,6 +63,9 @@ extern const char kHatsSurveyTriggerSplitViewJourney[];
 
 BASE_DECLARE_FEATURE(kHappinessTrackingSurveysForTabSearchJourney);
 extern const char kHatsSurveyTriggerTabSearchJourney[];
+
+BASE_DECLARE_FEATURE(kHappinessTrackingSurveysForFocusModeJourney);
+extern const char kHatsSurveyTriggerFocusModeJourney[];
 
 }  // namespace metrics
 

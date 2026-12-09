@@ -22,6 +22,7 @@
 #include "components/prefs/pref_change_registrar.h"
 #include "components/prefs/scoped_user_pref_update.h"
 #include "components/prefs/testing_pref_service.h"
+#include "components/signin/public/base/gaia_id_hash.h"
 #include "components/signin/public/base/signin_prefs_accessor.h"
 #include "components/signin/public/base/signin_prefs_keys.h"
 #include "components/signin/public/base/signin_prefs_registry.h"
@@ -348,6 +349,145 @@ TEST_F(SigninPrefsTest, BatchUploadLastUploadRemainingLocalDataCount) {
   EXPECT_EQ(
       signin_prefs().GetBatchUploadLastUploadRemainingLocalDataCount(gaia_id_1),
       0);
+}
+
+TEST_F(SigninPrefsTest, AccountSwitchingTag) {
+  const GaiaId gaia_id("gaia_id");
+  EXPECT_EQ(signin_prefs().GetAccountSwitchingTag(gaia_id),
+            SigninPrefs::AccountSwitchingTag::kNone);
+  EXPECT_EQ(signin_prefs().GetAccountSwitchingTime(gaia_id), std::nullopt);
+
+  const base::Time switch_time = base::Time::Now();
+  signin_prefs().SetAccountSwitchingTag(
+      gaia_id, SigninPrefs::AccountSwitchingTag::kSwitchedTo, switch_time);
+  EXPECT_EQ(signin_prefs().GetAccountSwitchingTag(gaia_id),
+            SigninPrefs::AccountSwitchingTag::kSwitchedTo);
+  EXPECT_EQ(signin_prefs().GetAccountSwitchingTime(gaia_id), switch_time);
+
+  // An out-of-range persisted value is treated as `kNone`.
+  {
+    ScopedDictPrefUpdate update(&pref_service(), kSigninAccountPrefs);
+    update->EnsureDict("invalid")->Set(signin::internal::kAccountSwitchingTag,
+                                       7);
+  }
+  EXPECT_EQ(signin_prefs().GetAccountSwitchingTag(GaiaId("invalid")),
+            SigninPrefs::AccountSwitchingTag::kNone);
+}
+
+TEST_F(SigninPrefsTest, AccountSwitchingSourceAccountHash) {
+  const GaiaId target_gaia_id("target_gaia_id");
+  const GaiaId other_target_gaia_id("other_target_gaia_id");
+  const signin::GaiaIdHash source_hash =
+      signin::GaiaIdHash::FromGaiaId(GaiaId("source_gaia_id"));
+  const signin::GaiaIdHash other_hash =
+      signin::GaiaIdHash::FromGaiaId(GaiaId("other_gaia_id"));
+  const base::Time switch_time = base::Time::Now();
+
+  // Invalid hash returns `std::nullopt`.
+  EXPECT_EQ(signin_prefs().FindAccountSwitchedFrom(signin::GaiaIdHash()),
+            std::nullopt);
+
+  // Corrupted or incomplete entries carrying the hash are ignored: empty key,
+  // non-dict entry, untagged entry, and invalid tag.
+  {
+    ScopedDictPrefUpdate update(&pref_service(), kSigninAccountPrefs);
+    base::DictValue* empty_key = update->EnsureDict("");
+    empty_key->Set(
+        signin::internal::kAccountSwitchingTag,
+        static_cast<int>(SigninPrefs::AccountSwitchingTag::kSwitchedTo));
+    empty_key->Set(signin::internal::kAccountSwitchingSourceAccountHash,
+                   source_hash.ToBase64());
+
+    update->Set("not_a_dict", "corrupted");
+
+    base::DictValue* untagged = update->EnsureDict("untagged");
+    untagged->Set(signin::internal::kAccountSwitchingSourceAccountHash,
+                  source_hash.ToBase64());
+    untagged->Set(signin::internal::kAccountSwitchingTime,
+                  base::TimeToValue(switch_time));
+
+    base::DictValue* invalid_tag = update->EnsureDict("invalid_tag");
+    invalid_tag->Set(signin::internal::kAccountSwitchingTag, 7);
+    invalid_tag->Set(signin::internal::kAccountSwitchingTime,
+                     base::TimeToValue(switch_time));
+    invalid_tag->Set(signin::internal::kAccountSwitchingSourceAccountHash,
+                     source_hash.ToBase64());
+  }
+  EXPECT_EQ(signin_prefs().FindAccountSwitchedFrom(source_hash), std::nullopt);
+
+  signin_prefs().SetAccountSwitchingTag(
+      other_target_gaia_id, SigninPrefs::AccountSwitchingTag::kSwitchedTo,
+      switch_time);
+  signin_prefs().SetAccountSwitchingSourceAccountHash(other_target_gaia_id,
+                                                      other_hash);
+  EXPECT_EQ(signin_prefs().FindAccountSwitchedFrom(source_hash), std::nullopt);
+  EXPECT_EQ(signin_prefs().FindAccountSwitchedFrom(other_hash),
+            other_target_gaia_id);
+
+  signin_prefs().SetAccountSwitchingTag(
+      target_gaia_id, SigninPrefs::AccountSwitchingTag::kSwitchedTo,
+      switch_time);
+  signin_prefs().SetAccountSwitchingSourceAccountHash(target_gaia_id,
+                                                      source_hash);
+  EXPECT_EQ(signin_prefs().FindAccountSwitchedFrom(source_hash),
+            target_gaia_id);
+  EXPECT_EQ(signin_prefs().FindAccountSwitchedFrom(other_hash),
+            other_target_gaia_id);
+  EXPECT_EQ(signin_prefs().FindAccountSwitchedFrom(signin::GaiaIdHash()),
+            std::nullopt);
+}
+
+TEST_F(SigninPrefsTest, ClearAllAccountSwitchingTags) {
+  const GaiaId gaia_id_1("gaia_id_1");
+  const GaiaId gaia_id_2("gaia_id_2");
+  const signin::GaiaIdHash source_hash =
+      signin::GaiaIdHash::FromGaiaId(GaiaId("source_gaia_id"));
+  const base::Time switch_time = base::Time::Now();
+  signin_prefs().SetChromeSigninInterceptionUserChoice(
+      gaia_id_1, ChromeSigninUserChoice::kSignin);
+  signin_prefs().SetAccountSwitchingTag(
+      gaia_id_1, SigninPrefs::AccountSwitchingTag::kSwitchedBack, switch_time);
+  signin_prefs().SetAccountSwitchingTag(
+      gaia_id_2, SigninPrefs::AccountSwitchingTag::kSwitchedTo, switch_time);
+  signin_prefs().SetAccountSwitchingSourceAccountHash(gaia_id_2, source_hash);
+  EXPECT_EQ(signin_prefs().FindAccountSwitchedFrom(source_hash), gaia_id_2);
+
+  signin_prefs().ClearAllAccountSwitchingTags();
+  for (const GaiaId& gaia_id : {gaia_id_1, gaia_id_2}) {
+    EXPECT_EQ(signin_prefs().GetAccountSwitchingTag(gaia_id),
+              SigninPrefs::AccountSwitchingTag::kNone);
+    EXPECT_EQ(signin_prefs().GetAccountSwitchingTime(gaia_id), std::nullopt);
+  }
+  EXPECT_EQ(signin_prefs().FindAccountSwitchedFrom(source_hash), std::nullopt);
+  EXPECT_EQ(signin_prefs().GetChromeSigninInterceptionUserChoice(gaia_id_1),
+            ChromeSigninUserChoice::kSignin);
+
+  // Clearing again writes nothing.
+  base::MockCallback<base::RepeatingClosure> mock_callback;
+  SigninPrefs::ObserveSigninPrefsChanges(pref_change_registrar(),
+                                         mock_callback.Get());
+  EXPECT_CALL(mock_callback, Run()).Times(0);
+  signin_prefs().ClearAllAccountSwitchingTags();
+}
+
+TEST_F(SigninPrefsTest, RemoveAllAccountPrefsPrunesAccountSwitchingSourceHash) {
+  const GaiaId gaia_id_1("gaia_id_1");
+  const GaiaId gaia_id_2("gaia_id_2");
+  const signin::GaiaIdHash source_hash =
+      signin::GaiaIdHash::FromGaiaId(GaiaId("source_gaia_id"));
+  const base::Time switch_time = base::Time::Now();
+  signin_prefs().SetAccountSwitchingTag(
+      gaia_id_1, SigninPrefs::AccountSwitchingTag::kSwitchedTo, switch_time);
+  signin_prefs().SetAccountSwitchingSourceAccountHash(gaia_id_1, source_hash);
+  signin_prefs().SetAccountSwitchingTag(
+      gaia_id_2, SigninPrefs::AccountSwitchingTag::kSwitchedBack, switch_time);
+
+  // Kept while `gaia_id_1` remains.
+  EXPECT_EQ(signin_prefs().RemoveAllAccountPrefsExcept({gaia_id_1}), 1u);
+  EXPECT_EQ(signin_prefs().FindAccountSwitchedFrom(source_hash), gaia_id_1);
+  // Automatically pruned when `gaia_id_1` is removed.
+  EXPECT_EQ(signin_prefs().RemoveAllAccountPrefsExcept({}), 1u);
+  EXPECT_EQ(signin_prefs().FindAccountSwitchedFrom(source_hash), std::nullopt);
 }
 
 #if BUILDFLAG(IS_ANDROID)
@@ -1180,6 +1320,14 @@ TEST_F(SigninPrefsTest, IsValidValueValidatesTypesAndTimestamps) {
       pass_key, {}, signin::internal::kExtensionsExplicitBrowserSigninEnabled,
       base::Value(1)));
 
+  // String preference: accepts strings, rejects integers.
+  EXPECT_TRUE(SigninPrefsRegistry::IsValidValue(
+      pass_key, {}, signin::internal::kAccountSwitchingSourceAccountHash,
+      base::Value("base64_hash")));
+  EXPECT_FALSE(SigninPrefsRegistry::IsValidValue(
+      pass_key, {}, signin::internal::kAccountSwitchingSourceAccountHash,
+      base::Value(12345)));
+
   // Timestamp preference: accepts valid TimeToValue strings, rejects arbitrary
   // strings and integers.
   EXPECT_TRUE(SigninPrefsRegistry::IsValidValue(
@@ -1317,6 +1465,11 @@ TEST_F(SigninPrefsTest, AllWrittenPrefsAreRegisteredWithMatchingType) {
   signin_prefs().IncrementBookmarkBatchUploadPromoDismissCountWithLastTime(
       gaia_id);
   signin_prefs().SetBatchUploadLastUploadRemainingLocalDataCount(gaia_id, 4);
+  signin_prefs().SetAccountSwitchingTag(
+      gaia_id, SigninPrefs::AccountSwitchingTag::kSwitchedBack, now);
+  const signin::GaiaIdHash source_hash =
+      signin::GaiaIdHash::FromGaiaId(GaiaId("source_gaia_id"));
+  signin_prefs().SetAccountSwitchingSourceAccountHash(gaia_id, source_hash);
 
   // AvatarButtonPromoCountDictionary prefs via typed SigninPrefs accessors.
   signin_prefs().IncrementAvatarButtonHistorySyncPromoShownCount(gaia_id);
@@ -1416,6 +1569,10 @@ TEST_F(SigninPrefsTest, AllWrittenPrefsAreRegisteredWithMatchingType) {
   EXPECT_EQ(
       signin_prefs().GetBatchUploadLastUploadRemainingLocalDataCount(gaia_id),
       4);
+  EXPECT_EQ(signin_prefs().GetAccountSwitchingTag(gaia_id),
+            SigninPrefs::AccountSwitchingTag::kSwitchedBack);
+  EXPECT_EQ(signin_prefs().GetAccountSwitchingTime(gaia_id), now);
+  EXPECT_EQ(signin_prefs().FindAccountSwitchedFrom(source_hash), gaia_id);
 
   EXPECT_EQ(signin_prefs().GetAvatarButtonHistorySyncPromoShownCount(gaia_id),
             1);

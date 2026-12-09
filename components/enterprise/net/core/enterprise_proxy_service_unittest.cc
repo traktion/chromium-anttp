@@ -7,12 +7,15 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "base/functional/callback.h"
+#include "base/functional/callback_helpers.h"
 #include "base/scoped_observation.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/test/gmock_expected_support.h"
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
@@ -213,7 +216,8 @@ class EnterpriseProxyServiceTest : public testing::Test {
     identity_test_env_.WaitForRefreshTokensLoaded();
     auth_service_ = std::make_unique<EnterpriseNetworkAuthService>(
         identity_test_env_.identity_manager(), &pref_service_,
-        &profile_id_service_, version_info::Channel::UNKNOWN);
+        &profile_id_service_, version_info::Channel::UNKNOWN,
+        base::NullCallback(), is_isolated_mode_);
   }
 
   void TearDown() override {
@@ -238,11 +242,7 @@ class EnterpriseProxyServiceTest : public testing::Test {
         "en-US", "picture_url");
   }
 
-  void CreateService(enterprise::ProfileIdService* profile_id_service = nullptr,
-                     net::NetLog* net_log = nullptr) {
-    if (!profile_id_service) {
-      profile_id_service = &profile_id_service_;
-    }
+  void CreateService(net::NetLog* net_log = nullptr) {
     if (!net_log) {
       net_log = net::NetLog::Get();
     }
@@ -253,8 +253,8 @@ class EnterpriseProxyServiceTest : public testing::Test {
         },
         base::Unretained(&test_url_loader_factory_));
     service_ = std::make_unique<EnterpriseProxyService>(
-        &pref_service_, auth_service_.get(), std::move(callback),
-        profile_id_service, net_log, user_agent_);
+        &pref_service_, auth_service_.get(), std::move(callback), net_log,
+        user_agent_);
   }
 
   void SetPolicyDomains(const std::vector<std::string>& domain_ids,
@@ -280,6 +280,8 @@ class EnterpriseProxyServiceTest : public testing::Test {
   std::unique_ptr<ScopedExtraAllowedDomainsForTesting> scoped_allowed_domains_;
   // User agent passed to the service by `CreateService()`.
   std::optional<std::string> user_agent_;
+  // Whether the service represents an enterprise isolated mode profile.
+  bool is_isolated_mode_ = false;
 };
 
 TEST_F(EnterpriseProxyServiceTest, InitializesAndRegistersPrefs) {
@@ -700,16 +702,15 @@ TEST_F(EnterpriseProxyServiceTest,
 
   for (const auto [key, value] : partial_cache) {
     ASSERT_TRUE(value.is_dict());
-    const std::string* pvd_id =
-        value.GetDict().FindStringByDottedPath("policy.pvd_id");
-    ASSERT_NE(nullptr, pvd_id);
-    const std::string* state =
-        value.GetDict().FindStringByDottedPath("fetched_config.state");
-    ASSERT_NE(nullptr, state);
-    if (*pvd_id == kTestDomain1) {
-      EXPECT_EQ("Valid", *state);
-    } else if (*pvd_id == kTestDomain2) {
-      EXPECT_EQ("RefreshNeeded", *state);
+    ASSERT_OK_AND_ASSIGN(std::string_view pvd_id,
+                         value.GetDict().FindStrByDottedPath("policy.pvd_id"));
+    ASSERT_OK_AND_ASSIGN(
+        std::string_view state,
+        value.GetDict().FindStrByDottedPath("fetched_config.state"));
+    if (pvd_id == kTestDomain1) {
+      EXPECT_EQ("Valid", state);
+    } else if (pvd_id == kTestDomain2) {
+      EXPECT_EQ("RefreshNeeded", state);
     }
   }
 
@@ -1261,8 +1262,8 @@ TEST_F(EnterpriseProxyServiceTest, LogsPolicyAndRoutingConfigChanges) {
   std::vector<std::string> messages;
   for (const auto& entry : logs) {
     ASSERT_TRUE(entry.is_dict());
-    EXPECT_EQ("Enterprise Proxy", *entry.GetDict().FindString("logSource"));
-    messages.push_back(*entry.GetDict().FindString("message"));
+    EXPECT_EQ("Enterprise Proxy", entry.GetDict().FindStr("logSource"));
+    messages.emplace_back(*entry.GetDict().FindStr("message"));
   }
 
   EXPECT_THAT(
@@ -1431,13 +1432,8 @@ class EnterpriseProxyServiceAuthChallengeTest
             net::NetLogEventType::ENTERPRISE_PROXY_AUTH_CHALLENGE_RESOLVED);
     ASSERT_EQ(resolved_before + 1, resolved_entries.size());
     const base::DictValue& params = resolved_entries.back().params;
-    EXPECT_EQ("not_applicable", *params.FindString("decision"));
-    if (expected_failure_reason.has_value()) {
-      ASSERT_TRUE(params.FindString("failure_reason"));
-      EXPECT_EQ(*expected_failure_reason, *params.FindString("failure_reason"));
-    } else {
-      EXPECT_FALSE(params.FindString("failure_reason"));
-    }
+    EXPECT_EQ("not_applicable", params.FindStr("decision"));
+    EXPECT_EQ(expected_failure_reason, params.FindStr("failure_reason"));
   }
 
   using AuthChallengeFuture =
@@ -1525,7 +1521,7 @@ TEST_F(EnterpriseProxyServiceAuthChallengeTest, NoCredentialsNeeded) {
       net::NetLogEventType::ENTERPRISE_PROXY_AUTH_CHALLENGE_RESOLVED);
   ASSERT_EQ(1u, resolved_entries.size());
   EXPECT_EQ("no_auth_config_advertised",
-            *resolved_entries[0].params.FindString("failure_reason"));
+            resolved_entries[0].params.FindStr("failure_reason"));
 }
 
 TEST_F(EnterpriseProxyServiceAuthChallengeTest, DisguisedErrorRealm) {
@@ -1574,7 +1570,7 @@ TEST_F(EnterpriseProxyServiceAuthChallengeTest, ForcedSignInRequired) {
       net::NetLogEventType::ENTERPRISE_PROXY_AUTH_CHALLENGE_RESOLVED);
   ASSERT_EQ(1u, resolved_entries.size());
   EXPECT_EQ("forced_sign_in_required",
-            *resolved_entries[0].params.FindString("failure_reason"));
+            resolved_entries[0].params.FindStr("failure_reason"));
 }
 
 // Classification must be fully synchronous. The original bug reported
@@ -1665,14 +1661,13 @@ TEST_F(EnterpriseProxyServiceAuthChallengeTest, CredentialFetchSuccess) {
       net::NetLogEventType::ENTERPRISE_PROXY_AUTH_CHALLENGE_RECEIVED);
   ASSERT_EQ(1u, received_entries.size());
   EXPECT_EQ("https://foo.example.com/test",
-            *received_entries[0].params.FindString("destination_url"));
+            received_entries[0].params.FindStr("destination_url"));
 
   auto resolved_entries = net_log_observer_.GetEntriesWithType(
       net::NetLogEventType::ENTERPRISE_PROXY_AUTH_CHALLENGE_RESOLVED);
   ASSERT_EQ(1u, resolved_entries.size());
-  EXPECT_EQ("token_acquired",
-            *resolved_entries[0].params.FindString("decision"));
-  EXPECT_FALSE(resolved_entries[0].params.FindString("failure_reason"));
+  EXPECT_EQ("token_acquired", resolved_entries[0].params.FindStr("decision"));
+  EXPECT_EQ(resolved_entries[0].params.FindStr("failure_reason"), std::nullopt);
   // The classification and the terminal result must share a NetLog source.
   EXPECT_EQ(received_entries[0].source.id, resolved_entries[0].source.id);
 }
@@ -1705,9 +1700,9 @@ TEST_F(EnterpriseProxyServiceAuthChallengeTest, CredentialFetchFailure) {
   auto resolved_entries = net_log_observer_.GetEntriesWithType(
       net::NetLogEventType::ENTERPRISE_PROXY_AUTH_CHALLENGE_RESOLVED);
   ASSERT_EQ(1u, resolved_entries.size());
-  EXPECT_EQ("failed", *resolved_entries[0].params.FindString("decision"));
+  EXPECT_EQ("failed", resolved_entries[0].params.FindStr("decision"));
   EXPECT_EQ("transient_error",
-            *resolved_entries[0].params.FindString("failure_reason"));
+            resolved_entries[0].params.FindStr("failure_reason"));
 }
 
 TEST_F(EnterpriseProxyServiceAuthChallengeTest,
@@ -1740,10 +1735,9 @@ TEST_F(EnterpriseProxyServiceAuthChallengeTest,
   auto resolved_entries = net_log_observer_.GetEntriesWithType(
       net::NetLogEventType::ENTERPRISE_PROXY_AUTH_CHALLENGE_RESOLVED);
   ASSERT_EQ(1u, resolved_entries.size());
-  EXPECT_EQ("sign_in_required",
-            *resolved_entries[0].params.FindString("decision"));
+  EXPECT_EQ("sign_in_required", resolved_entries[0].params.FindStr("decision"));
   EXPECT_EQ("invalid_credentials",
-            *resolved_entries[0].params.FindString("failure_reason"));
+            resolved_entries[0].params.FindStr("failure_reason"));
 }
 
 TEST_F(EnterpriseProxyServiceAuthChallengeTest,
@@ -1769,9 +1763,9 @@ TEST_F(EnterpriseProxyServiceAuthChallengeTest,
   auto resolved_entries = net_log_observer_.GetEntriesWithType(
       net::NetLogEventType::ENTERPRISE_PROXY_AUTH_CHALLENGE_RESOLVED);
   ASSERT_EQ(1u, resolved_entries.size());
-  EXPECT_EQ("failed", *resolved_entries[0].params.FindString("decision"));
+  EXPECT_EQ("failed", resolved_entries[0].params.FindStr("decision"));
   EXPECT_EQ("service_shutdown",
-            *resolved_entries[0].params.FindString("failure_reason"));
+            resolved_entries[0].params.FindStr("failure_reason"));
 }
 
 TEST_F(EnterpriseProxyServiceAuthChallengeTest, InapplicableProxyServer) {
@@ -1818,7 +1812,7 @@ TEST_F(EnterpriseProxyServiceAuthChallengeTest, InapplicableProxyServer) {
       net::NetLogEventType::ENTERPRISE_PROXY_AUTH_CHALLENGE_RESOLVED);
   ASSERT_EQ(1u, resolved_entries.size());
   EXPECT_EQ("inapplicable_server",
-            *resolved_entries[0].params.FindString("failure_reason"));
+            resolved_entries[0].params.FindStr("failure_reason"));
 }
 
 // Regression test: destroying the service without calling Shutdown() used to
@@ -1844,7 +1838,7 @@ TEST_F(EnterpriseProxyServiceAuthChallengeTest,
       net::NetLogEventType::ENTERPRISE_PROXY_AUTH_CHALLENGE_RESOLVED);
   ASSERT_EQ(1u, resolved_entries.size());
   EXPECT_EQ("request_destroyed",
-            *resolved_entries[0].params.FindString("failure_reason"));
+            resolved_entries[0].params.FindStr("failure_reason"));
 }
 
 // Coalesced challenges share a single token fetch; every one of their
@@ -2135,6 +2129,153 @@ TEST_F(EnterpriseProxyServiceTest,
   EXPECT_FALSE(service_observer.IsObserving());
   EXPECT_EQ(1, overlay_observer.destroyed_count());
   EXPECT_FALSE(overlay_observer.IsObserving());
+}
+
+class EnterpriseProxyServiceIsolatedModeTest
+    : public EnterpriseProxyServiceAuthChallengeTest,
+      public testing::WithParamInterface<bool> {
+ protected:
+  EnterpriseProxyServiceIsolatedModeTest() { is_isolated_mode_ = GetParam(); }
+};
+
+TEST_P(EnterpriseProxyServiceIsolatedModeTest,
+       PvdFetchExpandsIsIsolatedModePlaceholder) {
+  base::ListValue extra_headers;
+  extra_headers.Append(base::DictValue()
+                           .Set("key", "x-is-isolated-mode")
+                           .Set("value", "${is_isolated_mode}"));
+
+  base::ListValue policy_domains;
+  policy_domains.Append(CreateDomainPolicyEntry(
+      kTestDomain2, "profile_bearer_token", "cloud_secure_gateway",
+      std::move(extra_headers)));
+  pref_service_.SetList(kProxyProvisioningDomains, std::move(policy_domains));
+
+  identity_test_env_.WaitForAccessTokenRequestIfNecessaryAndRespondWithToken(
+      "bearer_token_abc", base::Time::Max());
+
+  ASSERT_EQ(1, test_url_loader_factory_.NumPending());
+  const network::ResourceRequest& request =
+      test_url_loader_factory_.GetPendingRequest(0)->request;
+  EXPECT_EQ(GetParam() ? "true" : "false",
+            request.headers.GetHeader("x-is-isolated-mode").value_or(""));
+
+  ASSERT_TRUE(test_url_loader_factory_.SimulateResponseForPendingRequest(
+      "https://domain2.example.com/.well-known/pvd", kValidPvdJson2));
+  ASSERT_FALSE(service_->IsRefreshInProgress());
+  ASSERT_EQ(1u, service_->GetProvisioningDomainConfigs().size());
+  EXPECT_EQ(ProvisioningDomainProxyConfig::State::kValid,
+            service_->GetProvisioningDomainConfigs()[0].state);
+}
+
+TEST_P(EnterpriseProxyServiceIsolatedModeTest,
+       CredentialsExpandIsIsolatedModePlaceholder) {
+  constexpr char kPvdIsolatedModeJson[] = R"({
+    "identifier": "domain2.example.com",
+    "proxies": [
+      {
+        "protocol": "https-connect",
+        "identity": "proxy2",
+        "proxy": "proxy2.example.com:443",
+        "google_chrome": {
+          "auth": {
+            "type": "profile_bearer_token",
+            "scope": "cloud_secure_gateway"
+          },
+          "extra_headers": [
+            {
+              "key": "x-is-isolated-mode",
+              "value": "${is_isolated_mode}",
+              "type": "variable"
+            }
+          ]
+        }
+      }
+    ],
+    "proxy-match": [
+      {
+        "proxies": ["proxy2"],
+        "domains": ["*.example.com"]
+      }
+    ]
+  })";
+
+  SetUpDomainAndSimulateResponse(kTestDomain2, kPvdIsolatedModeJson);
+  EnterpriseProxyService::ProxyAuthChallengeMatch match =
+      Classify(CreateProxyAuthChallengeInfo("proxy2.example.com"),
+               GURL("https://foo.example.com/test"));
+  ASSERT_EQ(Decision::kNeedsCredentials, match.decision);
+
+  AuthChallengeFuture future;
+  service_->FetchProxyAuthCredentials(std::move(match), future.GetCallback());
+  identity_test_env_.WaitForAccessTokenRequestIfNecessaryAndRespondWithToken(
+      "access_token", base::Time::Max());
+
+  ASSERT_TRUE(future.Get<1>().has_value());
+  EXPECT_EQ(
+      GetParam() ? u"x-is-isolated-mode=true" : u"x-is-isolated-mode=false",
+      future.Get<1>()->username());
+}
+
+INSTANTIATE_TEST_SUITE_P(All,
+                         EnterpriseProxyServiceIsolatedModeTest,
+                         testing::Bool());
+
+TEST_F(EnterpriseProxyServiceTest, IsolatedModeSkipsPrefCacheReadAndWrite) {
+  // First, populate the pref cache from a regular profile.
+  CreateService();
+  SetPolicyDomains({kTestDomain1});
+  ASSERT_TRUE(
+      base::test::RunUntil([&]() { return service_->IsRefreshInProgress(); }));
+  ASSERT_TRUE(test_url_loader_factory_.SimulateResponseForPendingRequest(
+      "https://domain1.example.com/.well-known/pvd", kValidPvdJson1));
+  ASSERT_FALSE(service_->IsRefreshInProgress());
+  ASSERT_FALSE(service_->GetDynamicRoutingConfig().routing_rules.empty());
+
+  const base::DictValue regular_cache =
+      pref_service_.GetDict(kProvisioningDomainProxyConfigs).Clone();
+  ASSERT_EQ(1u, regular_cache.size());
+
+  // Tear down the regular service and spin up an Isolated Mode service sharing
+  // the same PrefService (simulating OTR OverlayUserPrefStore fallthrough).
+  service_.reset();
+  auth_service_ = std::make_unique<EnterpriseNetworkAuthService>(
+      identity_test_env_.identity_manager(), &pref_service_,
+      &profile_id_service_, version_info::Channel::UNKNOWN,
+      base::NullCallback(), /*is_isolated_mode=*/true);
+  CreateService();
+
+  // Even before the fetch completes, Isolated Mode must not restore the
+  // regular profile's cached routing rules.
+  EXPECT_TRUE(service_->GetDynamicRoutingConfig().routing_rules.empty());
+
+  ASSERT_TRUE(
+      base::test::RunUntil([&]() { return service_->IsRefreshInProgress(); }));
+  ASSERT_TRUE(test_url_loader_factory_.SimulateResponseForPendingRequest(
+      "https://domain1.example.com/.well-known/pvd", "", net::HTTP_FORBIDDEN));
+  ASSERT_FALSE(service_->IsRefreshInProgress());
+
+  // After a failed initial fetch, Isolated Mode still has no routing rules and
+  // has not modified the pref cache.
+  EXPECT_TRUE(service_->GetDynamicRoutingConfig().routing_rules.empty());
+  EXPECT_EQ(regular_cache,
+            pref_service_.GetDict(kProvisioningDomainProxyConfigs));
+
+  // Changing policy to a different domain and completing a valid fetch must
+  // neither prune the existing entry nor write the new entry to the cache.
+  SetPolicyDomains({kTestDomain2});
+  ASSERT_TRUE(
+      base::test::RunUntil([&]() { return service_->IsRefreshInProgress(); }));
+  ASSERT_TRUE(test_url_loader_factory_.SimulateResponseForPendingRequest(
+      "https://domain2.example.com/.well-known/pvd", kValidPvdJson2));
+  ASSERT_FALSE(service_->IsRefreshInProgress());
+
+  ASSERT_EQ(1u, service_->GetProvisioningDomainConfigs().size());
+  EXPECT_EQ(ProvisioningDomainProxyConfig::State::kValid,
+            service_->GetProvisioningDomainConfigs()[0].state);
+  EXPECT_FALSE(service_->GetDynamicRoutingConfig().routing_rules.empty());
+  EXPECT_EQ(regular_cache,
+            pref_service_.GetDict(kProvisioningDomainProxyConfigs));
 }
 
 }  // namespace

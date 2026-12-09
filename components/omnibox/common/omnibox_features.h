@@ -43,7 +43,6 @@ BASE_DECLARE_FEATURE_PARAM(
 BASE_DECLARE_FEATURE(kOnClobberSuggestIOS);
 BASE_DECLARE_FEATURE(kHideContextualGroupHeaders);
 BASE_DECLARE_FEATURE(kHideSuggestionGroupHeaders);
-BASE_DECLARE_FEATURE(kLocalHistoryZeroSuggestBeyondNTP);
 BASE_DECLARE_FEATURE(kZeroSuggestPrefetchDebouncing);
 BASE_DECLARE_FEATURE(kZeroSuggestPrefetchingForComposebox);
 BASE_DECLARE_FEATURE(kZeroSuggestPrefetchingOnSRP);
@@ -172,9 +171,6 @@ BASE_DECLARE_FEATURE(kOmniboxFuseboxPopupVariations);
 
 // Enables Fusebox user education features on Android.
 BASE_DECLARE_FEATURE(kOmniboxFuseboxUserEdModelSubtitles);
-BASE_DECLARE_FEATURE(kOmniboxFuseboxUserEdPlusButtonIph);
-BASE_DECLARE_FEATURE(kOmniboxFuseboxUserEdTabPickerIph);
-BASE_DECLARE_FEATURE(kOmniboxFuseboxUserEdFakeboxAnimation);
 BASE_DECLARE_FEATURE(kOmniboxFuseboxUserEdGuidedTour);
 
 // Navigation experiments.
@@ -243,7 +239,6 @@ BASE_DECLARE_FEATURE(kOmniboxMobileParityUpdate);
 BASE_DECLARE_FEATURE(kOmniboxMobileParityUpdateV2);
 BASE_DECLARE_FEATURE(kOmniboxXGeoFailClosedOnPreciseLeak);
 BASE_DECLARE_FEATURE(kOmniboxValidateDeletionUrl);
-BASE_DECLARE_FEATURE(kExactMatchFavicons);
 BASE_DECLARE_FEATURE(kOmniboxAimImageDownscaling);
 
 // Omnibox suggestions tuning
@@ -334,6 +329,7 @@ BASE_DECLARE_FEATURE(kResetSuggestionsScroll);
 BASE_DECLARE_FEATURE(kOmniboxPostFrameAutocompleteStart);
 BASE_DECLARE_FEATURE(kOmniboxSessionlessVoiceSearch);
 BASE_DECLARE_FEATURE(kSuppressStatusIconDuringHttpNavigation);
+BASE_DECLARE_FEATURE(kOmniboxSuggestSecureUrls);
 BASE_DECLARE_FEATURE(kOmniboxAndroidIntranetRedirect);
 // If enabled, the Omnibox, New Tab Page and toolbar mic buttons delegate voice
 // capture and transcription to the Android Google App Voice Plate.
@@ -360,6 +356,11 @@ BASE_DECLARE_FEATURE(kPlatformAgnosticXGeo);
 // matches for the same URL with different casing, so verbatim input casing is
 // preserved for URL paths, which may be case sensitive.
 BASE_DECLARE_FEATURE(kOmniboxPreserveVerbatimUrlCase);
+
+// If enabled, `ShortcutsBackend` uses `USER_VISIBLE` task priority instead of
+// `BEST_EFFORT` for its database task runner; and enables database loading
+// optimizations during startup.
+BASE_DECLARE_FEATURE(kShortcutsBackendFastStartup);
 
 // If enabled, Inline Location Signaling is enabled gating all development
 // and experimentation for the feature.

@@ -306,6 +306,41 @@ suite('PinnedToolbarAction', function() {
     assertEquals(1, movedByCalls[1]![1]);
   });
 
+  test('Keyboard left/right arrows do not move popped-out action', async () => {
+    let moveByCalls = 0;
+    const mockHandler = {
+      movePinnedToolbarActionBy: () => {
+        moveByCalls++;
+      },
+      invokePinnedToolbarAction: () => {},
+    };
+    BrowserProxyImpl.setInstance({toolbarUIHandler: mockHandler} as any);
+
+    action.poppedOut = true;
+    await microtasksFinished();
+
+    let reorderEvents = 0;
+    action.addEventListener('toolbar-action-keyboard-reorder', () => {
+      reorderEvents++;
+    });
+
+    const button = action.shadowRoot!.querySelector('toolbar-chip-button');
+    for (const key of ['ArrowLeft', 'ArrowRight']) {
+      const event = new KeyboardEvent('keydown', {
+        key,
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+      });
+      button.dispatchEvent(event);
+      // The event is consumed so it isn't handled as arrow key navigation.
+      assertTrue(event.defaultPrevented);
+    }
+    assertEquals(0, moveByCalls);
+    assertEquals(0, reorderEvents);
+  });
+
   test('Sets aria-pressed based on highlighted state', async () => {
     const button = action.shadowRoot!.querySelector('toolbar-chip-button')!
                        .shadowRoot!.querySelector('#button')!;
@@ -663,6 +698,34 @@ suite('PinnedToolbarAction', function() {
       rootStyle.removeProperty('--color-toolbar-action-item-engaged');
       rootStyle.removeProperty('--color-avatar-button-highlight-default');
       rootStyle.removeProperty('--color-toolbar-feature-promo-highlight');
+    }
+  });
+
+  test('ScanningProgressRingRespectsReducedMotion', async () => {
+    const prefersReducedMotion =
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+    action.state = {
+      ...action.state,
+      progressRing: {
+        status: DownloadProgressRingStatus.kScanning,
+        progressPercentage: null,
+      },
+    };
+    await action.updateComplete;
+
+    const shadowRoot: ShadowRoot = action.shadowRoot;
+    const fill = shadowRoot.querySelector<SVGElement>(
+        '.progress-ring[status="scanning"] .fill')!;
+    assertTrue(!!fill);
+    if (prefersReducedMotion) {
+      assertEquals('none', window.getComputedStyle(fill).animationName);
+      assertEquals('0s', window.getComputedStyle(fill).animationDuration);
+      assertEquals(0, fill.getAnimations().length);
+    } else {
+      assertEquals(
+          'progress-ring-spin', window.getComputedStyle(fill).animationName);
+      assertEquals(1, fill.getAnimations().length);
     }
   });
 });

@@ -112,7 +112,7 @@ public class NtpSyncedThemeManager
     public void onFinishNativeInitialization(Profile profile) {
         // On tablets, this method is called regardless of the policy, so guard here. The policy is
         // fixed for the lifetime of the process.
-        if (!NtpCustomizationUtils.isNtpThemeCustomizationEnabledByPolicy()) return;
+        if (!NtpCustomizationUtils.isNtpThemeEditableByUser()) return;
 
         if (mProfile == profile) return;
 
@@ -121,7 +121,7 @@ public class NtpSyncedThemeManager
         }
         ProfileManager.addObserver(this);
         mProfile = profile;
-        mImageFetcher = NtpCustomizationUtils.createImageFetcher(profile);
+        mImageFetcher = NtpCustomizationUtils.createNetworkImageFetcher(profile);
         mNtpSyncedThemeBridge = NtpSyncedThemeBridge.getForProfile(profile);
         mNtpSyncedThemeBridge.setObserver(this);
         // A theme synced before the observer attached is only stored in native preferences.
@@ -367,15 +367,17 @@ public class NtpSyncedThemeManager
         }
 
         // 3b. Custom Hex Color Theme
+        // Custom color sync is not supported yet; keep it local to this device.
         // TODO(crbug.com/488439751): Support syncing custom hex colors across devices.
         if (data instanceof NtpBackgroundDataCustomizedColor
                 || data.getBackgroundType() == NtpBackgroundType.COLOR_FROM_HEX) {
+            mNtpSyncedThemeBridge.selectLocalTheme();
             return;
         }
 
         // 4. Local Uploaded Image
         if (data instanceof NtpBackgroundDataUploadImage) {
-            mNtpSyncedThemeBridge.selectLocalBackgroundImage();
+            mNtpSyncedThemeBridge.selectLocalTheme();
             return;
         }
 

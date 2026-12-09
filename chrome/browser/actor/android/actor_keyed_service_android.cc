@@ -220,7 +220,7 @@ void CreateBackgroundTabForTask(
   auto j_callback = base::android::ToJniCallback(
       env, base::BindOnce(
                [](ActorKeyedService::CreateActorTabCallback callback,
-                  const base::android::JavaRef<jobject>& j_tab) {
+                  base::android::JavaRef<jobject> j_tab) {
                  tabs::TabInterface* tab = nullptr;
                  if (j_tab) {
                    if (TabAndroid* tab_android = TabAndroid::GetNativeTab(
@@ -233,6 +233,23 @@ void CreateBackgroundTabForTask(
                std::move(callback)));
   Java_ActorKeyedService_createBackgroundTabForTask(
       env, bridge->GetJavaObject(), profile, task_id.value(), j_callback);
+}
+
+void DiscardBackgroundTabForTask(Profile* profile,
+                                 TaskId task_id,
+                                 tabs::TabInterface* tab) {
+  if (!profile || !tab) {
+    return;
+  }
+  ActorKeyedService* service =
+      ActorKeyedServiceFactory::GetActorKeyedService(profile);
+  if (!service) {
+    return;
+  }
+  ActorKeyedServiceAndroid* bridge = ActorKeyedServiceAndroid::Get(service);
+  Java_ActorKeyedService_discardBackgroundTabForTask(
+      AttachCurrentThread(), bridge->GetJavaObject(), profile, task_id.value(),
+      static_cast<TabAndroid*>(tab));
 }
 
 void ActorKeyedServiceAndroid::OnMessageTriggerTaskStopped(

@@ -4,7 +4,9 @@
 
 #include "chrome/browser/new_tab_page/modules/widget_platform/widget_platform_page_handler.h"
 
+#include <algorithm>
 #include <array>
+#include <iterator>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -12,32 +14,75 @@
 #include <vector>
 
 #include "base/check.h"
+#include "base/feature_list.h"
 #include "base/functional/bind.h"
+#include "base/strings/strcat.h"
 #include "base/values.h"
+#include "chrome/browser/new_tab_page/modules/modules_constants.h"
 #include "chrome/browser/new_tab_page/prefs/ntp_pref_names.h"
+#include "chrome/common/webui_url_constants.h"
+#include "chrome/grit/generated_resources.h"
 #include "components/prefs/pref_service.h"
+#include "components/search/ntp_features.h"
+#include "ui/base/l10n/l10n_util.h"
+#include "url/gurl.h"
 
 namespace {
 
+using ntp::widget_platform::mojom::PresetDetails;
+using ntp::widget_platform::mojom::PresetDetailsPtr;
 using ntp::widget_platform::mojom::WidgetLayoutItem;
 using ntp::widget_platform::mojom::WidgetLayoutItemPtr;
 using ntp::widget_platform::mojom::WidgetPlatformState;
 using ntp::widget_platform::mojom::WidgetPlatformStatePtr;
 using ntp::widget_platform::mojom::WidgetSize;
+using ntp::widget_platform::mojom::WidgetSizePtr;
 
-constexpr std::array<std::string_view, 1> kBuiltInPresetIds = {
-    ntp::kClassicWidgetPresetId,
+struct BuiltInPreset {
+  std::string_view id;
+  int label_message_id;
+  int description_message_id;
+  std::string_view thumbnail_path;
 };
 
+constexpr auto kBuiltInPresets = std::to_array<BuiltInPreset>({
+    {ntp::kClassicWidgetPresetId, IDS_NTP_WIDGET_PLATFORM_PRESET_CLASSIC_LABEL,
+     IDS_NTP_WIDGET_PLATFORM_PRESET_CLASSIC_DESCRIPTION,
+     "modules/widget_platform/icons/preset_classic.png"},
+    {ntp::kProductivityWidgetPresetId,
+     IDS_NTP_WIDGET_PLATFORM_PRESET_PRODUCTIVITY_LABEL,
+     IDS_NTP_WIDGET_PLATFORM_PRESET_PRODUCTIVITY_DESCRIPTION,
+     "modules/widget_platform/icons/preset_productivity.png"},
+});
+
+base::DictValue MakeDefaultWidgetLayoutEntry(std::string_view module_id) {
+  return base::DictValue()
+      .Set(ntp::kWidgetIdKey, module_id)
+      .Set(ntp::kWidgetColSpanKey, static_cast<int>(ntp::kDefaultWidgetColSpan))
+      .Set(ntp::kWidgetRowSpanKey, static_cast<int>(ntp::kDefaultWidgetRowSpan))
+      .Set(ntp::kWidgetEnabledKey, true);
+}
+
 // Builds the initial `presets` dictionary containing all built-in presets with
-// their default layouts (`"classic"` starts empty with zero enabled widgets).
-// Future built-in presets add their ID to `kBuiltInPresetIds` and their default
+// their default layouts (`"classic"` starts empty with zero enabled widgets;
+// `"productivity"` starts with Google Calendar, Drive, and Launchpad enabled).
+// Future built-in presets add an entry to `kBuiltInPresets` and their default
 // `layout` list here.
 base::DictValue BuildInitialPresetsDict() {
   base::DictValue presets;
   presets.Set(
       ntp::kClassicWidgetPresetId,
       base::DictValue().Set(ntp::kWidgetPresetLayoutKey, base::ListValue()));
+  presets.Set(
+      ntp::kProductivityWidgetPresetId,
+      base::DictValue().Set(
+          ntp::kWidgetPresetLayoutKey,
+          base::ListValue()
+              .Append(MakeDefaultWidgetLayoutEntry(
+                  ntp_modules::kGoogleCalendarModuleId))
+              .Append(MakeDefaultWidgetLayoutEntry(ntp_modules::kDriveModuleId))
+              .Append(MakeDefaultWidgetLayoutEntry(
+                  ntp_modules::kLaunchpadModuleId))));
   return presets;
 }
 
@@ -109,7 +154,88 @@ std::optional<std::string> GetStoredActivePresetId(
   return *active_id;
 }
 
+// The onboarding preview ends once this many impressions are recorded.
+constexpr int kWidgetOnboardingMaxImpressionCount = 30;
+
+// A missing or non-bool `previewing` means onboarding has not finished.
+bool IsPreviewing(const base::DictValue& root) {
+  return root.FindBool(ntp::kWidgetPlatformPreviewingKey).value_or(true);
+}
+
+void SavePresetLayout(PrefService* pref_service,
+                      std::string_view preset_id,
+                      const std::vector<WidgetLayoutItemPtr>& items) {
+  base::ListValue list;
+  list.reserve(items.size());
+  for (const auto& item : items) {
+    list.Append(
+        base::DictValue()
+            .Set(ntp::kWidgetIdKey, item->module_id)
+            .Set(ntp::kWidgetColSpanKey, static_cast<int>(item->size->col_span))
+            .Set(ntp::kWidgetRowSpanKey, static_cast<int>(item->size->row_span))
+            .Set(ntp::kWidgetEnabledKey, item->enabled));
+  }
+
+  base::DictValue root =
+      pref_service->GetDict(ntp_prefs::kNtpWidgetPlatformPresets).Clone();
+  base::DictValue* presets = root.EnsureDict(ntp::kWidgetPlatformPresetsKey);
+  base::DictValue* preset_dict = presets->EnsureDict(preset_id);
+  preset_dict->Set(ntp::kWidgetPresetLayoutKey, std::move(list));
+  pref_service->SetDict(ntp_prefs::kNtpWidgetPlatformPresets, std::move(root));
+}
+
 }  // namespace
+
+namespace ntp {
+
+void SetWidgetModulesDisabled(PrefService* pref_service,
+                              const std::vector<std::string>& module_ids,
+                              bool disabled) {
+  CHECK(pref_service);
+  if (module_ids.empty()) {
+    return;
+  }
+
+  const base::DictValue& current =
+      pref_service->GetDict(ntp_prefs::kNtpWidgetPlatformPresets);
+  const std::optional<std::string> active_preset_id =
+      GetStoredActivePresetId(current);
+  if (!active_preset_id.has_value()) {
+    return;
+  }
+
+  std::vector<WidgetLayoutItemPtr> items =
+      ReadPresetLayout(current, *active_preset_id);
+  bool layout_modified = false;
+  for (const std::string& module_id : module_ids) {
+    auto it = std::ranges::find(
+        items, module_id,
+        [](const WidgetLayoutItemPtr& item) { return item->module_id; });
+    if (it != items.end()) {
+      if ((*it)->enabled != !disabled) {
+        (*it)->enabled = !disabled;
+        if (!disabled) {
+          std::rotate(it, std::next(it), items.end());
+        }
+        layout_modified = true;
+      }
+    } else {
+      items.push_back(WidgetLayoutItem::New(
+          module_id,
+          WidgetSize::New(kDefaultWidgetColSpan, kDefaultWidgetRowSpan),
+          !disabled));
+      layout_modified = true;
+    }
+  }
+
+  if (!layout_modified) {
+    return;
+  }
+
+  SavePresetLayout(pref_service, *active_preset_id, items);
+}
+
+}  // namespace ntp
 
 WidgetPlatformPageHandler::WidgetPlatformPageHandler(
     mojo::PendingReceiver<ntp::widget_platform::mojom::PageHandler>
@@ -132,6 +258,10 @@ WidgetPlatformPageHandler::WidgetPlatformPageHandler(
       ntp_prefs::kNtpWidgetPlatformPresets,
       base::BindRepeating(&WidgetPlatformPageHandler::PushWidgetPlatformState,
                           base::Unretained(this)));
+  pref_change_registrar_.Add(
+      ntp_prefs::kNtpFocusModeEnabled,
+      base::BindRepeating(&WidgetPlatformPageHandler::UpdateFocusModeEnabled,
+                          base::Unretained(this)));
 }
 
 WidgetPlatformPageHandler::~WidgetPlatformPageHandler() = default;
@@ -140,7 +270,26 @@ void WidgetPlatformPageHandler::UpdateWidgetPlatformState() {
   const base::DictValue& current =
       pref_service_->GetDict(ntp_prefs::kNtpWidgetPlatformPresets);
   base::DictValue updated = current.Clone();
-  if (PopulateMissingBuiltInPresets(updated)) {
+  bool modified = PopulateMissingBuiltInPresets(updated);
+
+  // Without an active preset, onboarding starts by previewing `classic`.
+  if (!GetStoredActivePresetId(updated).has_value()) {
+    updated.Set(ntp::kWidgetPlatformActivePresetIdKey,
+                ntp::kClassicWidgetPresetId);
+    updated.Set(ntp::kWidgetPlatformPreviewingKey, true);
+    modified = true;
+  }
+
+  // The impression cap ends the preview; the previewed preset stays active.
+  if (IsPreviewing(updated) &&
+      pref_service_->GetInteger(
+          ntp_prefs::kNtpWidgetOnboardingImpressionCount) >=
+          kWidgetOnboardingMaxImpressionCount) {
+    updated.Set(ntp::kWidgetPlatformPreviewingKey, false);
+    modified = true;
+  }
+
+  if (modified) {
     pref_service_->SetDict(ntp_prefs::kNtpWidgetPlatformPresets,
                            std::move(updated));
     // Writing to `kNtpWidgetPlatformPresets` already notifies
@@ -150,15 +299,135 @@ void WidgetPlatformPageHandler::UpdateWidgetPlatformState() {
   PushWidgetPlatformState();
 }
 
+void WidgetPlatformPageHandler::RecordOnboardingImpression() {
+  const base::DictValue& root =
+      pref_service_->GetDict(ntp_prefs::kNtpWidgetPlatformPresets);
+  if (!GetStoredActivePresetId(root).has_value() || !IsPreviewing(root)) {
+    return;
+  }
+  const int count =
+      pref_service_->GetInteger(ntp_prefs::kNtpWidgetOnboardingImpressionCount);
+  // Reaching the cap does not end the preview here; the next
+  // `UpdateWidgetPlatformState()` does, so the open page keeps its banner.
+  if (count >= kWidgetOnboardingMaxImpressionCount) {
+    return;
+  }
+  pref_service_->SetInteger(ntp_prefs::kNtpWidgetOnboardingImpressionCount,
+                            std::max(0, count) + 1);
+}
+
+void WidgetPlatformPageHandler::SetWidgetSize(const std::string& module_id,
+                                              WidgetSizePtr new_size) {
+  const base::DictValue& root =
+      pref_service_->GetDict(ntp_prefs::kNtpWidgetPlatformPresets);
+  const std::optional<std::string> active_preset_id =
+      GetStoredActivePresetId(root);
+  if (!active_preset_id.has_value() || IsPreviewing(root)) {
+    return;
+  }
+  std::vector<WidgetLayoutItemPtr> items =
+      ReadPresetLayout(root, *active_preset_id);
+
+  auto target_it = std::ranges::find(
+      items, module_id,
+      [](const WidgetLayoutItemPtr& item) { return item->module_id; });
+  if (target_it == items.end() || (*target_it)->size.Equals(new_size)) {
+    return;
+  }
+
+  (*target_it)->size = std::move(new_size);
+  SavePresetLayout(pref_service_, *active_preset_id, items);
+}
+
+void WidgetPlatformPageHandler::SetWidgetPosition(
+    const std::string& module_id,
+    const std::optional<std::string>& insert_before_module_id) {
+  if (insert_before_module_id == module_id) {
+    return;
+  }
+  const base::DictValue& root =
+      pref_service_->GetDict(ntp_prefs::kNtpWidgetPlatformPresets);
+  const std::optional<std::string> active_preset_id =
+      GetStoredActivePresetId(root);
+  if (!active_preset_id.has_value() || IsPreviewing(root)) {
+    return;
+  }
+  std::vector<WidgetLayoutItemPtr> items =
+      ReadPresetLayout(root, *active_preset_id);
+
+  auto target_it = std::ranges::find(
+      items, module_id,
+      [](const WidgetLayoutItemPtr& item) { return item->module_id; });
+  if (target_it == items.end()) {
+    return;
+  }
+
+  WidgetLayoutItemPtr moved = std::move(*target_it);
+  items.erase(target_it);
+  auto insert_it = items.end();
+  if (insert_before_module_id.has_value()) {
+    insert_it = std::ranges::find(
+        items, *insert_before_module_id,
+        [](const WidgetLayoutItemPtr& item) { return item->module_id; });
+  }
+  items.insert(insert_it, std::move(moved));
+
+  SavePresetLayout(pref_service_, *active_preset_id, items);
+}
+
+void WidgetPlatformPageHandler::SetActiveWidgetPreset(
+    const std::string& preset_id,
+    bool previewing) {
+  if (!std::ranges::contains(kBuiltInPresets, preset_id, &BuiltInPreset::id)) {
+    return;
+  }
+  const base::DictValue& current =
+      pref_service_->GetDict(ntp_prefs::kNtpWidgetPlatformPresets);
+  const std::string* stored_active_id =
+      current.FindString(ntp::kWidgetPlatformActivePresetIdKey);
+  if (stored_active_id && *stored_active_id == preset_id &&
+      IsPreviewing(current) == previewing) {
+    return;
+  }
+
+  base::DictValue root = current.Clone();
+  PopulateMissingBuiltInPresets(root);
+  root.Set(ntp::kWidgetPlatformActivePresetIdKey, preset_id);
+  root.Set(ntp::kWidgetPlatformPreviewingKey, previewing);
+  pref_service_->SetDict(ntp_prefs::kNtpWidgetPlatformPresets, std::move(root));
+}
+
+void WidgetPlatformPageHandler::UpdatePresetDetails() {
+  std::vector<PresetDetailsPtr> presets;
+  presets.reserve(kBuiltInPresets.size());
+  for (const BuiltInPreset& preset : kBuiltInPresets) {
+    presets.push_back(PresetDetails::New(
+        std::string(preset.id),
+        l10n_util::GetStringUTF8(preset.label_message_id),
+        l10n_util::GetStringUTF8(preset.description_message_id),
+        GURL(base::StrCat(
+            {chrome::kChromeUINewTabPageURL, preset.thumbnail_path}))));
+  }
+  page_->SetWidgetPresetDetails(std::move(presets));
+}
+
+void WidgetPlatformPageHandler::SetFocusModeEnabled(bool enabled) {
+  if (!base::FeatureList::IsEnabled(ntp_features::kNtpWidgetPlatform)) {
+    return;
+  }
+  pref_service_->SetBoolean(ntp_prefs::kNtpFocusModeEnabled, enabled);
+}
+
+void WidgetPlatformPageHandler::UpdateFocusModeEnabled() {
+  page_->SetFocusModeEnabled(IsFocusModeEnabled());
+}
+
 void WidgetPlatformPageHandler::PushWidgetPlatformState() {
   const base::DictValue& root =
       pref_service_->GetDict(ntp_prefs::kNtpWidgetPlatformPresets);
   auto state = WidgetPlatformState::New();
   state->active_preset_id = GetStoredActivePresetId(root);
-  state->presets.reserve(kBuiltInPresetIds.size());
-  for (std::string_view id : kBuiltInPresetIds) {
-    state->presets.emplace_back(id);
-  }
+  state->previewing = IsPreviewing(root);
 
   if (state->active_preset_id.has_value()) {
     std::vector<WidgetLayoutItemPtr> stored =
@@ -173,4 +442,9 @@ void WidgetPlatformPageHandler::PushWidgetPlatformState() {
   }
 
   page_->SetWidgetPlatformState(std::move(state));
+}
+
+bool WidgetPlatformPageHandler::IsFocusModeEnabled() const {
+  return base::FeatureList::IsEnabled(ntp_features::kNtpWidgetPlatform) &&
+         pref_service_->GetBoolean(ntp_prefs::kNtpFocusModeEnabled);
 }

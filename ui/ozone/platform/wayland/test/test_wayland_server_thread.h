@@ -39,6 +39,7 @@
 #include "ui/ozone/platform/wayland/test/test_wp_color_manager.h"
 #include "ui/ozone/platform/wayland/test/test_wp_linux_drm_syncobj.h"
 #include "ui/ozone/platform/wayland/test/test_wp_pointer_gestures.h"
+#include "ui/ozone/platform/wayland/test/test_xdg_session_manager.h"
 #include "ui/ozone/platform/wayland/test/test_xx_session_manager.h"
 #include "ui/ozone/platform/wayland/test/test_zwp_tablet.h"
 #include "ui/ozone/platform/wayland/test/test_zwp_text_input_manager.h"
@@ -79,6 +80,8 @@ struct ServerConfig {
   bool supports_xdg_toplevel_drag = false;
   // Whether to advertise the xx_session_manager_v1 global.
   bool supports_session_management = false;
+  // Whether to advertise the xdg_session_manager_v1 global.
+  bool supports_xdg_session_management = false;
   // Whether to advertise the zxdg_output_manager_v1 global.
   bool supports_xdg_output = false;
   // Whether to advertise the zwp_tablet_manager_v2 and
@@ -90,6 +93,8 @@ struct ServerConfig {
   bool supports_xdg_decoration = false;
   // Whether to advertise the Mutter-specific gtk_shell1 global.
   bool supports_gtk_shell = false;
+  // Version advertised by the xdg_wm_base global.
+  uint32_t xdg_shell_version = MockXdgShell::kDefaultVersion;
 };
 
 class TestWaylandServerThread;
@@ -171,6 +176,7 @@ class TestWaylandServerThread : public base::Thread,
   }
   MockZwpLinuxDmabufV1* zwp_linux_dmabuf_v1() { return &zwp_linux_dmabuf_v1_; }
   TestWpColorManager* wp_color_manager() { return &wp_color_manager_; }
+  TestXdgSessionManager* xdg_session_manager() { return &xdg_session_manager_; }
   TestZwpTabletManager* zwp_tablet_manager() { return &zwp_tablet_manager_; }
   TestGtkShell1* gtk_shell1() { return &gtk_shell1_; }
 
@@ -263,6 +269,7 @@ class TestWaylandServerThread : public base::Thread,
   MockXdgToplevelIconManagerV1 xdg_toplevel_icon_manager_v1_;
   TestWpColorManager wp_color_manager_;
   TestOrgKdeKwinAppmenuManager org_kde_kwin_appmenu_manager_;
+  TestXdgSessionManager xdg_session_manager_;
   TestXxSessionManager xx_session_manager_;
   TestZwpTabletManager zwp_tablet_manager_;
   TestWpCursorShapeManager wp_cursor_shape_manager_;

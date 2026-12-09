@@ -115,17 +115,18 @@ BASE_FEATURE(kLinuxPerProfileAppId, base::FEATURE_DISABLED_BY_DEFAULT);
 #endif
 
 BASE_FEATURE(kTabStripDeclutter, base::FEATURE_ENABLED_BY_DEFAULT);
+BASE_FEATURE(kTabStripDeclutterFollowUp, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE_PARAM(bool,
                    kTabStripDeclutterActiveTabCloseHideEnabled,
-                   &kTabStripDeclutter,
+                   &kTabStripDeclutterFollowUp,
                    true);
 BASE_FEATURE_PARAM(bool,
                    kTabStripDeclutterInactiveTabCloseHideEnabled,
-                   &kTabStripDeclutter,
+                   &kTabStripDeclutterFollowUp,
                    true);
 BASE_FEATURE_PARAM(int,
                    kTabStripDeclutterMaxTabWidthForCloseHide,
-                   &kTabStripDeclutter,
+                   &kTabStripDeclutterFollowUp,
                    100);
 BASE_FEATURE(kToolbarGlowUp, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE_PARAM(bool,
@@ -156,6 +157,9 @@ BASE_FEATURE(kSettingsRefresh2026, base::FEATURE_DISABLED_BY_DEFAULT);
 // and the search WebUI that consumes it. Only takes effect when
 // kSettingsRefresh2026 is also enabled.
 BASE_FEATURE(kSettingsSearch2026, base::FEATURE_DISABLED_BY_DEFAULT);
+// Enables the standalone Toolbar subpage (chrome://settings/appearance/toolbar)
+// in Settings.
+BASE_FEATURE(kSettingsToolbarSubpage, base::FEATURE_DISABLED_BY_DEFAULT);
 // Enables search in the app Chrome menu. Only takes effect when
 // kAppMenuGlowUp is also enabled, since the search bar is part of the
 // action-based app menu.
@@ -186,6 +190,18 @@ BASE_FEATURE_PARAM(double,
 bool IsTabStripDeclutterEnabled() {
   return base::FeatureList::IsEnabled(kDesktopGlowUp) ||
          base::FeatureList::IsEnabled(kTabStripDeclutter);
+}
+
+bool IsTabStripDeclutterActiveTabCloseHideEnabled() {
+  return IsTabStripDeclutterEnabled() &&
+         base::FeatureList::IsEnabled(kTabStripDeclutterFollowUp) &&
+         kTabStripDeclutterActiveTabCloseHideEnabled.Get();
+}
+
+bool IsTabStripDeclutterInactiveTabCloseHideEnabled() {
+  return IsTabStripDeclutterEnabled() &&
+         base::FeatureList::IsEnabled(kTabStripDeclutterFollowUp) &&
+         kTabStripDeclutterInactiveTabCloseHideEnabled.Get();
 }
 
 bool IsToolbarGlowUpEnabled() {
@@ -377,10 +393,6 @@ BASE_FEATURE(kMigrateManagementPageToWebUIOnMobile,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
 #if BUILDFLAG(IS_MAC)
-BASE_FEATURE(kViewsJSAppModalDialog, base::FEATURE_DISABLED_BY_DEFAULT);
-#endif
-
-#if BUILDFLAG(IS_MAC)
 BASE_FEATURE(kMacDeferInputContextUntilFirstPaint,
              base::FEATURE_DISABLED_BY_DEFAULT);
 #endif
@@ -388,16 +400,11 @@ BASE_FEATURE(kMacDeferInputContextUntilFirstPaint,
 BASE_FEATURE(kPageSpecificDataDialogRelatedInstalledAppsSection,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
-BASE_FEATURE(kLensOverlayHomeworkPageActionFocusOptimization,
-             base::FEATURE_ENABLED_BY_DEFAULT);
-
 BASE_FEATURE(kPageActionAnchoredMessageEasyDismiss,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kPageActionAnchoredMessageActiveTabOnly,
              base::FEATURE_DISABLED_BY_DEFAULT);
-
-BASE_FEATURE(kAiModePageActionOptimization, base::FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE(kPageActionsFocusChangeOptimizations,
              base::FEATURE_DISABLED_BY_DEFAULT);
@@ -411,8 +418,6 @@ BASE_FEATURE(kPageActionsElevatedToolbar, base::FEATURE_DISABLED_BY_DEFAULT);
 bool IsPageActionsElevatedToolbarEnabled() {
   return base::FeatureList::IsEnabled(kPageActionsElevatedToolbar);
 }
-
-BASE_FEATURE(kByDateHistoryInSidePanel, base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kTabsFromOtherDevicesSidePanel, base::FEATURE_DISABLED_BY_DEFAULT);
 

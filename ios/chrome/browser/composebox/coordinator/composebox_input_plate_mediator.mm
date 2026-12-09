@@ -65,6 +65,7 @@
 #import "ios/chrome/browser/cobrowse/shared/metrics/assistant_aim_metrics_constants.h"
 #import "ios/chrome/browser/cobrowse/shared/metrics/assistant_aim_metrics_recorder.h"
 #import "ios/chrome/browser/composebox/coordinator/composebox_constants.h"
+#import "ios/chrome/browser/composebox/coordinator/composebox_drag_and_drop_helper.h"
 #import "ios/chrome/browser/composebox/coordinator/composebox_input_plate_mediator+testing.h"
 #import "ios/chrome/browser/composebox/coordinator/composebox_query_contextualizer_delegate_bridge.h"
 #import "ios/chrome/browser/composebox/coordinator/composebox_url_loader.h"
@@ -112,6 +113,7 @@
 #import "ios/chrome/browser/url_loading/model/url_loading_params.h"
 #import "ios/chrome/browser/url_loading/model/url_loading_util.h"
 #import "ios/chrome/browser/voice/model/voice_search_navigations_tab_helper.h"
+#import "ios/chrome/browser/voice/model/voice_search_url_rewriter.h"
 #import "ios/chrome/common/NSString+Chromium.h"
 #import "ios/chrome/common/ui/favicon/favicon_attributes.h"
 #import "ios/chrome/common/ui/util/image_util.h"
@@ -671,20 +673,34 @@ lens::ImageEncodingOptions GetDefaultImageEncodingOptions() {
   }
 
   for (NSURL* url in attachments.files) {
-    GURL gurl(url.absoluteString.UTF8String);
-
-    UTType* contentType = nil;
     BOOL accessing = [url startAccessingSecurityScopedResource];
-    [url getResourceValue:&contentType forKey:NSURLContentTypeKey error:nil];
-    BOOL isPDF = [contentType conformsToType:UTTypePDF];
-
     auto stopAccessScopedResourcesIfNeeded = ^{
       if (accessing) {
         [url stopAccessingSecurityScopedResource];
       }
     };
 
-    [self processFileURL:gurl
+    UTType* contentType = nil;
+    if (![url getResourceValue:&contentType
+                        forKey:NSURLContentTypeKey
+                         error:nil]) {
+      [self.delegate showSnackbarForItemUploadDidFail];
+      stopAccessScopedResourcesIfNeeded();
+      continue;
+    }
+
+    if ([contentType conformsToType:UTTypeImage]) {
+      NSItemProvider* provider =
+          [[NSItemProvider alloc] initWithContentsOfURL:url];
+      [self processImageItemProvider:provider
+                             assetID:url.absoluteString
+                              source:ComposeboxInputItemSource::kFilePicker
+                          completion:stopAccessScopedResourcesIfNeeded];
+      continue;
+    }
+
+    BOOL isPDF = [contentType conformsToType:UTTypePDF];
+    [self processFileURL:net::GURLWithNSURL(url)
                    isPDF:isPDF
               completion:stopAccessScopedResourcesIfNeeded];
   }
@@ -1039,6 +1055,21 @@ lens::ImageEncodingOptions GetDefaultImageEncodingOptions() {
       }));
 }
 
+- (void)processFileItemProvider:(NSItemProvider*)itemProvider
+                          isPDF:(BOOL)isPDF {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(_sequenceChecker);
+  if (!_items) {
+    return;
+  }
+
+  __weak __typeof(self) weakSelf = self;
+  LoadComposeboxDroppedFile(
+      itemProvider, isPDF,
+      base::BindOnce(^(ComposeboxDroppedFileResult result) {
+        [weakSelf didReadDroppedFile:std::move(result) isPDF:isPDF];
+      }));
+}
+
 - (void)processImageItemProvider:(NSItemProvider*)itemProvider
                          assetID:(NSString*)assetID
                           source:(ComposeboxInputItemSource)source {
@@ -1180,6 +1211,10 @@ lens::ImageEncodingOptions GetDefaultImageEncodingOptions() {
     case contextual_search::ContextUploadStatus::kProcessingSuggestSignalsReady:
       // Signals are ready, we are no longer waiting.
       _awaitingAttachmentSignals = NO;
+      // The signals can be ready as soon as the upload starts, before the
+      // context change is notified, so notifies it first for the reloaded
+      // suggestions to see the attachment.
+      [self notifyContextChanged];
       [self reloadSuggestions];
       break;
     case contextual_search::ContextUploadStatus::kNotUploaded:
@@ -1254,11 +1289,13 @@ lens::ImageEncodingOptions GetDefaultImageEncodingOptions() {
 
   [_items removeItem:item];
 
+  // Notifies the context change first, so the reloaded suggestions see the
+  // input state without the item (e.g. Create Images without an image).
+  [self notifyContextChanged];
+
   if (_contextualSearchSession) {
     [self reloadSuggestions];
   }
-
-  [self notifyContextChanged];
 }
 
 // Returns whether `item`'s URL is equivalent to the current visible URL of the
@@ -1282,6 +1319,9 @@ lens::ImageEncodingOptions GetDefaultImageEncodingOptions() {
     return NO;
   }
   const GURL& currentURL = webState->GetVisibleURL();
+  if (item.tabURL.is_empty() && currentURL.is_empty()) {
+    return YES;
+  }
   if (_contextualSearchSession) {
     return _contextualSearchSession->AreUrlsEquivalent(
         item.tabURL, base::SysNSStringToUTF8(item.title), currentURL,
@@ -1422,10 +1462,8 @@ lens::ImageEncodingOptions GetDefaultImageEncodingOptions() {
     return;
   }
 
-  bool use_apc_v2 = IsComposeboxAimRichAPCExtractionEnabled();
-  PageContextWrapperConfig config = PageContextWrapperConfigBuilder()
-                                        .SetDefaultRichExtraction(use_apc_v2)
-                                        .Build();
+  PageContextWrapperConfig config =
+      PageContextWrapperConfigBuilder().SetDefaultRichExtraction(true).Build();
 
   PageContextWrapper* pageContextWrapper = [self
       newPageContextWrapperForWebState:webState
@@ -2191,6 +2229,9 @@ lens::ImageEncodingOptions GetDefaultImageEncodingOptions() {
 - (void)didCreateSearchURL:(GURL)URL fromVoiceSearch:(BOOL)fromVoiceSearch {
   DCHECK_CALLED_ON_VALID_SEQUENCE(_sequenceChecker);
   [self recordNavigationInitiated];
+  if (fromVoiceSearch) {
+    URL = AppendVoiceSearchQueryParam(URL);
+  }
 
   // If the active tab is attached to the composebox, an AIM query should
   // invoke the Assistant directly using the query URL instead of routing
@@ -2525,37 +2566,72 @@ lens::ImageEncodingOptions GetDefaultImageEncodingOptions() {
     return;
   }
 
-  // Start the file upload immediately.
+  UTType* contentType = nil;
+  BOOL isPDF =
+      item.type == ComposeboxInputItemType::kComposeboxInputItemTypePDF;
+  if (!isPDF && item.fileURL) {
+    [item.fileURL getResourceValue:&contentType
+                            forKey:NSURLContentTypeKey
+                             error:nil];
+  }
+  [self startFileUploadForItem:item
+                      withData:data
+                      mimeType:ComposeboxMimeTypeForContentType(contentType,
+                                                                isPDF)];
+}
+
+// Handles a dropped file read in memory by `LoadComposeboxDroppedFile`.
+- (void)didReadDroppedFile:(ComposeboxDroppedFileResult)result
+                     isPDF:(BOOL)isPDF {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(_sequenceChecker);
+  if (!_items) {
+    return;
+  }
+
+  switch (result.status) {
+    case ComposeboxDroppedFileStatus::kFailed:
+    case ComposeboxDroppedFileStatus::kTooLarge:
+      [self.delegate showSnackbarForItemUploadDidFail];
+      return;
+    case ComposeboxDroppedFileStatus::kSuccess:
+      break;
+  }
+
+  ComposeboxInputItemType itemType =
+      isPDF ? ComposeboxInputItemType::kComposeboxInputItemTypePDF
+            : ComposeboxInputItemType::kComposeboxInputItemTypeRawFile;
+  ComposeboxInputItem* item = [[ComposeboxInputItem alloc]
+      initWithComposeboxInputItemType:itemType
+                              assetID:[NSUUID UUID].UUIDString
+                               source:ComposeboxInputItemSource::kDragAndDrop];
+  item.title = result.file_name;
+  [self addItem:item];
+  [self startFileUploadForItem:item
+                      withData:result.data
+                      mimeType:std::move(result.mime_type)];
+}
+
+// Transitions `item` to `kUploading` and starts the contextual file upload.
+- (void)startFileUploadForItem:(ComposeboxInputItem*)item
+                      withData:(NSData*)data
+                      mimeType:(std::string)mimeType {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(_sequenceChecker);
   [self setState:ComposeboxInputItemState::kUploading onItem:item];
   [self.consumer updateState:item.state forItemWithIdentifier:item.identifier];
 
-  if (_contextualSearchSession) {
-    mojo_base::BigBuffer buffer(base::apple::NSDataToSpan(data));
-    auto serverToken = _contextualSearchSession->CreateContextToken();
-    // Register the file context with the UI as soon as the token is created so
-    // that it can listen to all file upload events.
-    [self onFileContextAdded:serverToken forIdentifier:identifier];
-    std::string fileName = base::SysNSStringToUTF8(item.title);
-    std::string mimeType;
-    if (item.type == ComposeboxInputItemType::kComposeboxInputItemTypeRawFile) {
-      mimeType = "application/octet-stream";
-      if (item.fileURL) {
-        UTType* contentType = nil;
-        [item.fileURL getResourceValue:&contentType
-                                forKey:NSURLContentTypeKey
-                                 error:nil];
-        if (contentType.preferredMIMEType) {
-          mimeType = base::SysNSStringToUTF8(contentType.preferredMIMEType);
-        }
-      }
-    } else {
-      mimeType = kAdobePortableDocumentFormatMimeType;
-    }
-    _contextualSearchSession->StartFileContextUploadFlow(
-        serverToken, fileName, mimeType, std::move(buffer),
-        GetDefaultImageEncodingOptions());
-    [self notifyContextChanged];
+  if (!_contextualSearchSession) {
+    return;
   }
+  mojo_base::BigBuffer buffer(base::apple::NSDataToSpan(data));
+  base::UnguessableToken serverToken =
+      _contextualSearchSession->CreateContextToken();
+  // Register the file context with the UI as soon as the token is created so
+  // that it can listen to all file upload events.
+  [self onFileContextAdded:serverToken forIdentifier:item.identifier];
+  _contextualSearchSession->StartFileContextUploadFlow(
+      serverToken, base::SysNSStringToUTF8(item.title), std::move(mimeType),
+      std::move(buffer), GetDefaultImageEncodingOptions());
+  [self notifyContextChanged];
 }
 
 - (void)processDriveFileWithIdentifier:(NSString*)identifier

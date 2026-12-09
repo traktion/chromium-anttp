@@ -4,8 +4,10 @@
 
 package org.chromium.chrome.browser.safety_hub;
 
-import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import android.content.Context;
@@ -21,17 +23,25 @@ import org.mockito.junit.MockitoRule;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.shadows.ShadowLooper;
 
+import org.chromium.base.Callback;
+import org.chromium.base.DeviceInfo;
 import org.chromium.base.supplier.OneshotSupplierImpl;
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.base.test.util.Features.EnableFeatures;
 import org.chromium.base.test.util.HistogramWatcher;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.magic_stack.HomeModulesConfigManager;
+import org.chromium.chrome.browser.magic_stack.ModuleDelegate;
 import org.chromium.chrome.browser.magic_stack.ModuleDelegate.ModuleType;
+import org.chromium.chrome.browser.magic_stack.ModuleProvider;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.profiles.ProfileManager;
 import org.chromium.chrome.browser.profiles.ProfileProvider;
 import org.chromium.chrome.browser.tabmodel.TabModelSelector;
+import org.chromium.components.prefs.PrefChangeRegistrar;
+import org.chromium.components.prefs.PrefChangeRegistrarJni;
+import org.chromium.components.prefs.PrefService;
+import org.chromium.components.user_prefs.UserPrefs;
 import org.chromium.ui.modaldialog.ModalDialogManager;
 
 /** Unit tests for {@link SafetyHubMagicStackBuilder}. */
@@ -49,6 +59,10 @@ public class SafetyHubMagicStackBuilderTest {
     @Mock private ProfileProvider mProfileProvider;
     @Mock private TabModelSelector mTabModelSelector;
     @Mock private ModalDialogManager mModalDialogManager;
+    @Mock private ModuleDelegate mModuleDelegate;
+    @Mock private Callback<ModuleProvider> mBuildCallback;
+    @Mock private PrefService mPrefService;
+    @Mock private PrefChangeRegistrar.Natives mPrefChangeRegistrarJniMock;
 
     private final OneshotSupplierImpl<ProfileProvider> mProfileProviderSupplier =
             new OneshotSupplierImpl<>();
@@ -67,13 +81,27 @@ public class SafetyHubMagicStackBuilderTest {
     }
 
     @Test
-    public void testIsEligibleOnceProfileProviderIsSet() {
+    public void testIsEligible() {
+        testIsEligibleImpl(/* isAutomotive= */ false);
+    }
+
+    @Test
+    public void testIsNotEligibleOnAutomotive() {
+        testIsEligibleImpl(/* isAutomotive= */ true);
+    }
+
+    @Test
+    public void testBuild_UsesModuleDelegateProfile() {
+        UserPrefs.setPrefServiceForTesting(mProfile, mPrefService);
+        PrefChangeRegistrarJni.setInstanceForTesting(mPrefChangeRegistrarJniMock);
+        when(mModuleDelegate.getProfile()).thenReturn(mProfile);
+        // The ProfileProvider supplier is never set, so build() must get the profile from the
+        // ModuleDelegate.
         SafetyHubMagicStackBuilder builder = createBuilder();
-        assertFalse(builder.isEligible());
 
-        mProfileProviderSupplier.set(mProfileProvider);
-
-        assertTrue(builder.isEligible());
+        assertTrue(builder.build(mModuleDelegate, mBuildCallback));
+        verify(mBuildCallback).onResult(any(SafetyHubMagicStackCoordinator.class));
+        verify(mModuleDelegate).getProfile();
     }
 
     @Test
@@ -109,6 +137,13 @@ public class SafetyHubMagicStackBuilderTest {
         ShadowLooper.idleMainLooper();
 
         histogramWatcher.assertExpected();
+    }
+
+    private void testIsEligibleImpl(boolean isAutomotive) {
+        DeviceInfo.setIsAutomotiveForTesting(isAutomotive);
+        SafetyHubMagicStackBuilder builder = createBuilder();
+
+        assertEquals(!isAutomotive, builder.isEligible(mProfile));
     }
 
     private SafetyHubMagicStackBuilder createBuilder() {

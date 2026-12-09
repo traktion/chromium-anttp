@@ -3,13 +3,13 @@
 // found in the LICENSE file.
 
 import {VoiceSearchAction} from 'chrome://new-tab-page/lazy_load.js';
-import type {ActionChipClickDetail, ComposeboxFuseboxActionRequest, ComposeboxVoiceSearchElement, CustomizeButtonsElement, Module, PresetChipElement} from 'chrome://new-tab-page/lazy_load.js';
+import type {ActionChipClickDetail, ComposeboxFuseboxActionRequest, ComposeboxVoiceSearchElement, CustomizeButtonsElement, FocusModeToggleElement, Module, PresetChipElement} from 'chrome://new-tab-page/lazy_load.js';
 import {ActionChipsRetrievalState, ComposeboxProxyImpl, ModuleRegistry, NtpComposeboxElement} from 'chrome://new-tab-page/lazy_load.js';
 import {ActionChipsHandlerRemote, actionChipsProxyFactory, IconType, InputSource, QueryActionOverride, SearchboxOverride} from 'chrome://new-tab-page/new_tab_page.js';
 import type {ActionChipsPageRemote, CustomizeButtonsDocumentRemote, FuseboxAction, TabInfo} from 'chrome://new-tab-page/new_tab_page.js';
 import {$$, BackgroundManager, browserCommandProxyFactory, CONTEXTUAL_ENTRYPOINT_ELEMENT_ID, CUSTOMIZE_CHROME_BUTTON_ELEMENT_ID, CustomizeButtonsHandlerRemote, customizeButtonsProxyFactory, CustomizeChromeSection, CustomizeDialogPage, GlifAnimationState, newTabPageProxyFactory, NtpCustomizeChromeEntryPoint, NtpElement, SearchboxBrowserProxy, SidePanelOpenTrigger, VoiceAction, WindowProxy} from 'chrome://new-tab-page/new_tab_page.js';
-import type {AppElement, NtpSearchboxElement, PageRemote} from 'chrome://new-tab-page/new_tab_page.js';
-import {BrowserPromoType, NtpBackgroundImageSource, ntpPromoProxyFactory, PageHandlerRemote, ShowNtpPromosResult} from 'chrome://new-tab-page/new_tab_page.js';
+import type {AppElement, NtpSearchboxElement, PageRemote, PresetDetails, WidgetPlatformPageRemote} from 'chrome://new-tab-page/new_tab_page.js';
+import {BrowserPromoType, NtpBackgroundImageSource, ntpPromoProxyFactory, PageHandlerRemote, ShowNtpPromosResult, WidgetPlatformPageHandlerRemote, widgetPlatformProxyFactory} from 'chrome://new-tab-page/new_tab_page.js';
 import {ComposeboxFile} from 'chrome://resources/cr_components/composebox/common.js';
 import {PageHandlerRemote as ComposeboxPageHandlerRemote} from 'chrome://resources/cr_components/composebox/composebox.mojom-webui.js';
 import {ContextUploadStatus, InputType, ModelMode, ToolMode} from 'chrome://resources/cr_components/composebox/composebox_query.mojom-webui.js';
@@ -3633,7 +3633,8 @@ suite('NewTabPageAppTest', () => {
             assertPageBlocked(false);
             assertEquals(composebox, getComposebox());
             assertEquals('draft', composebox.input);
-            assertEquals(queryId, composebox.activeQueryId);
+            assertEquals(-1, composebox.activeQueryId);
+            assertEquals(null, composebox.result);
           });
 
       test('focus returning to the searchbox restores blocking', async () => {
@@ -3734,38 +3735,53 @@ suite('NewTabPageAppTest', () => {
           return composebox;
         }
 
-        test('empty composebox leaves AI Mode', async () => {
-          const composebox = await openInMode('', /*willFulfillInAim=*/ true);
+        test(
+            'empty composebox in AI Mode stays open, keeps AI Mode, and ' +
+                'clears suggestions',
+            async () => {
+              const composebox =
+                  await openInMode('', /*willFulfillInAim=*/ true);
+              composebox.queryAutocomplete(/*clearMatches=*/ false);
+              assertTrue(composebox.activeQueryId >= 0);
 
-          await clickOutside();
+              await clickOutside();
 
-          assertPageBlocked(false);
-          assertEquals(composebox, getComposebox());
-          assertDeepEquals(
-              [[ModelMode.kUnspecified, false]],
-              searchboxHandler.getArgs('setActiveModelMode'));
-          assertDeepEquals(
-              [[ToolMode.kUnspecified, false]],
-              searchboxHandler.getArgs('setActiveToolMode'));
-          assertEquals(0, searchboxHandler.getCallCount('clearFiles'));
-        });
+              assertPageBlocked(false);
+              assertEquals(composebox, getComposebox());
+              assertEquals(-1, composebox.activeQueryId);
+              assertEquals(null, composebox.result);
+              assertEquals(
+                  0, searchboxHandler.getCallCount('setActiveModelMode'));
+              assertEquals(
+                  0, searchboxHandler.getCallCount('setActiveToolMode'));
+              assertEquals(0, searchboxHandler.getCallCount('clearFiles'));
+            });
 
-        test('composebox with input stays in AI Mode', async () => {
-          const composebox =
-              await openInMode('draft', /*willFulfillInAim=*/ true);
+        test(
+            'composebox with input stays in AI Mode and clears suggestions',
+            async () => {
+              const composebox =
+                  await openInMode('draft', /*willFulfillInAim=*/ true);
+              composebox.queryAutocomplete(/*clearMatches=*/ false);
+              assertTrue(composebox.activeQueryId >= 0);
 
-          await clickOutside();
+              await clickOutside();
 
-          assertEquals('draft', composebox.input);
-          assertEquals(0, searchboxHandler.getCallCount('setActiveModelMode'));
-        });
+              assertEquals(composebox, getComposebox());
+              assertEquals('draft', composebox.input);
+              assertEquals(-1, composebox.activeQueryId);
+              assertEquals(null, composebox.result);
+              assertEquals(
+                  0, searchboxHandler.getCallCount('setActiveModelMode'));
+            });
 
         test('composebox with a tool stays in AI Mode', async () => {
-          await openInMode(
+          const composebox = await openInMode(
               '', /*willFulfillInAim=*/ true, ToolMode.kDeepSearch);
 
           await clickOutside();
 
+          assertEquals(composebox, getComposebox());
           assertEquals(0, searchboxHandler.getCallCount('setActiveModelMode'));
           assertEquals(0, searchboxHandler.getCallCount('setActiveToolMode'));
         });
@@ -3780,18 +3796,37 @@ suite('NewTabPageAppTest', () => {
 
           await clickOutside();
 
+          assertEquals(composebox, getComposebox());
           assertEquals(0, searchboxHandler.getCallCount('setActiveModelMode'));
           assertEquals(0, searchboxHandler.getCallCount('clearFiles'));
         });
 
-        test('empty composebox in SRP mode is left as is', async () => {
+        test('empty composebox in SRP mode closes composebox', async () => {
           await openInMode('', /*willFulfillInAim=*/ false);
 
           await clickOutside();
 
-          assertEquals(0, searchboxHandler.getCallCount('setActiveModelMode'));
-          assertEquals(0, searchboxHandler.getCallCount('setActiveToolMode'));
+          assertPageBlocked(false);
+          assertFalse(!!getComposebox());
         });
+
+        test(
+            'composebox in SRP mode with content stays open and clears ' +
+                'suggestions',
+            async () => {
+              const composebox =
+                  await openInMode('draft', /*willFulfillInAim=*/ false);
+              composebox.queryAutocomplete(/*clearMatches=*/ false);
+              assertTrue(composebox.activeQueryId >= 0);
+
+              await clickOutside();
+
+              assertPageBlocked(false);
+              assertEquals(composebox, getComposebox());
+              assertEquals('draft', composebox.input);
+              assertEquals(-1, composebox.activeQueryId);
+              assertEquals(null, composebox.result);
+            });
 
         test('empty composebox stays in AI Mode while submitting', async () => {
           // Submitting empties the composebox, but the submitted query may
@@ -3801,19 +3836,31 @@ suite('NewTabPageAppTest', () => {
 
           await clickOutside();
 
+          assertEquals(composebox, getComposebox());
           assertEquals(0, searchboxHandler.getCallCount('setActiveModelMode'));
           assertEquals(0, searchboxHandler.getCallCount('setActiveToolMode'));
         });
 
-        test('model is kept without dynamic AIM fulfillment', async () => {
-          const composebox = await openInMode('', /*willFulfillInAim=*/ true);
-          composebox.dynamicAimFulfillmentEnabled = false;
+        test(
+            'model is kept and suggestions cleared without dynamic AIM ' +
+                'fulfillment',
+            async () => {
+              const composebox =
+                  await openInMode('', /*willFulfillInAim=*/ true);
+              composebox.dynamicAimFulfillmentEnabled = false;
+              composebox.queryAutocomplete(/*clearMatches=*/ false);
+              assertTrue(composebox.activeQueryId >= 0);
 
-          await clickOutside();
+              await clickOutside();
 
-          assertEquals(0, searchboxHandler.getCallCount('setActiveModelMode'));
-          assertEquals(0, searchboxHandler.getCallCount('setActiveToolMode'));
-        });
+              assertEquals(composebox, getComposebox());
+              assertEquals(-1, composebox.activeQueryId);
+              assertEquals(null, composebox.result);
+              assertEquals(
+                  0, searchboxHandler.getCallCount('setActiveModelMode'));
+              assertEquals(
+                  0, searchboxHandler.getCallCount('setActiveToolMode'));
+            });
       });
     });
   });
@@ -3827,7 +3874,6 @@ suite('NewTabPageAppTest', () => {
         ntpRealboxNextEnabled: true,
         actionChipsEnabled: true,
         addTabUploadDelayOnActionChipClick: true,
-        ntpNextDisablementEnabled: true,
         searchboxShowComposebox: true,
       });
       await recreateApp();
@@ -3914,23 +3960,6 @@ suite('NewTabPageAppTest', () => {
                     assertEquals(!!chips, expectedVisibility);
                   });
                 })));
-
-    // Testing Action Chips visibility on changing visibility prefs.
-    [true, false].forEach(
-        (isActionChipsVisible) => test(
-            'Action chips are rendered/hidden on changing visibility to ' +
-                isActionChipsVisible,
-            async () => {
-              // Act.
-              callbackRouterRemote.setActionChipsVisibility(
-                  isActionChipsVisible);
-              await callbackRouterRemote.$.flushForTesting();
-              await microtasksFinished();
-
-              // Assert.
-              const chips = $$(app, 'ntp-action-chips');
-              assertEquals(!!chips, isActionChipsVisible);
-            }));
 
     test(
         'action chip click opens composebox and passes fuseboxAction',
@@ -4570,9 +4599,10 @@ suite('NewTabPageAppTest', () => {
       leftHandSide.style.width = `${width}px`;
     }
 
-    async function showBackgroundImageAttribution() {
+    async function showBackgroundImageAttribution(attribution2 = '') {
       const theme = createTheme();
       theme.backgroundImageAttribution1 = 'foo';
+      theme.backgroundImageAttribution2 = attribution2;
       callbackRouterRemote.setTheme(theme);
       await callbackRouterRemote.$.flushForTesting();
       await microtasksFinished();
@@ -4783,6 +4813,8 @@ suite('NewTabPageAppTest', () => {
           assertNear(
               16, parseFloat(getComputedStyle(attribution).left),
               LAYOUT_TOLERANCE_PX);
+          assertStyle(attribution, 'bottom', '16px');
+          assertStyle(attribution, 'translate', 'none');
         });
 
     test('attribution starts at the RHS when feature enabled', async () => {
@@ -4836,17 +4868,29 @@ suite('NewTabPageAppTest', () => {
         });
 
     test(
-        'attribution is centered on the customize button when feature enabled',
+        'attribution is inset 20px from the bottom when feature enabled',
         async () => {
           await setThreadsRailEnabled(true);
           await showBackgroundImageAttribution();
+          const attribution = $$(app, '#backgroundImageAttribution');
+          assertTrue(!!attribution);
+          const buttons = $$(app, '#customizeButtons');
+          assertTrue(!!buttons);
+          assertStyle(attribution, 'bottom', '20px');
+          assertStyle(attribution, 'translate', 'none');
+          assertNear(
+              buttons.getBoundingClientRect().bottom,
+              attribution.getBoundingClientRect().bottom, LAYOUT_TOLERANCE_PX);
+          const singleLineHeight = attribution.getBoundingClientRect().height;
 
-          assertCenterAligned(
-              app, {
-                'Attribution': '#backgroundImageAttribution',
-                'Customize button': ['#customizeButtons', '#customizeButton'],
-              },
-              'y');
+          await showBackgroundImageAttribution('bar');
+          assertGT(
+              attribution.getBoundingClientRect().height, singleLineHeight);
+          assertStyle(attribution, 'bottom', '20px');
+          assertStyle(attribution, 'translate', 'none');
+          assertNear(
+              buttons.getBoundingClientRect().bottom,
+              attribution.getBoundingClientRect().bottom, LAYOUT_TOLERANCE_PX);
         });
 
     test(
@@ -6713,9 +6757,71 @@ suite('NewTabPageAppTest', () => {
   });
 
   suite('WidgetPlatform', () => {
+    let origFocusModeEnabled: boolean;
+    let origModulesEnabled: boolean;
+    let origBrowserPromosEnabled: boolean;
+    let origShortcutsEnabled: boolean;
+    let origNtpRealboxNextEnabled: boolean;
+    let origNtpNextFeaturesEnabled: boolean;
+    let origActionChipsEnabled: boolean;
+    let origSearchboxShowComposebox: boolean;
+    let widgetPlatformHandler: TestMock<WidgetPlatformPageHandlerRemote>;
+    let widgetPlatformCallbackRouterRemote: WidgetPlatformPageRemote;
+
+    suiteSetup(() => {
+      origFocusModeEnabled = loadTimeData.valueExists('focusModeEnabled') ?
+          loadTimeData.getBoolean('focusModeEnabled') :
+          false;
+      origModulesEnabled = loadTimeData.getBoolean('modulesEnabled');
+      origBrowserPromosEnabled =
+          loadTimeData.getBoolean('browserPromosEnabled');
+      origShortcutsEnabled = loadTimeData.getBoolean('shortcutsEnabled');
+      origNtpRealboxNextEnabled =
+          loadTimeData.getBoolean('ntpRealboxNextEnabled');
+      origNtpNextFeaturesEnabled =
+          loadTimeData.getBoolean('ntpNextFeaturesEnabled');
+      origActionChipsEnabled = loadTimeData.getBoolean('actionChipsEnabled');
+      origSearchboxShowComposebox =
+          loadTimeData.getBoolean('searchboxShowComposebox');
+    });
+
+    function createPresetDetails(id: string, label: string): PresetDetails {
+      return {
+        id,
+        label,
+        description: `${label} description`,
+        onboardingThumbnailUrl: `chrome://new-tab-page/${id}.png`,
+      };
+    }
+
+    function createDefaultPresetDetails(): PresetDetails[] {
+      // These labels can only come from preset details, not from the IDs.
+      return [
+        createPresetDetails('classic', 'Classic preset'),
+        createPresetDetails('productivity', 'Productivity preset'),
+      ];
+    }
+
+    setup(() => {
+      widgetPlatformHandler =
+          installMock(WidgetPlatformPageHandlerRemote, mock => {
+            const {instance, remote} =
+                widgetPlatformProxyFactory.createForTest(mock);
+            widgetPlatformProxyFactory.setInstance(instance);
+            widgetPlatformCallbackRouterRemote = remote;
+          });
+    });
     teardown(() => {
       loadTimeData.overrideValues({
         widgetPlatformEnabled: false,
+        focusModeEnabled: origFocusModeEnabled,
+        modulesEnabled: origModulesEnabled,
+        browserPromosEnabled: origBrowserPromosEnabled,
+        shortcutsEnabled: origShortcutsEnabled,
+        ntpRealboxNextEnabled: origNtpRealboxNextEnabled,
+        ntpNextFeaturesEnabled: origNtpNextFeaturesEnabled,
+        actionChipsEnabled: origActionChipsEnabled,
+        searchboxShowComposebox: origSearchboxShowComposebox,
       });
     });
 
@@ -6728,6 +6834,11 @@ suite('NewTabPageAppTest', () => {
           await recreateApp();
 
           assertFalse(!!app.shadowRoot.querySelector('ntp-preset-chip'));
+          assertEquals(
+              0,
+              widgetPlatformHandler.getCallCount('updateWidgetPlatformState'));
+          assertEquals(
+              0, widgetPlatformHandler.getCallCount('updatePresetDetails'));
         });
 
     test(
@@ -6742,6 +6853,9 @@ suite('NewTabPageAppTest', () => {
           assertTrue(!!presetChip);
           assertFalse(presetChip.hasAttribute('show-background-image'));
           assertFalse(!!presetChip.shadowRoot.querySelector('#presetButton'));
+          assertEquals(
+              1,
+              widgetPlatformHandler.getCallCount('updateWidgetPlatformState'));
         });
 
     test(
@@ -6764,39 +6878,627 @@ suite('NewTabPageAppTest', () => {
           assertTrue(presetChip.hasAttribute('show-background-image'));
         });
 
-    test('preset chip updates activePresetId on preset-selected', async () => {
+    test(
+        'requests preset details and widget platform state to seed preset chip',
+        async () => {
+          loadTimeData.overrideValues({
+            widgetPlatformEnabled: true,
+          });
+          await recreateApp();
+
+          assertEquals(
+              1,
+              widgetPlatformHandler.getCallCount('updateWidgetPlatformState'));
+          assertEquals(
+              1, widgetPlatformHandler.getCallCount('updatePresetDetails'));
+
+          // State arrives before details, so the chip has no presets to show
+          // until details arrive.
+          widgetPlatformCallbackRouterRemote.setWidgetPlatformState({
+            activePresetId: 'classic',
+            layout: [],
+            previewing: false,
+          });
+          await widgetPlatformCallbackRouterRemote.$.flushForTesting();
+          await microtasksFinished();
+
+          const presetChip = app.shadowRoot.querySelector<PresetChipElement>(
+              'ntp-preset-chip');
+          assertTrue(!!presetChip);
+          assertEquals('classic', presetChip.activePresetId);
+          assertDeepEquals([], presetChip.presets);
+
+          widgetPlatformCallbackRouterRemote.setWidgetPresetDetails(
+              createDefaultPresetDetails());
+          await widgetPlatformCallbackRouterRemote.$.flushForTesting();
+          await microtasksFinished();
+
+          assertEquals('classic', presetChip.activePresetId);
+          assertDeepEquals(
+              [
+                {id: 'classic', label: 'Classic preset'},
+                {id: 'productivity', label: 'Productivity preset'},
+              ],
+              presetChip.presets);
+
+          // Later state updates keep the latest pushed preset details.
+          widgetPlatformCallbackRouterRemote.setWidgetPlatformState({
+            activePresetId: 'productivity',
+            layout: [],
+            previewing: false,
+          });
+          await widgetPlatformCallbackRouterRemote.$.flushForTesting();
+          await microtasksFinished();
+
+          assertEquals('productivity', presetChip.activePresetId);
+          assertEquals(
+              1, widgetPlatformHandler.getCallCount('updatePresetDetails'));
+
+          // Later preset detail pushes update the chip live.
+          widgetPlatformCallbackRouterRemote.setWidgetPresetDetails([
+            ...createDefaultPresetDetails(),
+            createPresetDetails('custom', 'Custom preset'),
+          ]);
+          await widgetPlatformCallbackRouterRemote.$.flushForTesting();
+          await microtasksFinished();
+
+          assertDeepEquals(
+              [
+                {id: 'classic', label: 'Classic preset'},
+                {id: 'productivity', label: 'Productivity preset'},
+                {id: 'custom', label: 'Custom preset'},
+              ],
+              presetChip.presets);
+        });
+
+    test('handles null activePresetId from browser', async () => {
       loadTimeData.overrideValues({
         widgetPlatformEnabled: true,
       });
       await recreateApp();
 
+      widgetPlatformCallbackRouterRemote.setWidgetPresetDetails(
+          createDefaultPresetDetails());
+      widgetPlatformCallbackRouterRemote.setWidgetPlatformState({
+        activePresetId: null,
+        layout: [],
+        previewing: false,
+      });
+      await widgetPlatformCallbackRouterRemote.$.flushForTesting();
+      await microtasksFinished();
+
       const presetChip =
           app.shadowRoot.querySelector<PresetChipElement>('ntp-preset-chip');
       assertTrue(!!presetChip);
       assertEquals('', presetChip.activePresetId);
-
-      presetChip.presets = [
-        {id: 'classic', label: 'Classic'},
-        {id: 'zen', label: 'Zen'},
-      ];
-      await microtasksFinished();
-
-      presetChip.shadowRoot.querySelector<HTMLButtonElement>(
-                               '#presetButton')!.click();
-      await microtasksFinished();
-
-      const rows = presetChip.shadowRoot.querySelectorAll<HTMLButtonElement>(
-          '.preset-row');
-      assertEquals(2, rows.length);
-      rows[1]!.click();
-      await microtasksFinished();
-
-      assertEquals('zen', presetChip.activePresetId);
-      assertEquals(
-          'Zen',
-          presetChip.shadowRoot.querySelector(
-                                   '.preset-label')!.textContent.trim());
+      assertDeepEquals(
+          [
+            {id: 'classic', label: 'Classic preset'},
+            {id: 'productivity', label: 'Productivity preset'},
+          ],
+          presetChip.presets);
     });
+
+    test(
+        'preset chip calls setActiveWidgetPreset on preset-selected',
+        async () => {
+          loadTimeData.overrideValues({
+            widgetPlatformEnabled: true,
+          });
+          await recreateApp();
+
+          widgetPlatformCallbackRouterRemote.setWidgetPresetDetails(
+              createDefaultPresetDetails());
+          widgetPlatformCallbackRouterRemote.setWidgetPlatformState({
+            activePresetId: 'classic',
+            layout: [],
+            previewing: true,
+          });
+          await widgetPlatformCallbackRouterRemote.$.flushForTesting();
+          await microtasksFinished();
+
+          const presetChip =
+              app.shadowRoot.querySelector<PresetChipElement>(
+                  'ntp-preset-chip');
+          assertTrue(!!presetChip);
+          assertEquals('classic', presetChip.activePresetId);
+
+          presetChip.shadowRoot.querySelector<HTMLButtonElement>(
+                                   '#presetButton')!.click();
+          await microtasksFinished();
+
+          const rows =
+              presetChip.shadowRoot.querySelectorAll<HTMLButtonElement>(
+                  '.preset-row');
+          assertDeepEquals(
+              ['classic', 'productivity'],
+              Array.from(rows, row => row.dataset['presetId']));
+          rows[1]!.click();
+          await microtasksFinished();
+
+          assertDeepEquals(
+              ['productivity', false],
+              await widgetPlatformHandler.whenCalled('setActiveWidgetPreset'));
+
+          widgetPlatformCallbackRouterRemote.setWidgetPlatformState({
+            activePresetId: 'productivity',
+            layout: [],
+            previewing: false,
+          });
+          await widgetPlatformCallbackRouterRemote.$.flushForTesting();
+          await microtasksFinished();
+
+          assertEquals('productivity', presetChip.activePresetId);
+          assertEquals(
+              'Productivity preset',
+              presetChip.shadowRoot.querySelector(
+                                       '.preset-label')!.textContent.trim());
+        });
+
+    test(
+        'focus mode toggle is not rendered when widgetPlatformEnabled is false',
+        async () => {
+          loadTimeData.overrideValues({
+            widgetPlatformEnabled: false,
+          });
+          await recreateApp();
+
+          assertFalse(!!app.shadowRoot.querySelector('ntp-focus-mode-toggle'));
+        });
+
+    test(
+        'focus mode toggle is rendered when widgetPlatformEnabled is true',
+        async () => {
+          loadTimeData.overrideValues({
+            widgetPlatformEnabled: true,
+          });
+          await recreateApp();
+
+          const toggle = app.shadowRoot.querySelector<FocusModeToggleElement>(
+              'ntp-focus-mode-toggle');
+          assertTrue(!!toggle);
+          assertFalse(toggle.focusMode);
+          assertFalse(toggle.hasAttribute('focus-mode'));
+          assertFalse(toggle.hasAttribute('show-background-image'));
+        });
+
+    test(
+        'focus mode toggle receives show-background-image when theme has ' +
+            'background image',
+        async () => {
+          loadTimeData.overrideValues({
+            widgetPlatformEnabled: true,
+          });
+          await recreateApp();
+
+          const theme = createTheme({isDark: true});
+          theme.backgroundImage = createBackgroundImage('https://foo.com');
+          callbackRouterRemote.setTheme(theme);
+          await callbackRouterRemote.$.flushForTesting();
+          await microtasksFinished();
+
+          const toggle = app.shadowRoot.querySelector('ntp-focus-mode-toggle');
+          assertTrue(!!toggle);
+          assertTrue(toggle.hasAttribute('show-background-image'));
+        });
+
+    test(
+        'switching to focus mode removes widgets and switching back ' +
+            'restores widgets',
+        async () => {
+          loadTimeData.overrideValues({
+            widgetPlatformEnabled: true,
+            modulesEnabled: true,
+          });
+          await recreateApp();
+
+          const modules = app.shadowRoot.querySelector<HTMLElement>('#modules');
+          assertTrue(!!modules);
+          modules.dispatchEvent(new CustomEvent('modules-loaded', {detail: 1}));
+          await microtasksFinished();
+
+          assertNotStyle(modules, 'display', 'none');
+
+          const toggle = app.shadowRoot.querySelector<FocusModeToggleElement>(
+              'ntp-focus-mode-toggle');
+          assertTrue(!!toggle);
+          toggle.shadowRoot.querySelector<HTMLButtonElement>(
+                               '#focusButton')!.click();
+          await microtasksFinished();
+
+          assertTrue(toggle.focusMode);
+          assertStyle(modules, 'display', 'none');
+
+          toggle.shadowRoot.querySelector<HTMLButtonElement>(
+                               '#startButton')!.click();
+          await microtasksFinished();
+
+          assertFalse(toggle.focusMode);
+          assertNotStyle(modules, 'display', 'none');
+        });
+
+    test('focus mode suppresses individual promos', async () => {
+      loadTimeData.overrideValues({
+        widgetPlatformEnabled: true,
+        modulesEnabled: true,
+        browserPromosEnabled: true,
+      });
+      ntpPromoHandler.browserPromoTypeResponse =
+          Promise.resolve({type: BrowserPromoType.kSimple});
+      await recreateApp();
+
+      const modules = app.shadowRoot.querySelector('#modules');
+      assertTrue(!!modules);
+      modules.dispatchEvent(new CustomEvent('modules-loaded', {detail: 0}));
+      await microtasksFinished();
+
+      assertTrue(!!app.shadowRoot.querySelector('individual-promos'));
+
+      const toggle = app.shadowRoot.querySelector<FocusModeToggleElement>(
+          'ntp-focus-mode-toggle');
+      assertTrue(!!toggle);
+      toggle.shadowRoot.querySelector<HTMLButtonElement>(
+                           '#focusButton')!.click();
+      await microtasksFinished();
+
+      assertTrue(toggle.focusMode);
+      assertFalse(!!app.shadowRoot.querySelector('individual-promos'));
+
+      toggle.shadowRoot.querySelector<HTMLButtonElement>(
+                           '#startButton')!.click();
+      await microtasksFinished();
+
+      assertFalse(toggle.focusMode);
+      assertTrue(!!app.shadowRoot.querySelector('individual-promos'));
+    });
+
+    test(
+        'focus mode toggle stacks above steady-state searchbox and drops ' +
+            'behind scrim',
+        async () => {
+          loadTimeData.overrideValues({
+            widgetPlatformEnabled: true,
+            ntpRealboxNextEnabled: true,
+          });
+          await recreateApp();
+
+          const toggle = app.shadowRoot.querySelector('ntp-focus-mode-toggle');
+          assertTrue(!!toggle);
+          assertEquals('45', getComputedStyle(toggle).zIndex);
+
+          const searchboxContainer =
+              app.shadowRoot.querySelector('#searchboxContainer');
+          assertTrue(!!searchboxContainer);
+          searchboxContainer.dispatchEvent(new FocusEvent('focusin'));
+          await microtasksFinished();
+
+          assertTrue(app.hasAttribute('show-scrim_'));
+          assertEquals('0', getComputedStyle(toggle).zIndex);
+
+          searchboxContainer.dispatchEvent(new FocusEvent('focusout'));
+          await microtasksFinished();
+
+          assertFalse(app.hasAttribute('show-scrim_'));
+          assertEquals('45', getComputedStyle(toggle).zIndex);
+        });
+
+    test(
+        'focus mode shifts logo, searchbox, action chips, and shortcuts up ' +
+            'by 12px',
+        async () => {
+          loadTimeData.overrideValues({
+            widgetPlatformEnabled: true,
+            shortcutsEnabled: true,
+            ntpRealboxNextEnabled: true,
+            ntpNextFeaturesEnabled: true,
+            actionChipsEnabled: true,
+            searchboxShowComposebox: true,
+          });
+          installMock(
+              ActionChipsHandlerRemote,
+              mock => actionChipsProxyFactory.setInstance(
+                  actionChipsProxyFactory.createForTest(mock).instance));
+          document.documentElement.style.setProperty(
+              '--cr-animations-disabled', '1');
+          try {
+            await recreateApp();
+
+            const logo = app.$.logo;
+            const searchboxContainer =
+                app.shadowRoot.querySelector('#searchboxContainer')!;
+            const actionChips =
+                app.shadowRoot.querySelector('ntp-action-chips')!;
+            const mostVisited = app.shadowRoot.querySelector('#mostVisited')!;
+            assertTrue(!!searchboxContainer);
+            assertTrue(!!actionChips);
+            assertTrue(!!mostVisited);
+
+            const shiftedElements =
+                [logo, searchboxContainer, actionChips, mostVisited];
+            for (const el of shiftedElements) {
+              assertEquals('none', getComputedStyle(el).translate);
+            }
+
+            const toggle = app.shadowRoot.querySelector<FocusModeToggleElement>(
+                'ntp-focus-mode-toggle');
+            assertTrue(!!toggle);
+            toggle.shadowRoot.querySelector<HTMLButtonElement>(
+                                 '#focusButton')!.click();
+            await microtasksFinished();
+
+            assertTrue(app.hasAttribute('focus-mode-enabled_'));
+            for (const el of shiftedElements) {
+              assertEquals('0px -12px', getComputedStyle(el).translate);
+            }
+
+            toggle.shadowRoot.querySelector<HTMLButtonElement>(
+                                 '#startButton')!.click();
+            await microtasksFinished();
+
+            assertFalse(app.hasAttribute('focus-mode-enabled_'));
+            for (const el of shiftedElements) {
+              assertEquals('none', getComputedStyle(el).translate);
+            }
+          } finally {
+            document.documentElement.style.removeProperty(
+                '--cr-animations-disabled');
+          }
+        });
+
+    test('toggling focus mode notifies page handler', async () => {
+      loadTimeData.overrideValues({
+        widgetPlatformEnabled: true,
+      });
+      await recreateApp();
+
+      const toggle = app.shadowRoot.querySelector<FocusModeToggleElement>(
+          'ntp-focus-mode-toggle');
+      assertTrue(!!toggle);
+
+      toggle.shadowRoot.querySelector<HTMLButtonElement>(
+                           '#focusButton')!.click();
+      await microtasksFinished();
+      assertEquals(
+          true, await widgetPlatformHandler.whenCalled('setFocusModeEnabled'));
+
+      toggle.shadowRoot.querySelector<HTMLButtonElement>(
+                           '#startButton')!.click();
+      await microtasksFinished();
+
+      assertDeepEquals(
+          [true, false], widgetPlatformHandler.getArgs('setFocusModeEnabled'));
+    });
+
+    test(
+        'initializes in focus mode when widgetPlatformEnabled and ' +
+            'focusModeEnabled are true',
+        async () => {
+          loadTimeData.overrideValues({
+            widgetPlatformEnabled: true,
+            focusModeEnabled: true,
+            modulesEnabled: true,
+            browserPromosEnabled: true,
+          });
+          ntpPromoHandler.browserPromoTypeResponse =
+              Promise.resolve({type: BrowserPromoType.kSimple});
+          document.documentElement.style.setProperty(
+              '--cr-animations-disabled', '1');
+          try {
+            assertEquals(
+                0,
+                widgetPlatformHandler.getCallCount('updateFocusModeEnabled'));
+            await recreateApp();
+
+            const modules =
+                app.shadowRoot.querySelector<HTMLElement>('#modules');
+            assertTrue(!!modules);
+            modules.dispatchEvent(
+                new CustomEvent('modules-loaded', {detail: 1}));
+            await microtasksFinished();
+
+            const toggle = app.shadowRoot.querySelector<FocusModeToggleElement>(
+                'ntp-focus-mode-toggle');
+            assertTrue(!!toggle);
+            assertTrue(toggle.focusMode);
+            assertStyle(modules, 'display', 'none');
+            assertFalse(!!app.shadowRoot.querySelector('individual-promos'));
+            assertEquals('0px -12px', getComputedStyle(app.$.logo).translate);
+            assertEquals(
+                1,
+                widgetPlatformHandler.getCallCount('updateFocusModeEnabled'));
+          } finally {
+            document.documentElement.style.removeProperty(
+                '--cr-animations-disabled');
+          }
+        });
+
+    test(
+        'stays in start mode and ignores sync when widgetPlatformEnabled is ' +
+            'false',
+        async () => {
+          loadTimeData.overrideValues({
+            widgetPlatformEnabled: false,
+            focusModeEnabled: true,
+          });
+          assertEquals(
+              0, widgetPlatformHandler.getCallCount('updateFocusModeEnabled'));
+          await recreateApp();
+
+          assertFalse(app.hasAttribute('focus-mode-enabled_'));
+          assertEquals(
+              0, widgetPlatformHandler.getCallCount('updateFocusModeEnabled'));
+
+          widgetPlatformCallbackRouterRemote.setFocusModeEnabled(true);
+          await widgetPlatformCallbackRouterRemote.$.flushForTesting();
+          await microtasksFinished();
+
+          assertFalse(app.hasAttribute('focus-mode-enabled_'));
+        });
+
+    test(
+        'updates focus mode when page callback router sends ' +
+            'setFocusModeEnabled',
+        async () => {
+          loadTimeData.overrideValues({
+            widgetPlatformEnabled: true,
+            modulesEnabled: true,
+          });
+          await recreateApp();
+
+          const modules = app.shadowRoot.querySelector<HTMLElement>('#modules');
+          assertTrue(!!modules);
+          modules.dispatchEvent(new CustomEvent('modules-loaded', {detail: 1}));
+          await microtasksFinished();
+          assertNotStyle(modules, 'display', 'none');
+
+          const toggle = app.shadowRoot.querySelector<FocusModeToggleElement>(
+              'ntp-focus-mode-toggle');
+          assertTrue(!!toggle);
+          assertFalse(toggle.focusMode);
+
+          widgetPlatformCallbackRouterRemote.setFocusModeEnabled(true);
+          await widgetPlatformCallbackRouterRemote.$.flushForTesting();
+          await microtasksFinished();
+
+          assertTrue(toggle.focusMode);
+          assertStyle(modules, 'display', 'none');
+
+          widgetPlatformCallbackRouterRemote.setFocusModeEnabled(false);
+          await widgetPlatformCallbackRouterRemote.$.flushForTesting();
+          await microtasksFinished();
+
+          assertFalse(toggle.focusMode);
+          assertNotStyle(modules, 'display', 'none');
+        });
+
+    function parseTranslateY(value: unknown): number {
+      assertEquals('string', typeof value);
+      const parts = (value as string).trim().split(/\s+/);
+      return parseFloat(parts[1] ?? parts[0]!);
+    }
+
+    function getTranslateTransition(el: HTMLElement): CSSTransition|undefined {
+      return el.getAnimations().find(
+          (anim): anim is CSSTransition => anim instanceof CSSTransition &&
+              anim.transitionProperty === 'translate');
+    }
+
+    async function setupScrolledWidgetPlatformApp() {
+      loadTimeData.overrideValues({
+        widgetPlatformEnabled: true,
+        modulesEnabled: true,
+        shortcutsEnabled: true,
+      });
+      await recreateApp();
+
+      const modules = app.shadowRoot.querySelector<HTMLElement>('#modules');
+      assertTrue(!!modules);
+      modules.dispatchEvent(new CustomEvent('modules-loaded', {detail: 1}));
+      await microtasksFinished();
+
+      modules.style.minHeight = '2000px';
+      app.$.rhsContent.scrollTop = 200;
+      assertNear(200, app.$.rhsContent.scrollTop, 1);
+    }
+
+    test(
+        'animates NTP contents when enabling focus mode while scrolled down',
+        async () => {
+          document.documentElement.style.setProperty(
+              '--cr-animations-disabled', '0');
+          try {
+            await setupScrolledWidgetPlatformApp();
+
+            const toggle = app.shadowRoot.querySelector<FocusModeToggleElement>(
+                'ntp-focus-mode-toggle');
+            assertTrue(!!toggle);
+            toggle.shadowRoot.querySelector<HTMLButtonElement>(
+                                 '#focusButton')!.click();
+            await microtasksFinished();
+
+            assertEquals(0, app.$.rhsContent.scrollTop);
+
+            const searchboxContainer =
+                app.shadowRoot.querySelector<HTMLElement>(
+                    '#searchboxContainer');
+            assertTrue(!!searchboxContainer);
+            const animatedElements: HTMLElement[] =
+                [app.$.logo, searchboxContainer];
+            const mostVisited =
+                app.shadowRoot.querySelector<HTMLElement>('#mostVisited');
+            if (mostVisited && !mostVisited.hidden &&
+                getComputedStyle(mostVisited).display !== 'none') {
+              animatedElements.push(mostVisited);
+            }
+
+            for (const el of animatedElements) {
+              assertEquals('', el.style.transition);
+              assertEquals('', el.style.translate);
+              const transition = getTranslateTransition(el);
+              assertTrue(!!transition);
+              const effect = transition.effect as KeyframeEffect;
+              assertEquals(500, effect.getTiming().duration);
+              const keyframes = effect.getKeyframes();
+              assertNear(-200, parseTranslateY(keyframes[0]!['translate']), 1);
+              assertEquals(
+                  '0px -12px', keyframes[keyframes.length - 1]!['translate']);
+            }
+          } finally {
+            document.documentElement.style.removeProperty(
+                '--cr-animations-disabled');
+          }
+        });
+
+    test(
+        'skips scroll FLIP transition when reduced motion is enabled',
+        async () => {
+          document.documentElement.style.setProperty(
+              '--cr-animations-disabled', '1');
+          try {
+            await setupScrolledWidgetPlatformApp();
+
+            const toggle = app.shadowRoot.querySelector<FocusModeToggleElement>(
+                'ntp-focus-mode-toggle');
+            assertTrue(!!toggle);
+            toggle.shadowRoot.querySelector<HTMLButtonElement>(
+                                 '#focusButton')!.click();
+            await microtasksFinished();
+
+            assertEquals(0, app.$.rhsContent.scrollTop);
+            assertFalse(!!getTranslateTransition(app.$.logo));
+            assertEquals('0px -12px', getComputedStyle(app.$.logo).translate);
+          } finally {
+            document.documentElement.style.removeProperty(
+                '--cr-animations-disabled');
+          }
+        });
+
+    test(
+        'skips scroll FLIP transition on external focus mode sync while ' +
+            'scrolled down',
+        async () => {
+          document.documentElement.style.setProperty(
+              '--cr-animations-disabled', '0');
+          try {
+            await setupScrolledWidgetPlatformApp();
+
+            widgetPlatformCallbackRouterRemote.setFocusModeEnabled(true);
+            await widgetPlatformCallbackRouterRemote.$.flushForTesting();
+            await microtasksFinished();
+
+            const transition = getTranslateTransition(app.$.logo);
+            if (transition) {
+              const keyframes =
+                  (transition.effect as KeyframeEffect).getKeyframes();
+              assertNotEquals(
+                  -200,
+                  Math.round(parseTranslateY(keyframes[0]!['translate'])));
+            }
+          } finally {
+            document.documentElement.style.removeProperty(
+                '--cr-animations-disabled');
+          }
+        });
   });
 });
 
@@ -6916,9 +7618,14 @@ suite('NewTabPageAppReducedMotionTest', () => {
       document.documentElement.style.setProperty(
           '--cr-animations-disabled', '1');
     } else {
-      document.documentElement.style.removeProperty('--cr-animations-disabled');
+      document.documentElement.style.setProperty(
+          '--cr-animations-disabled', '0');
     }
   }
+
+  suiteTeardown(() => {
+    document.documentElement.style.removeProperty('--cr-animations-disabled');
+  });
 
   suite('Initialization', () => {
     test(
@@ -6996,6 +7703,30 @@ suite('NewTabPageAppReducedMotionTest', () => {
             assertion_fn(
                 app.shadowRoot.querySelector('#modules')!, 'animation-name',
                 'none');
+          });
+    });
+  });
+
+  suite('ReducedMotionFocusModeShift', () => {
+    setup(createSetup);
+
+    [false, true].forEach(preferred => {
+      test(
+          `focus mode shift transition is ${
+              preferred ? '' : 'not '}none when reduced motion is ${
+              preferred ? '' : 'not '}preferred`,
+          async () => {
+            setReducedMotionPreference(preferred);
+            try {
+              await createAndAppendApp();
+              const assertionFn = preferred ? assertStyle : assertNotStyle;
+              assertionFn(app.$.logo, 'transition-property', 'none');
+              assertionFn(
+                  app.shadowRoot.querySelector('#searchboxContainer')!,
+                  'transition-property', 'none');
+            } finally {
+              setReducedMotionPreference(false);
+            }
           });
     });
   });

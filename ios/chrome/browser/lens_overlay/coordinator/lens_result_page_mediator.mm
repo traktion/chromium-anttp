@@ -265,6 +265,7 @@ inline constexpr char kDarkModeParameterDarkValue[] = "1";
   }
   _webStateObserverBridge.reset();
   _webStateDelegateBridge.reset();
+  _browserWebStateDelegate = nullptr;
 }
 
 #pragma mark - LensResultPageMutator
@@ -595,9 +596,10 @@ inline constexpr char kDarkModeParameterDarkValue[] = "1";
 
 - (void)webState:(web::WebState*)webState
     handlePermissions:(NSArray<NSNumber*>*)permissions
+            forOrigin:(const url::Origin&)origin
       decisionHandler:(web::WebStatePermissionDecisionHandler)decisionHandler {
   _browserWebStateDelegate->HandlePermissionsDecisionRequest(
-      webState, permissions, decisionHandler);
+      webState, permissions, origin, decisionHandler);
 }
 
 - (void)webState:(web::WebState*)webState

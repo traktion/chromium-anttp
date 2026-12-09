@@ -159,9 +159,6 @@ crbug.com/481633359 [ Device ] ReaderModeTestCase/testTapTurnOffButtonInOptionsV
 crbug.com/481633359 [ Device ] ReaderModeTestCase/testTapOutsideOptionsViewDismissesIt [ Pass Failure ]
 crbug.com/481633359 [ Device ] ReaderModeTestCase/testSampleContextualChipVisibleInReaderMode [ Pass Failure ]
 
-# Migrated from in-source test disable annotations: supervised_user.
-crbug.com/476358542 SupervisedUserWithParentalControlsTestCase/testSupervisedUserSignedOutOnPolicyChange [ Pass Failure ]
-
 # Migrated from in-source test disable annotations: autofill.
 crbug.com/427699033 [ iOS26 iOS27 iPad Device ] FormInputAccessoryEGTest/testManualFillButtonTitleIsHiddenInCompactMode [ Pass Failure ]
 crbug.com/427699033 [ iOS26 iOS27 iPad Simulator ] FormInputAccessoryEGTest/testManualFillButtonTitleIsHiddenInCompactMode [ Failure ]
@@ -700,7 +697,6 @@ crbug.com/588447001 [ iOS26 iOS27 iPad Simulator ] SharedTabGroupsTestCase/testC
 
 # CQ flakiness quarantine 2026-11-23
 crbug.com/587566569 [ Simulator ] BookmarksFolderChooserAccountTestCase/testEditFunctionalityOnSingleFolderAccount [ Pass Failure ]
-crbug.com/588485339 [ Simulator ] BookmarksEntriesTestCase/testContextMenuForMultipleURLOpenAllInIncognito [ Pass Failure ]
 crbug.com/578730189 [ iOS26 iOS27 iPad Simulator ] ManageAccountsTableTestCase/testAddAccount [ Pass Failure ]
 
 # Gardening suppression 2026-11-27
@@ -716,3 +712,16 @@ crbug.com/591756664 [ iPhone Simulator ] PrivacySafeBrowsingTestCase/testEachSaf
 crbug.com/591879811 [ iOS27 Simulator ] AutofillEditCreditCardTestCase/testValidNickname [ Pass Failure ]
 crbug.com/591879811 [ iOS27 Simulator ] AutofillEditCreditCardTestCase/testEmptyNickname [ Pass Failure ]
 crbug.com/591879811 [ iOS27 Simulator ] AutofillEditCreditCardCvcMetricTestCase/testMetricCvcUpdated [ Pass Failure ]
+
+# Gardening suppression 2026-12-02
+crbug.com/592673095 [ iPhone Simulator ] AdaptiveToolbarBottomOmniboxTestCase/testNavigationButtons [ Pass Failure ]
+crbug.com/592652013 PageInfoSecurityTestCase/testSecurity [ Pass Failure ]
+
+# Gardening suppression 2026-12-04
+crbug.com/591879811 [ iOS27 Simulator ] AutofillEditCreditCardCvcMetricTestCase/testMetricCvcRemoved [ Pass Failure ]
+
+# Gardening suppression 2026-12-07
+crbug.com/594376368 [ iPhone Device ] TabGroupIndicatorTestCase/testTabGroupIndicatorMenuDismissedWhenActiveGroupChanges [ Failure ]
+
+# Skipped on Simulator while fixing duplicate force request ping timeout (2026-12-07)
+crbug.com/593376685 [ Simulator ] SafeBrowsingTestCase/testClientSideDetectionForceRequest [ Skip ]

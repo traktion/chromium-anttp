@@ -12,6 +12,8 @@ import org.chromium.ui.modelutil.PropertyKey;
 import org.chromium.ui.modelutil.PropertyModel;
 import org.chromium.ui.modelutil.PropertyModelChangeProcessor;
 
+import java.util.List;
+
 /**
  * Coordinator for the Autofill AI attribution verification bottom sheet.
  *
@@ -60,12 +62,18 @@ public class AutofillAiAttributionVerificationSheetCoordinator {
     }
 
     /**
-     * Requests showing and expanding the attribution verification bottom sheet. If {@link
+     * Requests showing and expanding the attribution verification bottom sheet with the given
+     * {@code title}, {@code subtitle}, and entity {@code attributes}. If {@link
      * BottomSheetController} rejects the request, {@link Delegate#onDismissed()} is invoked
      * immediately.
+     *
+     * @param title The localized sheet header title.
+     * @param subtitle The localized sheet header subtitle.
+     * @param attributes The entity attribute label/value pairs to display in the sheet.
      */
-    public void requestShowContent() {
-        mMediator.requestShowContent();
+    public void requestShowContent(
+            String title, String subtitle, List<EntityAttributeUpdateDetails> attributes) {
+        mMediator.requestShowContent(title, subtitle, attributes);
     }
 
     /**

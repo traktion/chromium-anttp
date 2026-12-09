@@ -298,12 +298,14 @@ class ContextualSearchboxHandler
 
   virtual bool SessionHandleHasPreviousSubmittedThreadContext();
 
-  // Continues the process of adding tab context for a given `tab_id`.
-  // This method is used when a `context_token` has already been generated
-  // (e.g., by a composebox handler's AddTabContext) and the tab context needs
-  // to be associated with that specific token. This differs from
+  // Continues the process of adding tab context for a given `tab_id` belonging
+  // to `profile_`. This method is used when a `context_token` has already been
+  // generated (e.g., by a composebox handler's AddTabContext) and the tab
+  // context needs to be associated with that specific token. This differs from
   // `AddTabContext` since `AddTabContext` generates a new context token
-  // associated with a session handle.
+  // associated with a session handle. If `tab_id` does not resolve to a
+  // contextualizable tab in `profile_`, removes `context_token` from the
+  // session handle and fails via `callback`.
   void ContinueAddTabContext(int32_t tab_id,
                              bool delay_upload,
                              base::UnguessableToken context_token,
@@ -389,7 +391,7 @@ class ContextualSearchboxHandler
 
   // Turns on dynamic AIM fulfillment for each input state model this handler
   // uses. Called by the NTP and Omnibox popup when their feature is enabled.
-  void OptInToDynamicAimFulfillment();
+  void EnableDynamicAimFulfillment();
 
   // Returns the input state model that a handler in `web_contents` uses for
   // `session_handle`, creating it if needed. For the Omnibox popup, that's the
@@ -418,6 +420,9 @@ class ContextualSearchboxHandler
       GURL url,
       const ui::mojom::WindowOpenDisposition disposition);
 
+  // Opens `url`. An override that navigates the tab hosting this handler must
+  // do so with `OpenUrlAsync()`: that navigation can destroy `this`, and
+  // callers keep using `this` after `OpenUrl()` returns.
   virtual void OpenUrl(GURL url,
                        const ui::mojom::WindowOpenDisposition disposition,
                        base::OnceCallback<void(content::NavigationHandle&)>
@@ -433,7 +438,7 @@ class ContextualSearchboxHandler
       std::map<std::string, std::string> additional_params,
       bool is_voice_search);
 
-  // When this handler opted in to dynamic AIM fulfillment, opens AIM or the
+  // When dynamic AIM fulfillment is enabled for this handler, opens AIM or the
   // Search results page as the input state model and `additional_params`
   // decide.
   void ComputeAndOpenQueryUrl(
@@ -498,6 +503,9 @@ class ContextualSearchboxHandler
   // state changes mid-session.
   virtual bool IsContextualSearchTabSharingEligible() const;
 
+  // Resolves `tab_id` and returns the tab only if it belongs to `profile_`.
+  tabs::TabInterface* GetTabForProfile(int32_t tab_id);
+
   base::WeakPtr<contextual_search::InputStateModel>
   GetOrCreateInputStateModel();
 
@@ -520,7 +528,6 @@ class ContextualSearchboxHandler
       std::unique_ptr<lens::ContextualInputData> page_content_data);
 
   struct TabContextFetch {
-    base::OneShotTimer timer;
     int32_t tab_id = 0;
     base::WeakPtr<contextual_search::ContextualSearchSessionHandle> session;
     AddTabContextCallback add_tab_context_callback;
@@ -601,8 +608,6 @@ class ContextualSearchboxHandler
   base::flat_map<base::UnguessableToken, std::unique_ptr<TabContextFetch>>
       pending_tab_context_fetches_;
 
-  base::TimeDelta tab_context_fetch_timeout_ = base::Seconds(60);
-
   base::ScopedObservation<TabListInterface, TabListInterfaceObserver>
       tab_list_observation_{this};
 
@@ -610,11 +615,11 @@ class ContextualSearchboxHandler
   base::CallbackListSubscription aim_eligibility_subscription_;
 
   // Passes the server SRP input mode from `AimEligibilityService` to the
-  // `InputStateModel` if opted in to dynamic AIM fulfillment.
+  // `InputStateModel` if dynamic AIM fulfillment is enabled.
   void UpdateServerSrpInputMode();
 
-  // Whether `OptInToDynamicAimFulfillment()` was called.
-  bool opted_in_to_dynamic_aim_fulfillment_ = false;
+  // Whether `EnableDynamicAimFulfillment()` was called.
+  bool dynamic_aim_fulfillment_enabled_ = false;
 
  protected:
   std::optional<bool> smart_tab_sharing_active_for_thread_;

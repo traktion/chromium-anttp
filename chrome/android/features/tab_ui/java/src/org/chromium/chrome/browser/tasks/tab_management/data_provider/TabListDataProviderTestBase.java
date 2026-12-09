@@ -30,6 +30,7 @@ import org.chromium.chrome.browser.tab.TabCreationState;
 import org.chromium.chrome.browser.tab.TabId;
 import org.chromium.chrome.browser.tab.TabLaunchType;
 import org.chromium.chrome.browser.tab.TabSelectionType;
+import org.chromium.chrome.browser.tabmodel.TabGroupColorUtils;
 import org.chromium.chrome.browser.tabmodel.TabGroupObserver;
 import org.chromium.chrome.browser.tabmodel.TabGroupObserver.DidRemoveTabGroupReason;
 import org.chromium.chrome.browser.tabmodel.TabList;
@@ -168,6 +169,8 @@ abstract class TabListDataProviderTestBase {
                             }
                             return count;
                         });
+        // Like TabCollectionTabModelImpl, a model reports no color for a group it doesn't hold.
+        when(model.getTabGroupColor(any())).thenReturn(TabGroupColorUtils.INVALID_COLOR_ID);
         when(model.isTabMultiSelected(anyInt()))
                 .thenAnswer(
                         invocation -> {
@@ -245,7 +248,7 @@ abstract class TabListDataProviderTestBase {
         int oldIndex = mModelTabs.indexOf(groupTabs.get(0));
         mModelTabs.removeAll(groupTabs);
         mModelTabs.addAll(newIndex, groupTabs);
-        mTabGroupObserver.onTabGroupMoved(tabGroupId, oldIndex, newIndex);
+        mTabGroupObserver.onTabGroupMoved(TabGroupId.fromRawToken(tabGroupId), oldIndex, newIndex);
     }
 
     void mergeTabToGroup(Tab tab, Token groupId, int newIndex, boolean isDestinationTab) {
@@ -267,7 +270,7 @@ abstract class TabListDataProviderTestBase {
             mModelTabs.add(newIndex, tab);
             mTabModelObserver.didMoveTab(tab, newIndex, curIndex);
         }
-        mTabGroupObserver.didMoveTabOutOfGroup(tab, oldGroupId);
+        mTabGroupObserver.didMoveTabOutOfGroup(tab, TabGroupId.fromRawToken(oldGroupId));
     }
 
     void closeTab(Tab tab) {
@@ -276,11 +279,11 @@ abstract class TabListDataProviderTestBase {
     }
 
     void removingTabGroup(Token tabGroupId) {
-        mTabGroupObserver.onTabGroupRemoving(tabGroupId);
+        mTabGroupObserver.onTabGroupRemoving(TabGroupId.fromRawToken(tabGroupId));
     }
 
     void removeTabGroup(Token tabGroupId, @DidRemoveTabGroupReason int reason) {
-        mTabGroupObserver.didRemoveTabGroup(tabGroupId, reason);
+        mTabGroupObserver.didRemoveTabGroup(TabGroupId.fromRawToken(tabGroupId), reason);
     }
 
     void undoCloseTab(Tab tab, int modelIndex) {

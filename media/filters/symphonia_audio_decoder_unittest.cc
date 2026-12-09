@@ -8,10 +8,12 @@
 
 #include <memory>
 #include <optional>
+#include <string>
 #include <utility>
 #include <vector>
 
 #include "base/functional/callback_helpers.h"
+#include "base/test/bind.h"
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/task_environment.h"
 #include "base/test/test_future.h"
@@ -19,6 +21,7 @@
 #include "media/base/audio_buffer.h"
 #include "media/base/audio_bus.h"
 #include "media/base/audio_decoder_config.h"
+#include "media/base/audio_hash.h"
 #include "media/base/channel_layout.h"
 #include "media/base/decoder_buffer.h"
 #include "media/base/decoder_status.h"
@@ -29,11 +32,14 @@
 #include "media/ffmpeg/ffmpeg_common.h"
 #include "media/ffmpeg/scoped_av_packet.h"
 #include "media/filters/audio_file_reader.h"
-#include "media/filters/ffmpeg_audio_decoder.h"
 #include "media/filters/in_memory_url_protocol.h"
 #include "media/media_buildflags.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
+
+#if BUILDFLAG(ENABLE_FFMPEG_AUDIO_DECODERS)
+#include "media/filters/ffmpeg_audio_decoder.h"
+#endif
 
 namespace media {
 
@@ -430,6 +436,105 @@ TEST(SymphoniaAudioDecoderTest, DecodeMp3WithBlockTypeMismatchSucceeds) {
   EXPECT_GT(output_buffer_count, 0u);
 }
 
+namespace {
+
+struct DecodedFlac {
+  SampleFormat sample_format = kUnknownSampleFormat;
+  int frames = 0;
+  std::string hash;
+};
+
+// Decodes `filename` with SymphoniaAudioDecoder. If `sample_format` is set, it
+// replaces the demuxer's sample format in the config.
+DecodedFlac DecodeFlacFile(const char* filename,
+                           std::optional<SampleFormat> sample_format) {
+  base::test::TaskEnvironment task_environment;
+  DecodedFlac result;
+
+  scoped_refptr<DecoderBuffer> data = ReadTestDataFile(filename);
+  InMemoryUrlProtocol protocol(*data, false);
+  AudioFileReader reader(&protocol);
+  EXPECT_TRUE(reader.OpenDemuxerForTesting());
+
+  AudioDecoderConfig demuxer_config;
+  EXPECT_TRUE(AVStreamToAudioDecoderConfig(reader.GetAVStreamForTesting(),
+                                           &demuxer_config));
+  EXPECT_EQ(AudioCodec::kFLAC, demuxer_config.codec());
+  AudioDecoderConfig config(
+      demuxer_config.codec(),
+      sample_format.value_or(demuxer_config.sample_format()),
+      demuxer_config.channel_layout_config(),
+      demuxer_config.samples_per_second(), demuxer_config.extra_data(),
+      EncryptionScheme::kUnencrypted);
+
+  NullMediaLog media_log;
+  SymphoniaAudioDecoder decoder(task_environment.GetMainThreadTaskRunner(),
+                                &media_log);
+  AudioHash hash;
+  base::test::TestFuture<DecoderStatus> init_future;
+  decoder.Initialize(
+      config, nullptr, init_future.GetCallback(),
+      base::BindLambdaForTesting([&](scoped_refptr<AudioBuffer> buffer) {
+        if (result.sample_format == kUnknownSampleFormat) {
+          result.sample_format = buffer->sample_format();
+        }
+        auto bus =
+            AudioBus::Create(buffer->channel_count(), buffer->frame_count());
+        buffer->ReadFrames(buffer->frame_count(), 0, 0, bus.get());
+        hash.Update(bus.get(), bus->frames());
+        result.frames += buffer->frame_count();
+      }),
+      base::DoNothing());
+  EXPECT_TRUE(init_future.Get().is_ok());
+
+  auto packet = ScopedAVPacket::Allocate();
+  while (reader.ReadPacketForTesting(packet.get())) {
+    auto buffer = DecoderBuffer::CopyFrom(AVPacketData(*packet));
+    buffer->set_timestamp(ConvertStreamTimestamp(
+        reader.GetAVStreamForTesting()->time_base, packet->pts));
+    av_packet_unref(packet.get());
+
+    base::test::TestFuture<DecoderStatus> decode_future;
+    decoder.Decode(std::move(buffer), decode_future.GetCallback());
+    EXPECT_TRUE(decode_future.Get().is_ok());
+  }
+  base::test::TestFuture<DecoderStatus> eos_future;
+  decoder.Decode(DecoderBuffer::CreateEOSBuffer(), eos_future.GetCallback());
+  EXPECT_TRUE(eos_future.Get().is_ok());
+
+  result.hash = hash.ToString();
+  return result;
+}
+
+}  // namespace
+
+// WebCodecs can't know a FLAC stream's bit depth, so it always configures
+// planar float. The decoder should take the output width from STREAMINFO and
+// produce the same audio as with the demuxer's sample format.
+TEST(SymphoniaAudioDecoderTest, FlacIgnoresConfigSampleFormat) {
+  struct {
+    const char* filename;
+    SampleFormat expected_sample_format;
+  } const kTestCases[] = {
+      {"bear.flac", kSampleFormatS16},  // 16-bit.
+      {"sfx.flac", kSampleFormatS32},   // 24-bit.
+  };
+
+  for (const auto& test_case : kTestCases) {
+    SCOPED_TRACE(test_case.filename);
+    const DecodedFlac expected =
+        DecodeFlacFile(test_case.filename, std::nullopt);
+    const DecodedFlac webcodecs =
+        DecodeFlacFile(test_case.filename, kSampleFormatPlanarF32);
+
+    EXPECT_EQ(test_case.expected_sample_format, expected.sample_format);
+    EXPECT_EQ(test_case.expected_sample_format, webcodecs.sample_format);
+    EXPECT_GT(expected.frames, 0);
+    EXPECT_EQ(expected.frames, webcodecs.frames);
+    EXPECT_EQ(expected.hash, webcodecs.hash);
+  }
+}
+
 TEST(SymphoniaAudioDecoderTest, MidstreamSampleRateAndChannelChange) {
   base::test::TaskEnvironment task_environment;
 
@@ -562,7 +667,7 @@ TEST(SymphoniaAudioDecoderTest, IsValidDecodedParametersValidation) {
       kChannels, kSampleRate, kNumFrames, kUnknownSampleFormat));
 }
 
-#if BUILDFLAG(ENABLE_FFMPEG)
+#if BUILDFLAG(ENABLE_FFMPEG_AUDIO_DECODERS)
 TEST(SymphoniaAudioDecoderTest, FFmpegAudioDecoderRejectsSymphoniaCodecs) {
   base::test::TaskEnvironment task_environment;
   NullMediaLog media_log;
@@ -594,6 +699,6 @@ TEST(SymphoniaAudioDecoderTest, FFmpegAudioDecoderRejectsSymphoniaCodecs) {
   EXPECT_EQ(opus_init_future.Get().code(),
             DecoderStatus::Codes::kUnsupportedCodec);
 }
-#endif  // BUILDFLAG(ENABLE_FFMPEG)
+#endif  // BUILDFLAG(ENABLE_FFMPEG_AUDIO_DECODERS)
 
 }  // namespace media

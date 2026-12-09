@@ -5,6 +5,7 @@
 #include "chrome/browser/glic/host/glic_web_client_handler.h"
 
 #include <utility>
+#include <variant>
 
 #include "base/auto_reset.h"
 #include "base/callback_list.h"
@@ -33,11 +34,9 @@
 #include "chrome/browser/glic/common/glic_navigation.h"
 #include "chrome/browser/glic/experimental_triggering/glic_experimental_triggering_manager.h"
 #include "chrome/browser/glic/glic_enums.h"
-#include "chrome/browser/glic/glic_metrics.h"
 #include "chrome/browser/glic/glic_pref_names.h"
 #include "chrome/browser/glic/glic_profile_manager.h"
 #include "chrome/browser/glic/glic_settings_util.h"
-#include "chrome/browser/glic/host/auth_controller.h"
 #include "chrome/browser/glic/host/context/glic_pin_candidate_provider.h"
 #include "chrome/browser/glic/host/context/glic_tab_data.h"
 #include "chrome/browser/glic/host/context/glic_tab_data_observer.h"
@@ -47,9 +46,8 @@
 #include "chrome/browser/glic/host/glic_annotation_manager.h"
 #include "chrome/browser/glic/host/glic_assistant_switcher.h"
 #include "chrome/browser/glic/host/glic_client_data_storage.h"
-#include "chrome/browser/glic/host/glic_cookie_synchronizer.h"
 #include "chrome/browser/glic/host/glic_drive_picker_types.h"
-#include "chrome/browser/glic/host/glic_page_handler.h"
+#include "chrome/browser/glic/host/glic_script_tool_rejection_handler.h"
 #include "chrome/browser/glic/host/glic_skills_manager.h"
 #include "chrome/browser/glic/host/glic_synthetic_trial_manager.h"
 #include "chrome/browser/glic/host/glic_web_client_access.h"
@@ -81,6 +79,7 @@
 #include "chrome/browser/profiles/profile_attributes_storage.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/safe_browsing/safe_browsing_service.h"
+#include "chrome/browser/send_tab_to_self/send_tab_to_self_page_handler.h"
 #include "chrome/browser/signin/identity_manager_factory.h"
 #include "chrome/browser/sync/send_tab_to_self_sync_service_factory.h"
 #include "chrome/browser/tab_list/tab_list_interface.h"
@@ -97,6 +96,9 @@
 #include "components/safe_browsing/content/browser/interstitials/ui_manager.h"
 #include "components/safe_browsing/core/common/safe_browsing_prefs.h"
 #include "components/security_interstitials/core/unsafe_resource.h"
+#include "components/send_tab_to_self/metrics_util.h"
+#include "components/send_tab_to_self/page_context.h"
+#include "components/send_tab_to_self/send_tab_to_self_entry.h"
 #include "components/send_tab_to_self/send_tab_to_self_model.h"
 #include "components/send_tab_to_self/send_tab_to_self_sync_service.h"
 #include "components/subscription_eligibility/ai_subscription_tier_names.h"
@@ -124,6 +126,7 @@
 #include "chrome/browser/glic/selection/selection_overlay_controller.h"
 #include "chrome/browser/media/audio_ducker.h"
 #include "chrome/browser/ui/profiles/profile_view_utils.h"
+#include "chrome/browser/ui/send_tab_to_self/send_tab_to_self_util.h"
 #include "chrome/browser/ui/tabs/tab_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "google_apis/gaia/gaia_id.h"
@@ -202,6 +205,21 @@ GlicUnpinTrigger FromMojomUnpinTrigger(mojom::UnpinTrigger trigger) {
     case mojom::UnpinTrigger::kActuation:
       return GlicUnpinTrigger::kActuation;
   }
+}
+
+bool IsValidTabForSendTabToSelf(tabs::TabInterface* tab,
+                                const Profile* profile) {
+  if (!tab) {
+    return false;
+  }
+  if (!tab->GetContents() || tab->GetContents()->IsBeingDestroyed()) {
+    return false;
+  }
+  // Reject tabs belonging to another profile or an off-the-record window.
+  if (tab->GetProfile() != profile) {
+    return false;
+  }
+  return true;
 }
 
 // Monitors the panel state and the browser widget state. Emits an event any
@@ -394,7 +412,7 @@ class GlicWebClientHandler
       Host* host,
       content::BrowserContext* browser_context,
       mojo::PendingReceiver<mojom::WebClientHandler> receiver,
-      base::OnceClosure disconnect_callback,
+      WebClientDisconnectCallback disconnect_callback,
       WebClientStateChangedCallback state_changed_callback)
       : profile_(Profile::FromBrowserContext(browser_context)),
         metric_reporter_(profile_),
@@ -472,6 +490,14 @@ class GlicWebClientHandler
                                                     std::move(callback));
   }
 
+  void UpdateConversationStatus(mojom::ConversationStatusPtr status) override {
+    LogApiRequest(GlicHostApiRequestId::kUpdateConversationStatus);
+    has_explicit_conversation_status_ = true;
+    host().instance_delegate().OnConversationStatusChanged(
+        std::move(status),
+        Host::InstanceDelegate::ConversationStatusSource::kExplicit);
+  }
+
   void OpenLinkInPopup(const ::GURL& url,
                        int32_t popup_width,
                        int32_t popup_height) override {
@@ -479,7 +505,10 @@ class GlicWebClientHandler
       return;
     }
 
-    content::WebContents* parent_web_contents = host_->webui_contents();
+    content::WebContents* parent_web_contents = host_->active_web_contents();
+    if (!parent_web_contents) {
+      return;
+    }
     gfx::NativeView native_view = parent_web_contents->GetContentNativeView();
     const display::Display& display =
         display::Screen::Get()->GetDisplayNearestView(native_view);
@@ -873,7 +902,7 @@ class GlicWebClientHandler
     const GaiaId expected_gaia(options->account_id);
     manager->ShowDrivePicker(
         drive_picker_owner_token_, expected_gaia, is_panel_showing,
-        host_->webui_contents(),
+        host_->active_web_contents(),
         base::BindOnce(
             [](ShowDrivePickerCallback cb,
                base::expected<std::vector<GlicDriveFileSelection>,
@@ -1058,7 +1087,7 @@ class GlicWebClientHandler
       return;
     }
 
-    content::WebContents* web_contents = host().webui_contents();
+    content::WebContents* web_contents = host().active_web_contents();
     ui::WindowAndroid* window_android =
         web_contents ? web_contents->GetTopLevelNativeWindow() : nullptr;
     if (!window_android) {
@@ -1220,6 +1249,88 @@ class GlicWebClientHandler
       result.push_back(std::move(device));
     }
     std::move(callback).Run(std::move(result));
+  }
+
+  void SendTabToSelf(mojom::SendTabToSelfRequestPtr request,
+                     SendTabToSelfCallback callback) override {
+    LogApiRequest(GlicHostApiRequestId::kSendTabToSelf);
+    // Exactly one of `url` or `tab_id` must be specified.
+    if (request->url.has_value() == request->tab_id.has_value()) {
+      std::move(callback).Run(mojom::SendTabToSelfErrorReason::kInvalidRequest);
+      return;
+    }
+
+    send_tab_to_self::SendTabToSelfSyncService* const service =
+        SendTabToSelfSyncServiceFactory::GetForProfile(profile_);
+    send_tab_to_self::SendTabToSelfModel* const model =
+        service ? service->GetSendTabToSelfModel() : nullptr;
+    if (!model || !model->IsReady()) {
+      std::move(callback).Run(mojom::SendTabToSelfErrorReason::kModelNotReady);
+      return;
+    }
+
+    std::optional<syncer::RemoteDeviceInfo> target_device =
+        model->GetTargetDeviceInfo(request->target_device_guid);
+    if (!target_device) {
+      std::move(callback).Run(
+          mojom::SendTabToSelfErrorReason::kTargetDeviceNotFound);
+      return;
+    }
+
+    // 1. Custom URL: send the specified URL directly (e.g. a link or citation
+    // from a model response that is not open in a tab).
+    if (request->url.has_value()) {
+      if (!send_tab_to_self::SendTabToSelfEntry::IsValidUrl(*request->url)) {
+        std::move(callback).Run(mojom::SendTabToSelfErrorReason::kInvalidUrl);
+        return;
+      }
+      model->SendEntry(*request->url, request->title.value_or(""),
+                       request->target_device_guid,
+                       send_tab_to_self::PageContext(),
+                       send_tab_to_self::NavigationHistory(), base::DoNothing(),
+                       send_tab_to_self::ShareEntryPoint::kGlic);
+      // Note: Returning std::nullopt indicates that the entry was queued in the
+      // local SendTabToSelfModel; actual delivery to the target device depends
+      // on sync/network connectivity.
+      std::move(callback).Run(std::nullopt);
+      return;
+    }
+
+    // 2. Explicit tab ID: send the specified tab.
+    CHECK(request->tab_id.has_value());
+    tabs::TabInterface* tab = tabs::TabHandle(*request->tab_id).Get();
+    if (!IsValidTabForSendTabToSelf(tab, profile_)) {
+      std::move(callback).Run(mojom::SendTabToSelfErrorReason::kTabNotFound);
+      return;
+    }
+
+    content::WebContents* web_contents = tab->GetContents();
+    const GURL target_url = web_contents->GetLastCommittedURL();
+    if (!send_tab_to_self::SendTabToSelfEntry::IsValidUrl(target_url)) {
+      std::move(callback).Run(mojom::SendTabToSelfErrorReason::kInvalidUrl);
+      return;
+    }
+
+    const std::string target_title =
+        base::UTF16ToUTF8(web_contents->GetTitle());
+    send_tab_to_self::SendTabToSelfPageHandler* handler =
+        send_tab_to_self::SendTabToSelfPageHandler::GetOrCreateForWebContents(
+            web_contents);
+#if BUILDFLAG(IS_ANDROID)
+    // On Android, the confirmation toast lives in Java
+    // (SendTabToSelfCoordinator), while native callers pass base::DoNothing().
+    base::OnceCallback<void(send_tab_to_self::SendTabToSelfResult)>
+        commit_confirmation = base::DoNothing();
+#else
+    auto commit_confirmation =
+        base::BindOnce(&send_tab_to_self::OnSendTabToDeviceComplete,
+                       web_contents->GetWeakPtr(), target_device->device_name,
+                       target_device->form_factor);
+#endif
+    handler->SendTabToDevice(request->target_device_guid, target_url,
+                             target_title, std::move(commit_confirmation),
+                             send_tab_to_self::ShareEntryPoint::kGlic);
+    std::move(callback).Run(std::nullopt);
   }
 
   void ActivateTab(int32_t tab_id) override {
@@ -1471,12 +1582,7 @@ class GlicWebClientHandler
 
   void SyncCookies(SyncCookiesCallback callback) override {
     LogApiRequest(GlicHostApiRequestId::kRefreshSignInCookies);
-    if (auto* auth_controller = glic_service_->GetAuthController()) {
-      auth_controller->ForceSyncCookies(GlicCookieSyncTrigger::kGlicClient,
-                                        std::move(callback));
-    } else {
-      std::move(callback).Run(true);
-    }
+    std::move(callback).Run(true);
   }
 
   void ClientErrorDialogStateChanged(
@@ -1485,17 +1591,11 @@ class GlicWebClientHandler
     if (shown_dialog_type) {
       metric_reporter_.RecordEnumeration("Api.Client.ErrorDialogShown",
                                          *shown_dialog_type);
-      if (auto* auth_controller = glic_service_->GetAuthController()) {
-        auth_controller->OnClientError();
-      }
     }
   }
 
   void ReportClientTransientError(
       mojo_base::mojom::AbslStatusCode status_code) override {
-    if (auto* auth_controller = glic_service_->GetAuthController()) {
-      auth_controller->OnClientTransientError(status_code);
-    }
     metric_reporter_.RecordSparse("Api.Client.TransientError",
                                   static_cast<int>(status_code));
   }
@@ -1602,6 +1702,12 @@ class GlicWebClientHandler
     }
   }
 
+  void ReportScriptToolRejections(
+      std::vector<mojom::ScriptToolRejectionPtr> rejections) override {
+    LogApiRequest(GlicHostApiRequestId::kReportScriptToolRejections);
+    glic::ReportScriptToolRejections(*profile_, rejections);
+  }
+
   void OnOptinImpression() override {
     LogApiRequest(GlicHostApiRequestId::kOnOptinImpression);
     host().instance_metrics().OnOptinImpression();
@@ -1625,14 +1731,16 @@ class GlicWebClientHandler
   void OnUserInputSubmitted(mojom::WebClientMode mode,
                             mojom::PromptType prompt_type) override {
     LogApiRequest(GlicHostApiRequestId::kOnUserInputSubmitted);
-    glic_service_->metrics()->OnUserInputSubmitted();
-    glic_service_->OnUserInputSubmitted(mode);
     host().instance_metrics_backwards_compatibility().OnUserInputSubmitted(
         mode, prompt_type);
 
     // TODO(crbug.com/462769104): move this to a non-metrics API.
     GetSharingManagerInternal().OnConversationTurnSubmitted();
     host().instance_delegate().OnUserInputSubmitted(mode, prompt_type);
+    if (mode != mojom::WebClientMode::kAudio) {
+      MaybeSynthesizeConversationStatus(
+          mojom::ConversationStatus::NewResponding(std::monostate{}));
+    }
   }
 
   void OnContextUploadStarted() override {
@@ -1656,6 +1764,8 @@ class GlicWebClientHandler
     host().instance_metrics().RecordAttachedContextTabCount(
         GetSharingManagerInternal().GetNumPinnedTabs());
     host().instance_delegate().OnResponseStarted();
+    MaybeSynthesizeConversationStatus(
+        mojom::ConversationStatus::NewResponding(std::monostate{}));
   }
 
   void OnResponseStopped(mojom::OnResponseStoppedDetailsPtr details) override {
@@ -1664,9 +1774,22 @@ class GlicWebClientHandler
     if (details) {
       cause = details->cause;
     }
-    glic_service_->metrics()->OnResponseStopped(cause);
     host().instance_metrics().OnResponseStopped(cause);
     host().instance_delegate().OnResponseStopped(cause);
+    switch (cause) {
+      case mojom::ResponseStopCause::kUser:
+        MaybeSynthesizeConversationStatus(
+            mojom::ConversationStatus::NewIdle(std::monostate{}));
+        break;
+      case mojom::ResponseStopCause::kOther:
+        MaybeSynthesizeConversationStatus(
+            mojom::ConversationStatus::NewError(std::monostate{}));
+        break;
+      case mojom::ResponseStopCause::kUnknown:
+        MaybeSynthesizeConversationStatus(
+            mojom::ConversationStatus::NewResponseReady(std::monostate{}));
+        break;
+    }
   }
 
   void OnSessionTerminated() override {
@@ -1693,6 +1816,8 @@ class GlicWebClientHandler
   void OnActionSubmitted(bool is_retry) override {
     LogApiRequest(GlicHostApiRequestId::kOnActionSubmitted);
     host().instance_metrics().OnActionSubmitted(is_retry);
+    MaybeSynthesizeConversationStatus(
+        mojom::ConversationStatus::NewResponding(std::monostate{}));
   }
 
   void OnTooltipImpression(mojom::TooltipImpressionType impression) override {
@@ -1729,7 +1854,7 @@ class GlicWebClientHandler
           "OS permission.");
       return;
     }
-    system_permission_settings::OpenSystemSettings(host_->webui_contents(),
+    system_permission_settings::OpenSystemSettings(host_->active_web_contents(),
                                                    type);
   }
 
@@ -2010,6 +2135,15 @@ class GlicWebClientHandler
   }
 
  private:
+  void MaybeSynthesizeConversationStatus(mojom::ConversationStatusPtr status) {
+    if (has_explicit_conversation_status_) {
+      return;
+    }
+    host().instance_delegate().OnConversationStatusChanged(
+        std::move(status),
+        Host::InstanceDelegate::ConversationStatusSource::kSynthesized);
+  }
+
   bool ComputeCanAttach() const { return floating_panel_can_attach_; }
 
   void NotifyCanAttachChanged() {
@@ -2062,7 +2196,8 @@ class GlicWebClientHandler
     }
     if (state_ == mojom::WebClientState::kError) {
       if (disconnect_callback_) {
-        std::move(disconnect_callback_).Run();
+        std::move(disconnect_callback_)
+            .Run(WebClientDisconnectReason::kClientError);
       }
     }
   }
@@ -2071,7 +2206,13 @@ class GlicWebClientHandler
 
   void OnDisconnected() {
     VLOG(1) << "Glic [WebClientHandler] OnDisconnected";
-    SetState(mojom::WebClientState::kError);
+    if (state_ == mojom::WebClientState::kError) {
+      return;
+    }
+    if (disconnect_callback_) {
+      std::move(disconnect_callback_)
+          .Run(WebClientDisconnectReason::kPipeDisconnected);
+    }
   }
 
   void OnUserEnabledActuationOnWebChanged() {
@@ -2202,7 +2343,7 @@ class GlicWebClientHandler
   base::CallbackListSubscription panel_state_subscription_;
   mojo::Receiver<mojom::WebClientHandler> receiver_;
   mojo::Remote<glic::mojom::WebClient> web_client_;
-  base::OnceClosure disconnect_callback_;
+  WebClientDisconnectCallback disconnect_callback_;
   WebClientStateChangedCallback state_changed_callback_;
   mojom::WebClientState state_ = mojom::WebClientState::kUninitialized;
   std::unique_ptr<GlicWebClientResponsivenessMonitor> responsiveness_monitor_;
@@ -2215,6 +2356,7 @@ class GlicWebClientHandler
   std::unique_ptr<PageMetadataManager> page_metadata_manager_;
   bool floating_panel_can_attach_ = false;
   bool ignore_client_storage_pref_change_ = false;
+  bool has_explicit_conversation_status_ = false;
 #if !BUILDFLAG(IS_ANDROID)
   std::unique_ptr<GlicToolsHolder> ai_overlay_tools_;
   const base::UnguessableToken drive_picker_owner_token_ =
@@ -2226,7 +2368,7 @@ std::unique_ptr<GlicWebClientAccess> MakeGlicWebClient(
     Host* host,
     content::BrowserContext* browser_context,
     mojo::PendingReceiver<glic::mojom::WebClientHandler> receiver,
-    base::OnceClosure disconnect_callback,
+    WebClientDisconnectCallback disconnect_callback,
     WebClientStateChangedCallback state_changed_callback) {
   return std::make_unique<GlicWebClientHandler>(
       host, browser_context, std::move(receiver),

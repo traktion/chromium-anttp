@@ -5,12 +5,13 @@
 import 'chrome://webui-toolbar.top-chrome/webui_toolbar.js';
 
 import {isMac} from 'chrome://resources/js/platform.js';
+import type {TrackedElementVisibilityChangedEvent} from 'chrome://resources/js/tracked_element/tracked_element_manager.js';
 import {MenuSourceType} from 'chrome://resources/mojo/ui/base/mojom/menu_source_type.mojom-webui.js';
 import {assertEquals, assertFalse, assertTrue} from 'chrome://webui-test/chai_assert.js';
 import {MockTimer} from 'chrome://webui-test/mock_timer.js';
 import {TestBrowserProxy} from 'chrome://webui-test/test_browser_proxy.js';
 import {microtasksFinished} from 'chrome://webui-test/test_util.js';
-import {BrowserProxyImpl, ContextMenuType, getClickSourceType, getContextMenuSourceType, HighlightTracker, isMacContextClick, isPrimaryClick, PressHandler, ToolbarChipButtonElement} from 'chrome://webui-toolbar.top-chrome/webui_toolbar.js';
+import {BrowserProxyImpl, ContextMenuType, getClickSourceType, getContextMenuSourceType, HighlightTracker, isMacContextClick, isPrimaryClick, PressHandler, ToolbarChipButtonElement, TRACKED_ELEMENT_VISIBILITY_CHANGED_EVENT, TrackedElementManager} from 'chrome://webui-toolbar.top-chrome/webui_toolbar.js';
 import type {MediaButtonElement, OverflowButtonElement, SplitTabsButtonElement} from 'chrome://webui-toolbar.top-chrome/webui_toolbar.js';
 
 import {TestToolbarBrowserProxy} from './test_toolbar_browser_proxy.js';
@@ -996,6 +997,9 @@ suite('IconButtons', function() {
   const RIPPLE_COLOR = 'rgb(4, 5, 6)';
 
   const TAG_NAMES = [
+    'back-forward-button',
+    'reload-button',
+    'home-button',
     'split-tabs-button',
   ];
 
@@ -1091,5 +1095,135 @@ suite('OverflowButton', function() {
     assertEquals(
         isMac ? 0 : 1,
         browserProxy.toolbarUIHandler.getCallCount('showOverflowMenu'));
+  });
+
+  // Waits until every ID in `nativeIds` is reported visible by
+  // `TrackedElementManager` (resolving immediately if already visible).
+  function waitForVisibleIds(
+      manager: TrackedElementManager, nativeIds: string[]): Promise<void> {
+    return Promise
+        .all(nativeIds.map(id => {
+          if (manager.getAllElementsWithNativeId(id, /*visibleOnly=*/ true)
+                  .length > 0) {
+            return Promise.resolve();
+          }
+          return new Promise<void>(resolve => {
+            const target = manager.getVisibilityEventTarget(id);
+            const onVisibilityChanged = (e: Event) => {
+              const detail = (e as TrackedElementVisibilityChangedEvent).detail;
+              if (detail.visible) {
+                target.removeEventListener(
+                    TRACKED_ELEMENT_VISIBILITY_CHANGED_EVENT,
+                    onVisibilityChanged);
+                resolve();
+              }
+            };
+            target.addEventListener(
+                TRACKED_ELEMENT_VISIBILITY_CHANGED_EVENT, onVisibilityChanged);
+          });
+        }))
+        .then(() => {});
+  }
+
+  test('TracksMultipleOverflowedElementIds', async () => {
+    const manager = TrackedElementManager.getInstance();
+    overflowButton.style.width = '34px';
+    overflowButton.style.height = '34px';
+
+    overflowButton.setOverflowedElementIds(['kOverflowId1', 'kOverflowId2']);
+    await waitForVisibleIds(manager, ['kOverflowId1', 'kOverflowId2']);
+
+    const buttonRect = overflowButton.getBoundingClientRect();
+    const tracked1 = manager.getAllElementsWithNativeId('kOverflowId1', true);
+    const tracked2 = manager.getAllElementsWithNativeId('kOverflowId2', true);
+    assertEquals(1, tracked1.length);
+    assertEquals(1, tracked2.length);
+    assertEquals(buttonRect.x, tracked1[0]!.bounds.x);
+    assertEquals(buttonRect.y, tracked1[0]!.bounds.y);
+    assertEquals(buttonRect.width, tracked1[0]!.bounds.width);
+    assertEquals(buttonRect.height, tracked1[0]!.bounds.height);
+    assertEquals(buttonRect.width, tracked2[0]!.bounds.width);
+    assertEquals(buttonRect.height, tracked2[0]!.bounds.height);
+
+    // Updating the list removes old IDs, adds new ones, and preserves existing
+    // anchor elements in place.
+    overflowButton.setOverflowedElementIds(['kOverflowId2', 'kOverflowId3']);
+    await waitForVisibleIds(manager, ['kOverflowId3']);
+    assertEquals(0, manager.getAllElementsWithNativeId('kOverflowId1').length);
+    const tracked2After =
+        manager.getAllElementsWithNativeId('kOverflowId2', true);
+    assertEquals(1, tracked2After.length);
+    assertEquals(tracked2[0]!.element, tracked2After[0]!.element);
+    assertEquals(
+        1, manager.getAllElementsWithNativeId('kOverflowId3', true).length);
+
+    // Disconnecting stops tracking all overflowed IDs; reconnecting restores
+    // them.
+    overflowButton.remove();
+    assertEquals(0, manager.getAllElementsWithNativeId('kOverflowId2').length);
+    assertEquals(0, manager.getAllElementsWithNativeId('kOverflowId3').length);
+
+    document.body.appendChild(overflowButton);
+    await waitForVisibleIds(manager, ['kOverflowId2', 'kOverflowId3']);
+    assertEquals(
+        1, manager.getAllElementsWithNativeId('kOverflowId2', true).length);
+    assertEquals(
+        1, manager.getAllElementsWithNativeId('kOverflowId3', true).length);
+
+    // Clearing the list stops tracking all overflowed IDs.
+    overflowButton.setOverflowedElementIds([]);
+    assertEquals(0, manager.getAllElementsWithNativeId('kOverflowId2').length);
+    assertEquals(0, manager.getAllElementsWithNativeId('kOverflowId3').length);
+  });
+
+  test('HighlightsWhenOverflowAnchorHighlighted', async () => {
+    const highlightCallbacks =
+        new Map<string, (highlighted: boolean) => void>();
+    const mockManager: Partial<TrackedElementManager> = {
+      startTracking:
+          (_el: HTMLElement, nativeId: string,
+           options?: {onHighlightChanged?: (highlighted: boolean) => void}) => {
+            if (options?.onHighlightChanged) {
+              highlightCallbacks.set(nativeId, options.onHighlightChanged);
+            }
+          },
+      stopTracking: () => {},
+      notifyElementActivated: () => {},
+    };
+    TrackedElementManager.setInstance(mockManager as TrackedElementManager);
+
+    try {
+      const button = overflowButton.shadowRoot.querySelector('cr-icon-button')!;
+      overflowButton.setOverflowedElementIds(['kOverflowId1', 'kOverflowId2']);
+      await microtasksFinished();
+      assertFalse(button.hasAttribute('is-menu-open'));
+
+      // Highlighting an overflow anchor highlights the overflow button.
+      highlightCallbacks.get('kOverflowId1')!(true);
+      await microtasksFinished();
+      assertTrue(button.hasAttribute('is-menu-open'));
+
+      // Highlight remains while another overflow anchor is still highlighted.
+      highlightCallbacks.get('kOverflowId2')!(true);
+      await microtasksFinished();
+      highlightCallbacks.get('kOverflowId1')!(false);
+      await microtasksFinished();
+      assertTrue(button.hasAttribute('is-menu-open'));
+
+      // Removing the highlighted overflowed ID clears the highlight.
+      overflowButton.setOverflowedElementIds(['kOverflowId1']);
+      await microtasksFinished();
+      assertFalse(button.hasAttribute('is-menu-open'));
+
+      // Disconnecting clears the highlight.
+      highlightCallbacks.get('kOverflowId1')!(true);
+      await microtasksFinished();
+      assertTrue(button.hasAttribute('is-menu-open'));
+      overflowButton.remove();
+      await microtasksFinished();
+      assertFalse(button.hasAttribute('is-menu-open'));
+    } finally {
+      TrackedElementManager.setInstance(undefined);
+    }
   });
 });

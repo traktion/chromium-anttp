@@ -19,7 +19,8 @@
 #include "base/strings/stringprintf.h"
 #include "base/synchronization/lock.h"
 #include "base/test/scoped_feature_list.h"
-#include "chrome/browser/glic/host/glic_no_webview_contents_manager.h"
+#include "chrome/browser/glic/glic_enums.h"
+#include "chrome/browser/glic/host/glic_web_contents_manager_impl.h"
 #include "chrome/browser/glic/host/guest_util.h"
 #include "chrome/browser/glic/host/host.h"
 #include "chrome/browser/glic/public/features.h"
@@ -83,23 +84,8 @@ std::unique_ptr<net::test_server::HttpResponse> MakeHtmlResponse(
   return response;
 }
 
-class GlicGuestNavigationThrottleBrowserTest
-    : public GlicBrowserTest,
-      public testing::WithParamInterface<bool> {
+class GlicGuestNavigationThrottleBrowserTest : public GlicBrowserTest {
  public:
-  GlicGuestNavigationThrottleBrowserTest() {
-    if (GetParam()) {
-      scoped_feature_list_.InitWithFeatures(
-          /*enabled_features=*/{features::kGlicDisconnectedWebview,
-                                features::kGlicNoWebview},
-          /*disabled_features=*/{});
-    } else {
-      scoped_feature_list_.InitWithFeatures(
-          /*enabled_features=*/{features::kGlicDisconnectedWebview},
-          /*disabled_features=*/{features::kGlicNoWebview});
-    }
-  }
-
   void SetUpCommandLine(base::CommandLine* command_line) override {
     GlicBrowserTest::SetUpCommandLine(command_line);
     command_line->AppendSwitch(::switches::kGlicSkipReloadAfterNavigation);
@@ -110,16 +96,13 @@ class GlicGuestNavigationThrottleBrowserTest
     host_resolver()->AddRule("b.com", "127.0.0.1");
     SetFRECompletion(GetProfile(), prefs::FreStatus::kCompleted);
   }
-
- private:
-  base::test::ScopedFeatureList scoped_feature_list_;
 };
 
 // A subframe in the guest cannot move an off-allowlist origin into the guest's
 // main frame by navigating it to about:blank. Such a navigation commits without
 // a URL loader and would inherit the subframe's origin; the throttle cancels
 // it via WillCommitWithoutUrlLoader.
-IN_PROC_BROWSER_TEST_P(GlicGuestNavigationThrottleBrowserTest,
+IN_PROC_BROWSER_TEST_F(GlicGuestNavigationThrottleBrowserTest,
                        CancelsAboutBlankMainFrameNavigationFromSubframe) {
   ASSERT_OK_AND_ASSIGN(auto* instance, OpenGlicForActiveTab());
   ASSERT_OK(WaitForGlicClient(instance));
@@ -167,7 +150,7 @@ IN_PROC_BROWSER_TEST_P(GlicGuestNavigationThrottleBrowserTest,
 
 // Same-document navigations in the guest main frame commit without a URL loader
 // and should proceed normally.
-IN_PROC_BROWSER_TEST_P(GlicGuestNavigationThrottleBrowserTest,
+IN_PROC_BROWSER_TEST_F(GlicGuestNavigationThrottleBrowserTest,
                        AllowsSameDocumentNavigation) {
   ASSERT_OK_AND_ASSIGN(auto* instance, OpenGlicForActiveTab());
   ASSERT_OK(WaitForGlicClient(instance));
@@ -189,14 +172,6 @@ IN_PROC_BROWSER_TEST_P(GlicGuestNavigationThrottleBrowserTest,
   EXPECT_TRUE(instance->host().IsWebClientConnected());
 }
 
-INSTANTIATE_TEST_SUITE_P(
-    /* no prefix */,
-    GlicGuestNavigationThrottleBrowserTest,
-    ::testing::Bool(),
-    [](const testing::TestParamInfo<bool>& info) {
-      return info.param ? "NoWebview" : "Webview";
-    });
-
 class GlicGeicRequestHandlerBrowserTestBase : public GlicBrowserTest {
  public:
   using RequestHandler =
@@ -208,10 +183,7 @@ class GlicGeicRequestHandlerBrowserTestBase : public GlicBrowserTest {
       std::vector<std::string> mapped_hostnames)
       : mapped_hostnames_(std::move(mapped_hostnames)) {
     scoped_feature_list_.InitWithFeaturesAndParameters(
-        {{features::kGeic, {{features::kGeicGuestURL.name, guest_url}}},
-         {features::kGlicDisconnectedWebview, {}},
-         {features::kGlicNoWebview, {}}},
-        {});
+        {{features::kGeic, {{features::kGeicGuestURL.name, guest_url}}}}, {});
     std::vector<std::string> cert_hostnames = mapped_hostnames_;
     cert_hostnames.emplace_back("127.0.0.1");
     embedded_https_test_server().SetCertHostnames(cert_hostnames);
@@ -401,7 +373,7 @@ IN_PROC_BROWSER_TEST_F(
   ASSERT_OK_AND_ASSIGN(GlicInstanceImpl * instance, OpenGlicForActiveTab());
   ASSERT_OK(WaitForErrorPanelType(mojom::ErrorPanelType::kSignIn, instance));
   ASSERT_OK(WaitForDisplayState(
-      GlicNoWebviewContentsManager::DisplayState::kShowingOverlay, instance));
+      GlicWebContentsManagerImpl::DisplayState::kShowingOverlay, instance));
 
   // Verify no document from `auth.cloud.google` ever committed in the guest.
   content::WebContents* guest_contents = instance->host().web_client_contents();
@@ -429,7 +401,7 @@ IN_PROC_BROWSER_TEST_F(GlicGeicGuestNavigationThrottleBrowserTest,
   ASSERT_OK_AND_ASSIGN(GlicInstanceImpl * instance, OpenGlicForActiveTab());
   ASSERT_OK(WaitForErrorPanelType(mojom::ErrorPanelType::kSignIn, instance));
   ASSERT_OK(WaitForDisplayState(
-      GlicNoWebviewContentsManager::DisplayState::kShowingOverlay, instance));
+      GlicWebContentsManagerImpl::DisplayState::kShowingOverlay, instance));
 }
 
 // Verifies Case 3b: A `302` redirect from `auth.cloud.google` to an external
@@ -438,7 +410,7 @@ IN_PROC_BROWSER_TEST_F(GlicGeicGuestNavigationThrottleBrowserTest,
 // `/side-panel` to an arbitrary off-allowlist origin
 // (`https://evil.example.com`) without visiting the Workforce Auth Portal is
 // classified as `kOriginBlocked`
-// (`ErrorPanelType::kError`).
+// (`ErrorPanelType::kError`, `ClientLoadErrorReason::kGuestOriginBlocked`).
 IN_PROC_BROWSER_TEST_F(
     GlicGeicGuestNavigationThrottleBrowserTest,
     CancelsExternal3pIdpRedirectAfterWorkforceAuthPortalAsSignInRequired) {
@@ -473,13 +445,15 @@ IN_PROC_BROWSER_TEST_F(
   // without visiting `auth.cloud.google`: must transition to `kError`
   // (`kOriginBlocked`).
   SetRequestHandler(make_handler(/*redirect_via_auth_portal=*/false));
-  auto* manager = static_cast<GlicNoWebviewContentsManager*>(
+  auto* manager = static_cast<GlicWebContentsManagerImpl*>(
       instance->host().contents_manager());
   ASSERT_TRUE(manager);
   manager->guest_contents()->GetController().LoadURLWithParams(
       content::NavigationController::LoadURLParams(GURL(
           "https://vertexaisearch.cloud.google/side-panel?configId=test")));
   ASSERT_OK(WaitForErrorPanelType(mojom::ErrorPanelType::kError, instance));
+  EXPECT_EQ(instance->host().client_load_error_reason(),
+            ClientLoadErrorReason::kGuestOriginBlocked);
 }
 
 // Verifies that if the paired Workforce Auth Portal redirects to a 1P login
@@ -512,7 +486,7 @@ IN_PROC_BROWSER_TEST_F(
   ASSERT_OK_AND_ASSIGN(GlicInstanceImpl * instance, OpenGlicForActiveTab());
   ASSERT_OK(WaitForErrorPanelType(mojom::ErrorPanelType::kSignIn, instance));
   ASSERT_OK(WaitForDisplayState(
-      GlicNoWebviewContentsManager::DisplayState::kShowingOverlay, instance));
+      GlicWebContentsManagerImpl::DisplayState::kShowingOverlay, instance));
 }
 
 class GlicGeicBareUrlRedirectBrowserTest
@@ -550,7 +524,7 @@ IN_PROC_BROWSER_TEST_F(
   ASSERT_OK_AND_ASSIGN(GlicInstanceImpl * instance, OpenGlicForActiveTab());
   ASSERT_OK(WaitForGlicClient(instance));
 
-  auto* manager = static_cast<GlicNoWebviewContentsManager*>(
+  auto* manager = static_cast<GlicWebContentsManagerImpl*>(
       instance->host().contents_manager());
   ASSERT_TRUE(manager);
   EXPECT_EQ(manager->error_type(), std::nullopt);
@@ -664,12 +638,12 @@ IN_PROC_BROWSER_TEST_F(GlicGeicBareUrlRedirectBrowserTest,
   ASSERT_TRUE(initial_tab);
 
   ASSERT_OK_AND_ASSIGN(GlicInstanceImpl * instance, OpenGlicForActiveTab());
-  auto* manager = static_cast<GlicNoWebviewContentsManager*>(
+  auto* manager = static_cast<GlicWebContentsManagerImpl*>(
       instance->host().contents_manager());
   ASSERT_TRUE(manager);
   ASSERT_OK(WaitForErrorPanelType(mojom::ErrorPanelType::kSignIn, instance));
   ASSERT_OK(WaitForDisplayState(
-      GlicNoWebviewContentsManager::DisplayState::kShowingOverlay, instance));
+      GlicWebContentsManagerImpl::DisplayState::kShowingOverlay, instance));
 
   tabs::TabInterface* signin_tab = nullptr;
   {

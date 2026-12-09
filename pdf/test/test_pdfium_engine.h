@@ -83,6 +83,16 @@ class TestPDFiumEngine : public PDFiumEngine {
               (),
               (const, override));
 
+  MOCK_METHOD(std::optional<TextInfo>,
+              GetWordAtPoint,
+              (const gfx::PointF&),
+              (override));
+
+  MOCK_METHOD(std::optional<TextPlacement>,
+              GetSelectionPlacement,
+              (),
+              (override));
+
   MOCK_METHOD(bool, HasPermission, (DocumentPermission), (const override));
 
   MOCK_METHOD(void, SelectAll, (), (override));

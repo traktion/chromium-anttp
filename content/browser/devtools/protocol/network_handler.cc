@@ -1536,7 +1536,7 @@ Response NetworkHandler::Enable(
 DispatchResponse NetworkHandler::Disable() {
   enabled_ = false;
   if (network_conditions_configured_) {
-    SetNetworkConditions({}, /*offline=*/false);
+    SetNetworkConditions({}, /*offline=*/false, /*block_p2p=*/false);
   }
   ClearSocketLayerNetworkConditions();
   extra_headers_.clear();
@@ -2074,10 +2074,6 @@ String BuildProtocolDeviceBoundSessionFetchResult(
         kCrossOriginRegistrationSiteNotIncluded:
       return protocol::Network::DeviceBoundSessionFetchResultEnum::
           CrossOriginRegistrationSiteNotIncluded;
-    case net::device_bound_sessions::SessionError::ErrorType::
-        kInvalidPreProvisionedKeyInitiatorMissing:
-      return protocol::Network::DeviceBoundSessionFetchResultEnum::
-          InvalidPreProvisionedKeyInitiatorMissing;
     case net::device_bound_sessions::SessionError::ErrorType::
         kPreProvisionedKeyAccessNotGranted:
       return protocol::Network::DeviceBoundSessionFetchResultEnum::
@@ -2628,11 +2624,10 @@ void NetworkHandler::SetCookies(
     callback->sendFailure(Response::InternalError());
     return;
   }
-  CHECK(host_);
-
+  // Worker targets have a storage partition, but no frame.
   NetworkHandler::SetCookies(
       storage_partition_.get(), std::move(cookies), CHECK_DEREF(client_.get()),
-      host_->web_ui(),
+      host_ && host_->web_ui(),
       base::BindOnce(
           [](std::unique_ptr<SetCookiesCallback> callback, bool success) {
             if (success) {
@@ -2768,7 +2763,8 @@ Response NetworkHandler::EmulateNetworkConditions(
     network_conditions.back()->conditions->packet_reordering =
         packet_reordering.value_or(false);
   }
-  SetNetworkConditions(std::move(network_conditions), offline);
+  SetNetworkConditions(std::move(network_conditions), offline,
+                       /*block_p2p=*/offline);
   return Response::FallThrough();
 }
 
@@ -2777,6 +2773,7 @@ Response NetworkHandler::EmulateNetworkConditionsByRule(
     std::optional<bool> emulate_offline_service_worker,
     std::unique_ptr<protocol::Array<protocol::Network::NetworkConditions>>
         matched_network_conditions,
+    std::optional<bool> block_p2p,
     std::unique_ptr<protocol::Array<String>>* rule_ids_result) {
   const bool socket_layer = IsSocketLayerNetworkThrottlingEnabled();
   if (socket_layer) {
@@ -2839,7 +2836,8 @@ Response NetworkHandler::EmulateNetworkConditionsByRule(
   *rule_ids_result = std::move(rule_ids);
   SetNetworkConditions(
       std::move(matched_conditions),
-      emulate_offline_service_worker.value_or(offline.value_or(false)));
+      emulate_offline_service_worker.value_or(offline.value_or(false)),
+      block_p2p.value_or(offline.value_or(false)));
   return Response::Success();
 }
 
@@ -4012,7 +4010,8 @@ void NetworkHandler::ApplyCookieControlsOverrides(
 
 void NetworkHandler::SetNetworkConditions(
     std::vector<network::mojom::MatchedNetworkConditionsPtr> matched_conditions,
-    bool offline) {
+    bool offline,
+    bool block_p2p) {
   // With socket-layer network throttling, the network context only applies
   // the conditions' offline emulation to requests (and still applies all of
   // them to P2P sockets), so their latency and throughputs are applied to the
@@ -4023,13 +4022,14 @@ void NetworkHandler::SetNetworkConditions(
   if (!storage_partition_) {
     return;
   }
-  network_conditions_configured_ = !matched_conditions.empty() || offline;
+  network_conditions_configured_ =
+      !matched_conditions.empty() || offline || block_p2p;
   network::mojom::NetworkContext* context =
       storage_partition_->GetNetworkContext();
 
   if (!devtools_token_.is_empty()) {
     context->SetNetworkConditions(devtools_token_, throttling_client_id_,
-                                  std::move(matched_conditions));
+                                  std::move(matched_conditions), block_p2p);
   }
 
   if (offline == !!background_sync_restorer_) {
@@ -4051,7 +4051,7 @@ base::OnceClosure NetworkHandler::TakeNetworkConditionsCleanup() {
            const base::UnguessableToken& client_id) {
           if (storage_partition) {
             storage_partition->GetNetworkContext()->SetNetworkConditions(
-                token, client_id, {});
+                token, client_id, {}, /*block_p2p=*/false);
           }
         },
         storage_partition_, devtools_token_, throttling_client_id_));

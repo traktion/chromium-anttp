@@ -50,7 +50,6 @@
 #include "net/base/load_flags.h"
 #include "net/base/load_timing_info.h"
 #include "net/base/net_errors.h"
-#include "net/base/scheduler/task_runner.h"
 #include "net/base/trace_constants.h"
 #include "net/base/transport_info.h"
 #include "net/base/upload_data_stream.h"
@@ -107,14 +106,6 @@ enum ExternallyConditionalizedType {
 // TODO(https://crbug.com/390459312): Consider supporting additional methods.
 bool MethodUsesNoVarySearch(const std::string& method) {
   return method == "GET" || method == "HEAD";
-}
-
-const scoped_refptr<base::SingleThreadTaskRunner>& TaskRunner(
-    net::RequestPriority priority) {
-  if (features::kNetTaskSchedulerHttpCacheTransaction.Get()) {
-    return net::GetTaskRunner(priority);
-  }
-  return base::SingleThreadTaskRunner::GetCurrentDefault();
 }
 
 }  // namespace
@@ -1483,7 +1474,7 @@ void HttpCache::Transaction::AddCacheLockTimeoutHandler(ActiveEntry* entry) {
   if ((bypass_lock_for_test_ && next_state_ == STATE_ADD_TO_ENTRY_COMPLETE) ||
       (bypass_lock_after_headers_for_test_ &&
        next_state_ == STATE_FINISH_HEADERS_COMPLETE)) {
-    TaskRunner(priority_)->PostTask(
+    HttpCache::GetTaskRunner(priority_)->PostTask(
         FROM_HERE,
         base::BindOnce(&HttpCache::Transaction::OnCacheLockTimeout,
                        weak_factory_.GetWeakPtr(), entry_lock_waiting_since_));
@@ -1510,7 +1501,7 @@ void HttpCache::Transaction::AddCacheLockTimeoutHandler(ActiveEntry* entry) {
       // the cache if at all possible. See http://crbug.com/408765
       timeout_milliseconds = 25;
     }
-    TaskRunner(priority_)->PostDelayedTask(
+    HttpCache::GetTaskRunner(priority_)->PostDelayedTask(
         FROM_HERE,
         base::BindOnce(&HttpCache::Transaction::OnCacheLockTimeout,
                        weak_factory_.GetWeakPtr(), entry_lock_waiting_since_),
@@ -1619,8 +1610,7 @@ int HttpCache::Transaction::DoDoneHeadersAddToEntryComplete(int result) {
   done_headers_create_new_entry_ = false;
   entry_ = std::move(new_entry_);
   DCHECK_NE(response_.headers->response_code(), HTTP_NOT_MODIFIED);
-  DCHECK(entry_->CanTransactionWriteResponseHeaders(this, partial_ != nullptr,
-                                                    false));
+  DCHECK(entry_->CanTransactionWriteResponseHeaders(this, partial_ != nullptr));
   TransitionToState(STATE_CACHE_WRITE_RESPONSE);
   return OK;
 }
@@ -2337,6 +2327,20 @@ int HttpCache::Transaction::DoOverwriteCachedResponse() {
     return OK;
   }
 
+  if (response_.headers->response_code() == HTTP_NOT_MODIFIED) {
+    // An unsolicited 304 on the overwrite path cannot be cached as a
+    // standalone entry and must not overwrite or truncate an existing entry.
+    // Keep the entry intact if other transactions are already using it;
+    // otherwise doom it (e.g., if it is a newly created empty entry).
+    const bool keep_entry =
+        entry_ &&
+        !entry_->CanTransactionWriteResponseHeaders(this, partial_ != nullptr);
+    DoneWithEntry(keep_entry);
+    new_response_ = nullptr;
+    TransitionToState(STATE_FINISH_HEADERS);
+    return OK;
+  }
+
   if (handling_206_ && !CanResume(false)) {
     // There is no point in storing this resource because it will never be used.
     // This may change if we support LOAD_ONLY_FROM_CACHE with sparse entries.
@@ -2356,12 +2360,12 @@ int HttpCache::Transaction::DoCacheWriteResponse() {
   TRACE_EVENT_INSTANT(TRACE_DISABLED_BY_DEFAULT("net"), "DoCacheWriteResponse",
                       track_for_state_change_);
   DCHECK(response_.headers);
+  DCHECK_NE(response_.headers->response_code(), HTTP_NOT_MODIFIED);
   // Invalidate any current entry with a successful response if this transaction
   // cannot write to this entry. This transaction then continues to read from
   // the network without writing to the backend.
-  bool is_match = response_.headers->response_code() == HTTP_NOT_MODIFIED;
-  if (entry_ && !entry_->CanTransactionWriteResponseHeaders(
-                    this, partial_ != nullptr, is_match)) {
+  if (entry_ &&
+      !entry_->CanTransactionWriteResponseHeaders(this, partial_ != nullptr)) {
     done_headers_create_new_entry_ = true;
 
     // The transaction needs to overwrite this response. Doom the current entry,

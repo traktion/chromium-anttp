@@ -6,11 +6,13 @@ package org.chromium.chrome.browser.compositor;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyFloat;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.eq;
@@ -117,6 +119,7 @@ import org.chromium.components.content_capture.OnscreenContentProvider;
 import org.chromium.components.content_capture.OnscreenContentProviderJni;
 import org.chromium.components.embedder_support.view.ContentView;
 import org.chromium.components.prefs.PrefService;
+import org.chromium.content_public.browser.NavigationHandle;
 import org.chromium.content_public.browser.ViewFocusChangeSuppression;
 import org.chromium.content_public.browser.WebContents;
 import org.chromium.ui.KeyboardVisibilityDelegate;
@@ -143,8 +146,10 @@ import java.util.List;
 @DisableFeatures(ChromeFeatureList.FULLSCREEN_INSETS_API_MIGRATION)
 public class CompositorViewHolderUnitTest {
     // Subclass needed to stub getWindowVisibleDisplayFrame(), set initial dimensions without
-    // triggering onSizeChanged(), and forward post() to the main looper when detached.
+    // triggering onSizeChanged(), forward post() to the main looper when detached, and record
+    // calls to onChildViewAdded().
     private static class TestCompositorViewHolder extends CompositorViewHolder {
+        final List<View> mChildViewAddedParents = new ArrayList<>();
         @Nullable Rect mWindowVisibleDisplayFrame;
         private boolean mInSetSizeForTesting;
 
@@ -183,6 +188,12 @@ public class CompositorViewHolderUnitTest {
         @Override
         public boolean post(Runnable action) {
             return new Handler(Looper.getMainLooper()).post(action);
+        }
+
+        @Override
+        public void onChildViewAdded(View parent, View child) {
+            mChildViewAddedParents.add(parent);
+            super.onChildViewAdded(parent, child);
         }
     }
 
@@ -2067,7 +2078,7 @@ public class CompositorViewHolderUnitTest {
         mTabModelSelector
                 .getModel(false)
                 .setIndex(TabModel.INVALID_TAB_INDEX, TabSelectionType.FROM_USER);
-        mCompositorViewHolder.mTabVisible = null;
+        mCompositorViewHolder.mForegroundTabHolder.setTab(null);
 
         clearInvocations(mSideUiStateProvider);
 
@@ -2094,7 +2105,7 @@ public class CompositorViewHolderUnitTest {
         mTabModelSelector
                 .getModel(false)
                 .setIndex(TabModel.INVALID_TAB_INDEX, TabSelectionType.FROM_USER);
-        mCompositorViewHolder.mTabVisible = null;
+        mCompositorViewHolder.mForegroundTabHolder.setTab(null);
 
         // Clear invocations from initial provider availability.
         clearInvocations(mSideUiStateProvider);
@@ -2575,9 +2586,253 @@ public class CompositorViewHolderUnitTest {
     }
 
     @Test
-    public void testOverrideTabNull_keepsUpdatingCurrentTab() {
-        // Arrange: show the current tab, then hide it the way Actor PiP does. The tab stays the
-        // selector's current tab.
+    public void testSwitchTab_movesContentViewListenersToIncomingTab() {
+        // Arrange: show a tab that has its own ContentView and start a touch on it, so that its
+        // ContentView defers keep-screen-on changes. Then add another tab with its own
+        // ContentView. mTab is not used, because setUp() shows it before stubbing its ContentView,
+        // so that ContentView never gets the listeners.
+        when(mWindowAndroid.getActivity()).thenReturn(new WeakReference<>(mActivity));
+        mCompositorViewHolder.onNativeLibraryReady(
+                mWindowAndroid, /* tabContentManager= */ null, mPrefService);
+        Tab outgoingTab = mTabModelSelector.addMockTab();
+        ContentView outgoingContentView =
+                ContentView.createContentView(mActivity, /* webContents= */ null);
+        when(outgoingTab.getWebContents()).thenReturn(mock(WebContents.class));
+        when(outgoingTab.getContentView()).thenReturn(outgoingContentView);
+        when(outgoingTab.getView()).thenReturn(outgoingContentView);
+        mTabModelSelector.getModel(false).setIndex(1, TabSelectionType.FROM_USER);
+        mCompositorViewHolder.onContentChanged();
+        verify(outgoingTab, atLeast(1)).addObserver(mTabObserverCaptor.capture());
+        mTabObserverCaptor.getValue().onTouchDown();
+        outgoingContentView.setKeepScreenOn(true);
+        assertFalse(outgoingContentView.getKeepScreenOn());
+        Tab incomingTab = mTabModelSelector.addMockTab();
+        ContentView incomingContentView =
+                ContentView.createContentView(mActivity, /* webContents= */ null);
+        WebContents incomingWebContents = mock(WebContents.class);
+        when(incomingWebContents.getEventForwarder()).thenReturn(mEventForwarder);
+        when(incomingTab.getWebContents()).thenReturn(incomingWebContents);
+        when(incomingTab.getContentView()).thenReturn(incomingContentView);
+        when(incomingTab.getView()).thenReturn(incomingContentView);
+
+        // Act: switch to the other tab.
+        mTabModelSelector.getModel(false).setIndex(2, TabSelectionType.FROM_USER);
+        mCompositorViewHolder.onContentChanged();
+
+        // Assert: the outgoing ContentView applies the keep-screen-on change that it deferred.
+        assertTrue(outgoingContentView.getKeepScreenOn());
+        // Only the incoming ContentView reports its hierarchy changes to CompositorViewHolder.
+        outgoingContentView.addView(new View(mActivity));
+        incomingContentView.addView(new View(mActivity));
+        assertEquals(List.of(incomingContentView), mCompositorViewHolder.mChildViewAddedParents);
+        // Only the incoming ContentView applies CompositorViewHolder's drag event offsets.
+        DragEvent dragEvent = createDragEvent(DragEvent.ACTION_DRAG_STARTED);
+        outgoingContentView.onDragEventWithOffset(dragEvent, 10, 20);
+        verify(mEventForwarder, never()).setDragDispatchingOffset(anyFloat(), anyFloat());
+        incomingContentView.onDragEventWithOffset(dragEvent, 10, 20);
+        verify(mEventForwarder).setDragDispatchingOffset(10f, 20f);
+    }
+
+    @Test
+    public void testSwitchTab_movesTabObserverToIncomingTab() {
+        // Arrange: show the current tab, then add a second tab with its own ContentView.
+        when(mWindowAndroid.getActivity()).thenReturn(new WeakReference<>(mActivity));
+        mCompositorViewHolder.onNativeLibraryReady(
+                mWindowAndroid, /* tabContentManager= */ null, mPrefService);
+        mCompositorViewHolder.onContentChanged();
+        verify(mTab, atLeast(1)).addObserver(mTabObserverCaptor.capture());
+        TabObserver tabObserver = mTabObserverCaptor.getValue();
+        Tab newTab = mTabModelSelector.addMockTab();
+        ContentView newContentView =
+                ContentView.createContentView(mActivity, /* webContents= */ null);
+        when(newTab.getWebContents()).thenReturn(mock(WebContents.class));
+        when(newTab.getContentView()).thenReturn(newContentView);
+        when(newTab.getView()).thenReturn(newContentView);
+
+        // Act: switch to the second tab.
+        mTabModelSelector.getModel(false).setIndex(1, TabSelectionType.FROM_USER);
+        mCompositorViewHolder.onContentChanged();
+
+        // Assert: the tab observer is removed from the outgoing tab and added to the incoming tab.
+        verify(mTab).removeObserver(tabObserver);
+        verify(newTab).addObserver(tabObserver);
+    }
+
+    @Test
+    public void testOverrideTabNull_removesTabObserver() {
+        // Arrange: show the current tab.
+        when(mWindowAndroid.getActivity()).thenReturn(new WeakReference<>(mActivity));
+        mCompositorViewHolder.onNativeLibraryReady(
+                mWindowAndroid, /* tabContentManager= */ null, mPrefService);
+        mCompositorViewHolder.onContentChanged();
+        verify(mTab, atLeast(1)).addObserver(mTabObserverCaptor.capture());
+        TabObserver tabObserver = mTabObserverCaptor.getValue();
+
+        // Act: detach the tab the way Actor PiP does.
+        mCompositorViewHolder.overrideTab(null);
+
+        // Assert: the tab observer is removed from the tab.
+        verify(mTab).removeObserver(tabObserver);
+    }
+
+    @Test
+    public void testOverrideTab_afterNull_addsTabObserverAgain() {
+        // Arrange: show the current tab, then detach it the way Actor PiP does.
+        when(mWindowAndroid.getActivity()).thenReturn(new WeakReference<>(mActivity));
+        mCompositorViewHolder.onNativeLibraryReady(
+                mWindowAndroid, /* tabContentManager= */ null, mPrefService);
+        mCompositorViewHolder.onContentChanged();
+        verify(mTab, atLeast(1)).addObserver(mTabObserverCaptor.capture());
+        TabObserver tabObserver = mTabObserverCaptor.getValue();
+        mCompositorViewHolder.overrideTab(null);
+        clearInvocations(mTab);
+
+        // Act: show the tab again the way leaving Actor PiP does.
+        mCompositorViewHolder.overrideTab(mTab);
+
+        // Assert: the tab observer is added to the tab again.
+        verify(mTab).addObserver(tabObserver);
+    }
+
+    @Test
+    public void testOverrideTabNull_whileScrolling_stopsInMotion() {
+        // Arrange: show the current tab, then start a scroll and a touch on its content.
+        TabObserver tabObserver = showCurrentTabAndCaptureTabObserver();
+        tabObserver.onContentViewScrollingStateChanged(true);
+        tabObserver.onTouchDown();
+        assertTrue(mCompositorViewHolder.getInMotionSupplier().get());
+
+        // Act: detach the tab the way Actor PiP does.
+        mCompositorViewHolder.overrideTab(null);
+
+        // Assert: the content is no longer in motion.
+        assertFalse(mCompositorViewHolder.getInMotionSupplier().get());
+    }
+
+    @Test
+    public void testTabContentChanged_attachesNewTabView() {
+        // Arrange: show the current tab. The tab then swaps its view for a native page view.
+        TabObserver tabObserver = showCurrentTabAndCaptureTabObserver();
+        View nativePageView = new View(mContext);
+        when(mTab.getView()).thenReturn(nativePageView);
+
+        // Act: the tab reports that its content changed.
+        tabObserver.onContentChanged(mTab);
+
+        // Assert: the new view is attached.
+        assertEquals(mCompositorViewHolder, nativePageView.getParent());
+    }
+
+    @Test
+    @DisableFeatures(ChromeFeatureList.BROWSER_CONTROLS_EARLY_RESIZE)
+    public void testTabWillShowBrowserControls_withViewTransition_resizesView() {
+        // Arrange: show the current tab, then hide the browser controls. Hidden controls do not
+        // resize the view.
+        TabObserver tabObserver = showCurrentTabAndCaptureTabObserver();
+        int topHeight = 100;
+        mBrowserControlsManager.setTopControlsHeight(topHeight, /* topControlsMinHeight= */ 0);
+        hideTopControls(topHeight);
+        assertFalse(mCompositorViewHolder.controlsResizeView());
+
+        // Act: the tab reports that the browser controls will show. Its page opted in to view
+        // transitions.
+        tabObserver.onWillShowBrowserControls(mTab, /* viewTransitionOptIn= */ true);
+
+        // Assert: the browser controls resize the view.
+        assertTrue(mCompositorViewHolder.controlsResizeView());
+    }
+
+    @Test
+    public void testTabScrollingStopped_updatesControlsResizeView() {
+        // Arrange: show the current tab with browser controls that resize the view. Start a scroll
+        // on the content of the tab, then hide the controls. During the scroll, the controls keep
+        // resizing the view.
+        TabObserver tabObserver = showCurrentTabAndCaptureTabObserver();
+        int topHeight = 100;
+        mBrowserControlsManager.setTopControlsHeight(topHeight, /* topControlsMinHeight= */ 0);
+        tabObserver.onContentViewScrollingStateChanged(true);
+        hideTopControls(topHeight);
+        assertTrue(mCompositorViewHolder.controlsResizeView());
+
+        // Act: the scroll stops.
+        tabObserver.onContentViewScrollingStateChanged(false);
+
+        // Assert: the hidden controls no longer resize the view.
+        assertFalse(mCompositorViewHolder.controlsResizeView());
+    }
+
+    @Test
+    public void testTabVirtualKeyboardModeChanged_updatesVirtualKeyboardMode() {
+        // Arrange: show the current tab.
+        TabObserver tabObserver = showCurrentTabAndCaptureTabObserver();
+        assertNotEquals(
+                VirtualKeyboardMode.OVERLAYS_CONTENT,
+                mCompositorViewHolder.getVirtualKeyboardModeForTesting());
+
+        // Act: the tab reports a new virtual keyboard mode.
+        tabObserver.onVirtualKeyboardModeChanged(mTab, VirtualKeyboardMode.OVERLAYS_CONTENT);
+
+        // Assert: the new mode is used.
+        assertEquals(
+                VirtualKeyboardMode.OVERLAYS_CONTENT,
+                mCompositorViewHolder.getVirtualKeyboardModeForTesting());
+    }
+
+    @Test
+    public void testTabNavigationCommitted_updatesVirtualKeyboardMode() {
+        // Arrange: show the current tab. Its WebContents then gets a new virtual keyboard mode.
+        TabObserver tabObserver = showCurrentTabAndCaptureTabObserver();
+        when(mWebContents.getVirtualKeyboardMode())
+                .thenReturn(VirtualKeyboardMode.OVERLAYS_CONTENT);
+
+        // Act: a navigation to a new document commits in the tab.
+        tabObserver.onDidFinishNavigationInPrimaryMainFrame(
+                mTab, createNavigation(/* isSameDocument= */ false, /* hasCommitted= */ true));
+
+        // Assert: the mode of the WebContents is used.
+        assertEquals(
+                VirtualKeyboardMode.OVERLAYS_CONTENT,
+                mCompositorViewHolder.getVirtualKeyboardModeForTesting());
+    }
+
+    @Test
+    public void testTabNavigationSameDocument_keepsVirtualKeyboardMode() {
+        // Arrange: show the current tab. Its WebContents then gets a new virtual keyboard mode.
+        TabObserver tabObserver = showCurrentTabAndCaptureTabObserver();
+        when(mWebContents.getVirtualKeyboardMode())
+                .thenReturn(VirtualKeyboardMode.OVERLAYS_CONTENT);
+
+        // Act: a navigation within the same document commits in the tab.
+        tabObserver.onDidFinishNavigationInPrimaryMainFrame(
+                mTab, createNavigation(/* isSameDocument= */ true, /* hasCommitted= */ true));
+
+        // Assert: the mode of the WebContents is not used.
+        assertNotEquals(
+                VirtualKeyboardMode.OVERLAYS_CONTENT,
+                mCompositorViewHolder.getVirtualKeyboardModeForTesting());
+    }
+
+    @Test
+    public void testTabNavigationNotCommitted_keepsVirtualKeyboardMode() {
+        // Arrange: show the current tab. Its WebContents then gets a new virtual keyboard mode.
+        TabObserver tabObserver = showCurrentTabAndCaptureTabObserver();
+        when(mWebContents.getVirtualKeyboardMode())
+                .thenReturn(VirtualKeyboardMode.OVERLAYS_CONTENT);
+
+        // Act: a navigation to a new document finishes in the tab without committing.
+        tabObserver.onDidFinishNavigationInPrimaryMainFrame(
+                mTab, createNavigation(/* isSameDocument= */ false, /* hasCommitted= */ false));
+
+        // Assert: the mode of the WebContents is not used.
+        assertNotEquals(
+                VirtualKeyboardMode.OVERLAYS_CONTENT,
+                mCompositorViewHolder.getVirtualKeyboardModeForTesting());
+    }
+
+    @Test
+    public void testOverrideTabNull_stopsUpdatingCurrentTab() {
+        // Arrange: show the current tab, then detach it the way Actor PiP does. The tab stays the
+        // selector's current tab. It is not being captured.
         when(mWindowAndroid.getActivity()).thenReturn(new WeakReference<>(mActivity));
         mCompositorViewHolder.onNativeLibraryReady(
                 mWindowAndroid, /* tabContentManager= */ null, mPrefService);
@@ -2594,16 +2849,121 @@ public class CompositorViewHolderUnitTest {
         clearInvocations(mWebContents, mCompositorViewJni);
 
         // Act: change an inset and resize the surface.
-        int bottomSheetInset = 420;
-        bottomSheetInsetSupplier.set(bottomSheetInset);
+        bottomSheetInsetSupplier.set(420);
         mCompositorViewHolder.onSurfaceResized(800, 600);
 
-        // Assert: both still reach the hidden current tab.
-        verify(mWebContents)
-                .setSize(VIEWPORT_WIDTH, VIEWPORT_HEIGHT - bottomSheetInset - TOOLBAR_HEIGHT);
+        // Assert: neither reaches the detached current tab.
+        verify(mWebContents, never()).setSize(anyInt(), anyInt());
+        verify(mCompositorViewJni, never())
+                .onPhysicalBackingSizeChanged(any(), any(), anyInt(), anyInt(), anyBoolean());
+    }
+
+    @Test
+    public void testOverrideTabNull_stillSyncsCapturedTabSurfaceSize() {
+        // Arrange: show the current tab, then detach it the way Actor PiP does. The tab is being
+        // captured, as a tab under Actor control is.
+        when(mWindowAndroid.getActivity()).thenReturn(new WeakReference<>(mActivity));
+        mCompositorViewHolder.onNativeLibraryReady(
+                mWindowAndroid, /* tabContentManager= */ null, mPrefService);
+        mCompositorViewHolder.onContentChanged();
+        mCompositorViewHolder.overrideTab(null);
+        when(mWebContents.isBeingCaptured()).thenReturn(true);
+        clearInvocations(mCompositorViewJni);
+
+        // Act: resize the surface.
+        mCompositorViewHolder.onSurfaceResized(800, 600);
+
+        // Assert: the captured tab gets the surface size although no tab is shown.
         verify(mCompositorViewJni)
                 .onPhysicalBackingSizeChanged(
                         any(), eq(mWebContents), eq(800), eq(600), anyBoolean());
+    }
+
+    @Test
+    public void testOverrideTab_afterNull_appliesSizeChangedWhileDetached() {
+        // Arrange: show the current tab, detach it the way Actor PiP does, then change an inset.
+        // The detached tab does not get the new size.
+        when(mWindowAndroid.getActivity()).thenReturn(new WeakReference<>(mActivity));
+        mCompositorViewHolder.onNativeLibraryReady(
+                mWindowAndroid, /* tabContentManager= */ null, mPrefService);
+        SettableMonotonicObservableSupplier<Integer> bottomSheetInsetSupplier =
+                ObservableSuppliers.createMonotonic();
+        mViewportInsets.setBottomSheetInsetSupplier(bottomSheetInsetSupplier);
+        mCompositorViewHolder.setWidthForTesting(VIEWPORT_WIDTH);
+        mCompositorViewHolder.setHeightForTesting(VIEWPORT_HEIGHT);
+        mCompositorViewHolder.onContentChanged();
+        mCompositorViewHolder.overrideTab(null);
+        int bottomSheetInset = 420;
+        bottomSheetInsetSupplier.set(bottomSheetInset);
+        clearInvocations(mWebContents);
+
+        // Act: show the tab again the way leaving Actor PiP does.
+        mCompositorViewHolder.overrideTab(mTab);
+
+        // Assert: the tab is attached again and gets the size for the new inset.
+        assertEquals(mCompositorViewHolder, mContentView.getParent());
+        verify(mWebContents, atLeastOnce())
+                .setSize(VIEWPORT_WIDTH, VIEWPORT_HEIGHT - bottomSheetInset - TOOLBAR_HEIGHT);
+    }
+
+    @Test
+    public void testShutDown_stopsShowingNewCurrentTab() {
+        // Arrange: show the current tab, then shut down. Add a second tab with its own
+        // ContentView.
+        when(mWindowAndroid.getActivity()).thenReturn(new WeakReference<>(mActivity));
+        mCompositorViewHolder.onNativeLibraryReady(
+                mWindowAndroid, /* tabContentManager= */ null, mPrefService);
+        mCompositorViewHolder.onContentChanged();
+        assertEquals(mCompositorViewHolder, mContentView.getParent());
+        mCompositorViewHolder.shutDown();
+        assertNull(mContentView.getParent());
+        Tab newTab = mTabModelSelector.addMockTab();
+        ContentView newContentView =
+                ContentView.createContentView(mActivity, /* webContents= */ null);
+        when(newTab.getWebContents()).thenReturn(mock(WebContents.class));
+        when(newTab.getContentView()).thenReturn(newContentView);
+        when(newTab.getView()).thenReturn(newContentView);
+
+        // Act: make the second tab the current tab.
+        mTabModelSelector.getModel(false).setIndex(1, TabSelectionType.FROM_USER);
+
+        // Assert: the second tab is the current tab, and it is not shown.
+        assertEquals(newTab, mTabModelSelector.getCurrentTab());
+        assertNull(newContentView.getParent());
+    }
+
+    /**
+     * Shows {@link #mTab}, the current tab.
+     *
+     * @return The observer that was added to the tab last.
+     */
+    private TabObserver showCurrentTabAndCaptureTabObserver() {
+        when(mWindowAndroid.getActivity()).thenReturn(new WeakReference<>(mActivity));
+        mCompositorViewHolder.onNativeLibraryReady(
+                mWindowAndroid, /* tabContentManager= */ null, mPrefService);
+        mCompositorViewHolder.onContentChanged();
+        verify(mTab, atLeast(1)).addObserver(mTabObserverCaptor.capture());
+        return mTabObserverCaptor.getValue();
+    }
+
+    /** Tells the browser controls that the top controls of {@code topHeight} are scrolled off. */
+    private void hideTopControls(int topHeight) {
+        mBrowserControlsManager
+                .getTabControlsObserverForTesting()
+                .onBrowserControlsOffsetChanged(
+                        mTab,
+                        /* topControlsOffsetY= */ -topHeight,
+                        /* bottomControlsOffsetY= */ 0,
+                        /* contentOffsetY= */ 0,
+                        /* topControlsMinHeightOffsetY= */ 0,
+                        /* bottomControlsMinHeightOffsetY= */ 0);
+    }
+
+    private static NavigationHandle createNavigation(boolean isSameDocument, boolean hasCommitted) {
+        NavigationHandle navigation = mock(NavigationHandle.class);
+        when(navigation.isSameDocument()).thenReturn(isSameDocument);
+        when(navigation.hasCommitted()).thenReturn(hasCommitted);
+        return navigation;
     }
 
     private void dispatchDrop(ClipData clipData) {

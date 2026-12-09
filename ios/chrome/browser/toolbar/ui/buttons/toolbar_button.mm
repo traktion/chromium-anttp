@@ -20,6 +20,11 @@
 namespace {
 
 constexpr CGFloat kDisabledOpacity = 0.4;
+// Background opacity for the active highlight in light and dark modes.
+constexpr CGFloat kActiveHighlightLightAlpha = 0.07;
+constexpr CGFloat kActiveHighlightDarkAlpha = 0.25;
+// Duration of the fade animation when toggling `showsActiveHighlight`.
+constexpr NSTimeInterval kActiveHighlightAnimationDuration = 0.2;
 
 // Returns the tint color to be used in the normal mode.
 UIColor* NormalTintColor() {
@@ -27,6 +32,18 @@ UIColor* NormalTintColor() {
     return [UIColor colorNamed:kToolbarButtonColor];
   }
   return [UIColor colorNamed:kSolidBlackColor];
+}
+
+// Returns the background color for the active highlight view.
+UIColor* ActiveHighlightBackgroundColor() {
+  return [UIColor
+      colorWithDynamicProvider:^UIColor*(UITraitCollection* traitCollection) {
+        CGFloat alpha =
+            traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark
+                ? kActiveHighlightDarkAlpha
+                : kActiveHighlightLightAlpha;
+        return [UIColor.blackColor colorWithAlphaComponent:alpha];
+      }];
 }
 
 }  // namespace
@@ -41,6 +58,7 @@ UIColor* NormalTintColor() {
 @implementation ToolbarButton {
   ToolbarButtonImageLoader _imageLoader;
   UIView* _backgroundView;
+  UIView* _activeHighlightView;
   UIView* _blueDotView;
   UIView* _gradientView;
   BOOL _incognito;
@@ -184,7 +202,16 @@ UIColor* NormalTintColor() {
 }
 
 - (void)setForceHidden:(BOOL)forceHidden {
+  if (_forceHidden == forceHidden) {
+    return;
+  }
   _forceHidden = forceHidden;
+  if (!forceHidden && self.visibilityMask == ToolbarButtonVisibility::kAlways) {
+    // Lifting the force doesn't show a `kAlways` button by itself: for that
+    // mask, `-updateVisibility` leaves `hidden` to the button's owner (it sets
+    // it for every other mask). So show it here, as the force hid it.
+    self.hidden = NO;
+  }
   [self updateAppearance];
 }
 
@@ -199,6 +226,14 @@ UIColor* NormalTintColor() {
   }
   _iphHighlighted = iphHighlighted;
   [self updateHighlight];
+}
+
+- (void)setShowsActiveHighlight:(BOOL)showsActiveHighlight {
+  if (_showsActiveHighlight == showsActiveHighlight) {
+    return;
+  }
+  _showsActiveHighlight = showsActiveHighlight;
+  [self animateActiveHighlight];
 }
 
 - (void)setHasBlueDot:(BOOL)hasBlueDot {
@@ -222,6 +257,36 @@ UIColor* NormalTintColor() {
 }
 
 #pragma mark - Private
+
+// Animates the visibility of `_activeHighlightView`.
+- (void)animateActiveHighlight {
+  if (_showsActiveHighlight && !_activeHighlightView) {
+    _activeHighlightView = [[UIView alloc] init];
+    _activeHighlightView.translatesAutoresizingMaskIntoConstraints = NO;
+    _activeHighlightView.userInteractionEnabled = NO;
+    _activeHighlightView.backgroundColor = ActiveHighlightBackgroundColor();
+    _activeHighlightView.clipsToBounds = YES;
+    _activeHighlightView.alpha = 0.0;
+    _activeHighlightView.accessibilityIdentifier =
+        kToolbarButtonActiveHighlightIdentifier;
+    UIView* container = _backgroundView ?: self;
+    [container insertSubview:_activeHighlightView atIndex:0];
+    AddSameConstraints(container, _activeHighlightView);
+    if (!_backgroundView) {
+      _activeHighlightView.layer.cornerRadius = kToolbarButtonSize / 2.0;
+    }
+  }
+
+  CGFloat targetAlpha = _showsActiveHighlight ? 1.0 : 0.0;
+  if (_activeHighlightView.alpha == targetAlpha) {
+    return;
+  }
+  UIView* highlightView = _activeHighlightView;
+  [UIView animateWithDuration:kActiveHighlightAnimationDuration
+                   animations:^{
+                     highlightView.alpha = targetAlpha;
+                   }];
+}
 
 // Updates the highlight visibility.
 - (void)updateHighlight {
@@ -254,8 +319,9 @@ UIColor* NormalTintColor() {
 
 // Updates the mask on the background for the blue dot.
 - (void)updateMask {
-  if (_backgroundView) {
-    UpdateBlueDotMaskForView(_backgroundView, _hasBlueDot);
+  UIView* maskedView = _backgroundView ?: _activeHighlightView;
+  if (maskedView) {
+    UpdateBlueDotMaskForView(maskedView, _hasBlueDot);
   }
 }
 

@@ -18,6 +18,7 @@ include_rules = [
   "+components/content_relationship_verification",
   "+components/crash/content/browser",
   "+components/crash/core",
+  "+components/download/content/public",
   "+components/download/public/common",
   "+components/embedder_support",
   "+components/favicon_base",
@@ -50,7 +51,9 @@ include_rules = [
   "+components/printing/common",
   "+components/profile_metrics",
   "+components/safe_browsing/android",
+  "+components/safe_browsing/buildflags.h",
   "+components/safe_browsing/content/browser",
+  "+components/safe_browsing/content/common/file_type_policies",
   "+components/safe_browsing/core/browser",
   "+components/safe_browsing/core/common",
   "+components/security_interstitials",
@@ -189,3 +192,9 @@ include_rules = [
   "+google_apis/google_api_keys.h",
   "+google_apis/gaia",
 ]
+
+specific_include_rules = {
+  r"(aw_content_browser_client|aw_web_contents_delegate)_unittest\.cc": [
+    "+third_party/blink/public/mojom/window_features/window_features.mojom.h",
+  ],
+}

@@ -31,8 +31,8 @@ class RenderFrameHost;
 
 namespace password_manager {
 
-// There is one ContentPasswordManagerDriver per RenderFrameHost.
-// The lifetime is managed by the ContentPasswordManagerDriverFactory.
+// There is at most one `ContentPasswordManagerDriver` per `RenderFrameHost`.
+// The lifetime is managed by the `ContentPasswordManagerDriverFactory`.
 class ContentPasswordManagerDriver final
     : public PasswordManagerDriver,
       public autofill::mojom::PasswordManagerDriver {
@@ -46,7 +46,9 @@ class ContentPasswordManagerDriver final
 
   ~ContentPasswordManagerDriver() override;
 
-  // Gets the driver for `render_frame_host`.
+  // Returns the driver for `render_frame_host`, creating it if needed; returns
+  // null if the `WebContents` has no factory or the frame cannot have a driver
+  // (see `ContentPasswordManagerDriverFactory::GetDriverForFrame()`).
   static ContentPasswordManagerDriver* GetForRenderFrameHost(
       content::RenderFrameHost* render_frame_host);
 
@@ -92,13 +94,13 @@ class ContentPasswordManagerDriver final
       base::OnceCallback<void(const std::optional<autofill::FormData>&)>
           form_data_callback) override;
   void FillSuggestion(const std::u16string& username,
-                      const std::u16string& password,
+                      const PasswordString& password,
                       base::OnceCallback<void(bool)> success_callback) override;
   void FillSuggestionById(
       autofill::FieldRendererId username_element_id,
       autofill::FieldRendererId password_element_id,
       const std::u16string& username,
-      const std::u16string& password,
+      const PasswordString& password,
       autofill::AutofillSuggestionTriggerSource suggestion_source) override;
   void FillIntoFocusedField(bool is_password,
                             const std::u16string& credential) override;

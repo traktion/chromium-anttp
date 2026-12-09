@@ -5,6 +5,7 @@
 #include "extensions/renderer/script_context.h"
 
 #include <algorithm>
+#include <string_view>
 
 #include "base/command_line.h"
 #include "base/containers/flat_set.h"
@@ -23,6 +24,7 @@
 #include "extensions/common/extension.h"
 #include "extensions/common/extension_api.h"
 #include "extensions/common/extension_urls.h"
+#include "extensions/common/features/feature.h"
 #include "extensions/common/manifest_handlers/sandboxed_page_info.h"
 #include "extensions/common/mojom/context_type.mojom.h"
 #include "extensions/common/mojom/match_origin_as_fallback.mojom-shared.h"
@@ -109,6 +111,19 @@ blink::WebDocumentLoader* CurrentDocumentLoader(
   return it == map.end() ? frame->GetDocumentLoader() : it->second;
 }
 
+bool IsTestApiName(std::string_view api_name) {
+  return api_name == "test" ||
+         base::StartsWith(api_name, "test.", base::CompareCase::SENSITIVE);
+}
+
+bool IsTestApiAllowedByCommandLine(mojom::ContextType context_type) {
+  const base::CommandLine* command_line =
+      base::CommandLine::ForCurrentProcess();
+  return command_line->HasSwitch(::switches::kTestType) ||
+         (command_line->HasSwitch(switches::kExtensionTestApiOnWebPages) &&
+          context_type == mojom::ContextType::kWebPage);
+}
+
 }  // namespace
 
 ScriptContext::ScopedFrameDocumentLoader::ScopedFrameDocumentLoader(
@@ -133,7 +148,8 @@ ScriptContext::ScriptContext(const v8::Local<v8::Context>& v8_context,
                              std::optional<int> blink_isolated_world_id,
                              mojom::ContextType context_type,
                              const Extension* effective_extension,
-                             mojom::ContextType effective_context_type)
+                             mojom::ContextType effective_context_type,
+                             bool is_main_world)
     : is_valid_(true),
       v8_context_(v8::Isolate::GetCurrent(), v8_context),
       web_frame_(web_frame),
@@ -146,7 +162,8 @@ ScriptContext::ScriptContext(const v8::Local<v8::Context>& v8_context,
       context_id_(base::UnguessableToken::Create()),
       isolate_(v8::Isolate::GetCurrent()),
       safe_builtins_(this),
-      service_worker_version_id_(blink::mojom::kInvalidServiceWorkerVersionId) {
+      service_worker_version_id_(blink::mojom::kInvalidServiceWorkerVersionId),
+      is_main_world_(is_main_world) {
   VLOG(1) << "Created context:\n" << GetDebugString();
   v8_context_.AnnotateStrongRetainer("extensions::ScriptContext::v8_context_");
   if (web_frame_)
@@ -185,6 +202,27 @@ void ScriptContext::SetModuleSystem(
     std::unique_ptr<ModuleSystem> module_system) {
   module_system_ = std::move(module_system);
   module_system_->Initialize();
+}
+
+void ScriptContext::UpdateForReusedWindow(
+    const mojom::HostID& host_id,
+    mojom::ContextType context_type,
+    mojom::ContextType effective_context_type) {
+  DCHECK(thread_checker_.CalledOnValidThread());
+  CHECK(is_valid_);
+  CHECK(is_main_world_);
+  CHECK(web_frame_);
+  // Only invoked for Controlled Frame-capable `blink::IsIsolatedContext()`
+  // frames, whose main world never hosts an extension or hosted app.
+  CHECK(!extension_);
+  CHECK(!effective_extension_);
+  CHECK(url_.is_empty() || url_.IsAboutBlank());
+
+  host_id_ = host_id;
+  context_type_ = context_type;
+  effective_context_type_ = effective_context_type;
+  content_capabilities_.clear();
+  url_ = GetAccessCheckedFrameURL(web_frame_);
 }
 
 void ScriptContext::Invalidate() {
@@ -280,13 +318,10 @@ Feature::Availability ScriptContext::GetAvailability(
   DCHECK(thread_checker_.CalledOnValidThread());
 
   // Special case #1: The `test` API depends on this being run in a test, in
-  // which case the kTestType switch is appended.
-  if (base::StartsWith(api_name, "test", base::CompareCase::SENSITIVE)) {
-    bool allowed = base::CommandLine::ForCurrentProcess()->HasSwitch(
-                       ::switches::kTestType) ||
-                   (base::CommandLine::ForCurrentProcess()->HasSwitch(
-                        switches::kExtensionTestApiOnWebPages) &&
-                    context_type_ == mojom::ContextType::kWebPage);
+  // which case the kTestType switch is appended (or kExtensionTestApiOnWebPages
+  // for web_page contexts).
+  if (IsTestApiName(api_name)) {
+    bool allowed = IsTestApiAllowedByCommandLine(context_type_);
     Feature::AvailabilityResult result =
         allowed ? Feature::AvailabilityResult::kIsAvailable
                 : Feature::AvailabilityResult::kMissingCommandLineSwitch;
@@ -360,6 +395,10 @@ bool ScriptContext::IsAnyFeatureAvailableToContext(
     const Feature& api,
     CheckAliasStatus check_alias) {
   DCHECK(thread_checker_.CalledOnValidThread());
+  if (IsTestApiName(api.name()) &&
+      !IsTestApiAllowedByCommandLine(context_type_)) {
+    return false;
+  }
   if (web_frame()) {
     return ExtensionAPI::GetSharedInstance()->IsAnyFeatureAvailableToContext(
         api, extension(), context_type(),

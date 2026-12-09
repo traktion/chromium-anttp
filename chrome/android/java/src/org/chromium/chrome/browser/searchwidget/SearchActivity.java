@@ -215,12 +215,14 @@ public class SearchActivity extends AsyncInitializationActivity
          * Called to launch the search engine dialog if it's needed.
          *
          * @param activity Activity that is launching the dialog.
+         * @param profile The {@link Profile} to use for querying search engines.
          * @param onSearchEngineFinalized Called when the dialog has been dismissed.
          */
         void showSearchEngineDialogIfNeeded(
-                Activity activity, Callback<Boolean> onSearchEngineFinalized) {
+                Activity activity, Profile profile, Callback<Boolean> onSearchEngineFinalized) {
             LocaleManager.getInstance()
-                    .showSearchEnginePromoIfNeeded(activity, onSearchEngineFinalized);
+                    .showSearchEnginePromoIfNeeded(
+                            activity, profile.getOriginalProfile(), onSearchEngineFinalized);
         }
 
         /** Called when {@link SearchActivity#finishDeferredInitialization} is done. */
@@ -323,7 +325,12 @@ public class SearchActivity extends AsyncInitializationActivity
         setContentView(contentView);
         mStartupMetricsTracker.registerSearchActivityViewObserver(contentView);
         mSnackbarManager =
-                new SnackbarManager(this, contentView, null, null, getModalDialogManager());
+                new SnackbarManager(
+                        this,
+                        assertNonNull(contentView.findViewById(R.id.bottom_container)),
+                        null,
+                        null,
+                        getModalDialogManager());
 
         // Creates {@link LocationBarCoordinator}, {@link SearchBoxDataProvider}, and {@link
         // LocationBarEmbedderUiOverrides} in addition to handling other UI specific logic.
@@ -470,18 +477,18 @@ public class SearchActivity extends AsyncInitializationActivity
 
         Profile profile = mProfileSupplier.get();
         if (profile != null) {
-            finishNativeInitializationWithProfile();
+            finishNativeInitializationWithProfile(profile);
         } else {
             new OneShotCallback<>(
                     mProfileSupplier,
                     newProfile -> {
                         if (isDestroyed()) return;
-                        finishNativeInitializationWithProfile();
+                        finishNativeInitializationWithProfile(newProfile);
                     });
         }
     }
 
-    private void finishNativeInitializationWithProfile() {
+    private void finishNativeInitializationWithProfile(Profile profile) {
         if (mCurrentSession.intentOrigin == IntentOrigin.HUB) {
             setHubSearchBoxUrlBarElements();
             maybeAcquireArchivedTabsLease();
@@ -502,7 +509,7 @@ public class SearchActivity extends AsyncInitializationActivity
                 };
         getActivityDelegate()
                 .showSearchEngineDialogIfNeeded(
-                        SearchActivity.this, onSearchEngineFinalizedCallback);
+                        SearchActivity.this, profile, onSearchEngineFinalizedCallback);
     }
 
     // OverrideBackKeyBehaviorDelegate implementation.
@@ -748,11 +755,7 @@ public class SearchActivity extends AsyncInitializationActivity
 
     @VisibleForTesting
     /* package */ ViewGroup createContentView() {
-        var contentView =
-                (ViewGroup) getLayoutInflater().inflate(R.layout.search_activity, null, false);
-        contentView.setOnClickListener(
-                v -> finish(TerminationReason.TAP_OUTSIDE, /* loadUrlParams= */ null));
-        return contentView;
+        return (ViewGroup) getLayoutInflater().inflate(R.layout.search_activity, null, false);
     }
 
     /**

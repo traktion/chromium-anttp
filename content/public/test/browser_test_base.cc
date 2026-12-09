@@ -63,6 +63,7 @@
 #include "services/network/public/mojom/network_service_test.mojom.h"
 #include "services/tracing/public/cpp/startup_tracing_controller.h"
 #include "storage/browser/quota/quota_settings.h"
+#include "ui/base/ui_base_switches.h"
 #include "ui/display/display_switches.h"
 #include "ui/gfx/animation/animation_test_api.h"
 #include "ui/gfx/scoped_animation_duration_scale_mode.h"
@@ -147,6 +148,7 @@
 #include "base/path_service.h"
 #include "base/test/run_until.h"
 #include "base/test/test_reg_util_win.h"
+#include "third_party/blink/public/common/switches.h"
 #include "ui/accessibility/platform/ax_platform.h"
 #include "ui/accessibility/platform/ax_platform_node_win.h"
 #endif  // BUILDFLAG(IS_WIN)
@@ -550,10 +552,27 @@ void BrowserTestBase::SetUp() {
   // interference. This GPU process is launched 120 seconds after chrome starts.
   command_line->AppendSwitch(switches::kDisableGpuProcessForDX12InfoCollection);
 
+  // Disable the on-disk GPU shader cache by default to avoid per-test disk I/O
+  // against ephemeral user data directories.
+  if (!enable_gpu_shader_disk_cache_) {
+    command_line->AppendSwitch(switches::kDisableGpuShaderDiskCache);
+  }
+
   // Disable activation of accessibility from interactions with the platform's
   // accessibility integration since it leads to flaky tests.
   command_line->AppendSwitch(
       switches::kDisablePlatformAccessibilityIntegration);
+
+#if BUILDFLAG(IS_WIN)
+  // Suppress in-process stack trace symbolization for intentional renderer
+  // crash debug URLs (e.g., chrome://crash) unless explicitly opted out via
+  // --suppress-debug-url-stack-traces=0. Symbolizing large PDBs (such as
+  // browser_tests.exe.pdb) via DbgHelp/DIA inside a sandboxed renderer can
+  // take tens of seconds and time out tests under load.
+  if (!command_line->HasSwitch(blink::switches::kSuppressDebugUrlStackTraces)) {
+    command_line->AppendSwitch(blink::switches::kSuppressDebugUrlStackTraces);
+  }
+#endif
 
   // The current global field trial list contains any trials that were activated
   // prior to main browser startup. That global field trial list is about to be
@@ -664,10 +683,10 @@ void BrowserTestBase::SetUp() {
     ui::RegisterPathProvider();
 
     delegate->PreSandboxStartup();
-    delegate->SandboxInitialized("");
 
     const ContentMainDelegate::InvokedInBrowserProcess invoked_in_browser{
         .is_running_test = true};
+    delegate->SandboxInitialized(invoked_in_browser);
     DCHECK(!field_trial_list_);
     if (delegate->ShouldCreateFeatureList(invoked_in_browser))
       field_trial_list_ = SetUpFieldTrialsAndFeatureList();
@@ -1152,6 +1171,11 @@ void BrowserTestBase::PostTaskToInProcessRendererAndWait(
 void BrowserTestBase::EnablePixelOutput(float force_device_scale_factor) {
   enable_pixel_output_ = true;
   force_device_scale_factor_ = force_device_scale_factor;
+}
+
+void BrowserTestBase::EnableGpuShaderDiskCache() {
+  CHECK(!set_up_called_);
+  enable_gpu_shader_disk_cache_ = true;
 }
 
 void BrowserTestBase::SetUseFakeMediaStreamDevices(

@@ -5,6 +5,7 @@
 package org.chromium.chrome.browser.educational_tip;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.inOrder;
@@ -115,6 +116,7 @@ public class EducationalTipModuleMediatorUnitTest {
         mProfileSupplier.set(mProfile);
         when(mProfile.getOriginalProfile()).thenReturn(mProfile);
         when(mActionDelegate.getProfileSupplier()).thenReturn(mProfileSupplier);
+        when(mModuleDelegate.getProfile()).thenReturn(mProfile);
         IdentityServicesProvider.setInstanceForTests(mIdentityServicesProvider);
         when(mIdentityServicesProvider.getIdentityManager(mProfile)).thenReturn(mIdentityManager);
         SyncServiceFactory.setInstanceForTesting(mSyncService);
@@ -122,11 +124,7 @@ public class EducationalTipModuleMediatorUnitTest {
         mModel = new PropertyModel.Builder(EducationalTipModuleProperties.ALL_KEYS).build();
         mEducationalTipModuleMediator =
                 new EducationalTipModuleMediator(
-                        mDefaultModuleTypeForTesting,
-                        mModel,
-                        mModuleDelegate,
-                        mActionDelegate,
-                        mProfile);
+                        mDefaultModuleTypeForTesting, mModel, mModuleDelegate, mActionDelegate);
     }
 
     @Test
@@ -230,8 +228,8 @@ public class EducationalTipModuleMediatorUnitTest {
                 ModuleType.ENHANCED_SAFE_BROWSING_PROMO,
                 R.string.educational_tip_enhanced_safe_browsing_title,
                 R.string.educational_tip_enhanced_safe_browsing_description,
-                R.drawable.setup_list_completed_background_wavy_circle,
-                true);
+                R.drawable.setup_list_completed_background_wavy_circle);
+        assertEquals(true, mModel.get(EducationalTipModuleProperties.MARK_COMPLETED));
     }
 
     @Test
@@ -246,8 +244,8 @@ public class EducationalTipModuleMediatorUnitTest {
                 ModuleType.ENHANCED_SAFE_BROWSING_PROMO,
                 R.string.educational_tip_enhanced_safe_browsing_title,
                 R.string.educational_tip_enhanced_safe_browsing_description,
-                R.drawable.enhanced_safe_browsing_promo_logo,
-                false);
+                R.drawable.enhanced_safe_browsing_promo_logo);
+        assertEquals(false, mModel.get(EducationalTipModuleProperties.MARK_COMPLETED));
     }
 
     @Test
@@ -259,6 +257,7 @@ public class EducationalTipModuleMediatorUnitTest {
                 R.string.educational_tip_tab_group_title,
                 R.string.educational_tip_tab_group_description,
                 R.drawable.tab_group_promo_logo);
+        assertNull(mModel.get(EducationalTipModuleProperties.MARK_COMPLETED));
     }
 
     @Test
@@ -300,7 +299,6 @@ public class EducationalTipModuleMediatorUnitTest {
         when(mSetupListManager.isModuleAwaitingCompletionAnimation(
                         ModuleType.ENHANCED_SAFE_BROWSING_PROMO))
                 .thenReturn(true);
-        when(mProfile.getOriginalProfile()).thenReturn(mProfile);
 
         mEducationalTipModuleMediator.showModule();
         mEducationalTipModuleMediator.updateModule();
@@ -588,14 +586,29 @@ public class EducationalTipModuleMediatorUnitTest {
         mDefaultBrowserPromoTriggerStateListener.getValue().onDefaultBrowserPromoTriggered();
         verify(mModuleDelegate).removeModule(mDefaultModuleTypeForTesting);
         verify(mMockDefaultBrowserPromoUtils)
-                .removeListener(mDefaultBrowserPromoTriggerStateListener.capture());
+                .removeListener(mDefaultBrowserPromoTriggerStateListener.getValue());
     }
 
     @Test
     public void testBottomSheetObserver_AddedAndRemoved() {
-        verify(mBottomSheetController).addObserver(any());
+        verify(mBottomSheetController).addObserver(mBottomSheetObserverCaptor.capture());
         mEducationalTipModuleMediator.destroy();
-        verify(mBottomSheetController).removeObserver(any());
+        verify(mBottomSheetController).removeObserver(mBottomSheetObserverCaptor.getValue());
+    }
+
+    @Test
+    public void testDestroy_DestroysAndClearsCardProvider() {
+        mEducationalTipModuleMediator.setModuleTypeForTesting(ModuleType.HISTORY_SYNC_PROMO);
+        mEducationalTipModuleMediator.showModule();
+        HistorySyncPromoCoordinator cardProvider =
+                (HistorySyncPromoCoordinator)
+                        mEducationalTipModuleMediator.getCardProviderForTesting();
+
+        mEducationalTipModuleMediator.destroy();
+
+        verify(mIdentityManager).removeObserver(cardProvider);
+        verify(mSyncService).removeSyncStateChangedListener(cardProvider);
+        assertNull(mEducationalTipModuleMediator.getCardProviderForTesting());
     }
 
     @Test
@@ -603,14 +616,18 @@ public class EducationalTipModuleMediatorUnitTest {
         mEducationalTipModuleMediator.setModuleTypeForTesting(
                 ModuleType.ENHANCED_SAFE_BROWSING_PROMO);
         verify(mBottomSheetController).addObserver(mBottomSheetObserverCaptor.capture());
+        // updateModule() uses the magic stack's profile, not the profile of the action delegate.
+        when(mActionDelegate.getProfileSupplier())
+                .thenReturn(ObservableSuppliers.createMonotonic());
 
         // Simulate sheet dismissal.
         mBottomSheetObserverCaptor
                 .getValue()
                 .onSheetStateChanged(BottomSheetController.SheetState.HIDDEN, 0);
 
-        // verify it triggers a profile check as part of updateModule().
-        verify(mActionDelegate).getProfileSupplier();
+        // Verify it primes the completion status of the magic stack's profile as part of
+        // updateModule().
+        verify(mSetupListManager).maybePrimeCompletionStatus(mProfile);
     }
 
     private void testShowModuleImpl(
@@ -629,31 +646,6 @@ public class EducationalTipModuleMediatorUnitTest {
         assertEquals(
                 moduleType == ModuleType.NTP_THEME_PROMO,
                 mModel.get(EducationalTipModuleProperties.USE_TRANSPARENT_ICON_BACKGROUND));
-
-        verify(mModuleDelegate).onDataReady(moduleType, mModel);
-        verify(mModuleDelegate, never()).onDataFetchFailed(moduleType);
-    }
-
-    private void testShowModuleImpl(
-            @ModuleType int moduleType,
-            int titleId,
-            int descriptionId,
-            int imageResource,
-            boolean isCompleted) {
-        mEducationalTipModuleMediator.setModuleTypeForTesting(moduleType);
-        mEducationalTipModuleMediator.showModule();
-
-        assertEquals(
-                mContext.getString(titleId),
-                mModel.get(EducationalTipModuleProperties.MODULE_CONTENT_TITLE_STRING));
-        assertEquals(
-                mContext.getString(descriptionId),
-                mModel.get(EducationalTipModuleProperties.MODULE_CONTENT_DESCRIPTION_STRING));
-        assertEquals(
-                imageResource, mModel.get(EducationalTipModuleProperties.MODULE_CONTENT_IMAGE));
-        assertEquals(
-                isCompleted,
-                mModel.get(EducationalTipModuleProperties.MARK_COMPLETED).booleanValue());
 
         verify(mModuleDelegate).onDataReady(moduleType, mModel);
         verify(mModuleDelegate, never()).onDataFetchFailed(moduleType);

@@ -164,8 +164,6 @@ source_set("win") {
     "host_window_win_util.h",
     "input_extra_info.cc",
     "input_extra_info.h",
-    "io_completion_port_drainer.cc",
-    "io_completion_port_drainer.h",
     "launch_process_with_token.cc",
     "launch_process_with_token.h",
     "mouse_cursor_monitor_win.cc",
@@ -262,7 +260,6 @@ source_set("unit_tests") {
     "hang_watchdog_unittest.cc",
     "host_window_win_util_unittest.cc",
     "input_extra_info_unittest.cc",
-    "io_completion_port_drainer_unittest.cc",
     "launch_process_with_token_unittest.cc",
     "mouse_cursor_monitor_win_unittest.cc",
     "rdp_client_unittest.cc",
@@ -386,7 +383,6 @@ template("remoting_me2me_host_executable") {
       ":dpi_aware_exe_manifest",
       ":remoting_core",
       ":remoting_windows_resources",
-      "//base:clang_profiling_buildflags",
       "//remoting/host:host_main_headers",
     ]
 
@@ -395,12 +391,9 @@ template("remoting_me2me_host_executable") {
       "entry_point.cc",
     ]
 
-    if (!is_asan && !use_clang_profiling) {
+    if (remoting_use_host_entry_point) {
       no_default_deps = true
-      ldflags = [
-        "/ENTRY:HostEntryPoint",
-        # "/NODEFAULTLIB",
-      ]
+      ldflags = [ "/ENTRY:HostEntryPoint" ]
     }
   }
 }
@@ -550,7 +543,6 @@ executable("remoting_desktop") {
   deps = [
     ":remoting_core",
     ":remoting_windows_resources",
-    "//base:clang_profiling_buildflags",
     "//remoting/host:host_main_headers",
   ]
 
@@ -565,12 +557,9 @@ executable("remoting_desktop") {
     "entry_point.cc",
   ]
 
-  if (!is_asan && !use_clang_profiling) {
+  if (remoting_use_host_entry_point) {
     no_default_deps = true
-    ldflags = [
-      "/ENTRY:HostEntryPoint",
-      # "/NODEFAULTLIB",
-    ]
+    ldflags = [ "/ENTRY:HostEntryPoint" ]
   }
 }
 
@@ -590,7 +579,7 @@ executable("remoting_native_messaging_host") {
     "../setup/me2me_native_messaging_host_entry_point.cc",
   ]
 
-  if (!is_asan && !use_clang_profiling) {
+  if (remoting_use_host_entry_point) {
     no_default_deps = true
     ldflags = [ "/ENTRY:HostEntryPoint" ]
   }

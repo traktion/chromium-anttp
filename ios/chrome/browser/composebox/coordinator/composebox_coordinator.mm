@@ -35,31 +35,12 @@
 #import "ios/chrome/browser/shared/public/features/system_flags.h"
 #import "ios/chrome/browser/shared/ui/util/uikit_ui_util.h"
 #import "ios/chrome/browser/url_loading/model/url_loading_browser_agent.h"
-#import "ios/chrome/browser/url_loading/model/url_loading_util.h"
 #import "ios/chrome/common/ui/util/ui_util.h"
-#import "ios/web/public/js_messaging/web_frame.h"
-#import "ios/web/public/js_messaging/web_frames_manager.h"
-#import "ios/web/public/navigation/navigation_manager.h"
 #import "ios/web/public/web_state.h"
-#import "ios/web/public/web_state_id.h"
-#import "url/gurl.h"
-#import "url/origin.h"
-
-namespace {
-
-// Returns the main frame of `web_state` in the page content world, if any.
-web::WebFrame* GetMainWebFrame(web::WebState* web_state) {
-  web::WebFramesManager* web_frames_manager =
-      web_state->GetPageWorldWebFramesManager();
-  return web_frames_manager ? web_frames_manager->GetMainWebFrame() : nullptr;
-}
-
-}  // namespace
 
 @interface ComposeboxCoordinator () <ComposeboxAnimationContext,
                                      ComposeboxDebuggerCoordinatorDelegate,
                                      ComposeboxiPadAnimatorDelegate,
-                                     ComposeboxNavigationMediatorDelegate,
                                      ComposeboxViewControllerDelegate,
                                      UIViewControllerTransitioningDelegate>
 
@@ -68,7 +49,9 @@ web::WebFrame* GetMainWebFrame(web::WebState* web_state) {
 @implementation ComposeboxCoordinator {
   // The coordinator for the composebox.
   ComposeboxInputPlateCoordinator* _aimComposeboxCoordinator;
-  // The mediator for the web navigation.
+  // The mediator for the web navigation. Created once in `-start` and kept
+  // across iPad size class re-presentations, so `javascript:` URLs keep
+  // targeting the page shown when the composebox was opened.
   ComposeboxNavigationMediator* _navigationMediator;
   // The entrypoint that triggered the composebox.
   ComposeboxEntrypoint _entrypoint;
@@ -80,16 +63,6 @@ web::WebFrame* GetMainWebFrame(web::WebState* web_state) {
   ComposeboxDebuggerCoordinator* _debuggerCoordinator;
   // Parameters used to focus and initialize the composebox.
   ComposeboxFocusParams* _focusParams;
-  // The active WebState, its last committed URL and the origin of its main
-  // frame when the composebox was started, i.e. the initial page. `javascript:`
-  // URLs only run if the active tab is still on the initial page, so that a
-  // navigation behind the composebox can't make them run on another page. They
-  // are captured once in `-start`, so iPad size class re-presentations don't
-  // refresh them. Without a main frame, none are captured and `javascript:`
-  // URLs don't run.
-  web::WebStateID _initialWebStateID;
-  GURL _initialLastCommittedURL;
-  url::Origin _initialOrigin;
 }
 
 - (instancetype)initWithBaseViewController:(UIViewController*)viewController
@@ -107,15 +80,6 @@ web::WebFrame* GetMainWebFrame(web::WebState* web_state) {
 }
 
 - (void)start {
-  if (web::WebState* activeWebState =
-          self.browser->GetWebStateList()->GetActiveWebState()) {
-    if (web::WebFrame* mainFrame = GetMainWebFrame(activeWebState)) {
-      _initialWebStateID = activeWebState->GetUniqueIdentifier();
-      _initialLastCommittedURL = activeWebState->GetLastCommittedURL();
-      _initialOrigin = mainFrame->GetSecurityOrigin();
-    }
-  }
-
   ComposeboxTheme* theme = [self createTheme];
   _viewController = [[ComposeboxViewController alloc] initWithTheme:theme];
   _viewController.modalPresentationStyle =
@@ -136,9 +100,11 @@ web::WebFrame* GetMainWebFrame(web::WebState* web_state) {
 
   UrlLoadingBrowserAgent* urlLoadingBrowserAgent =
       UrlLoadingBrowserAgent::FromBrowser(self.browser);
+  id<BrowserCoordinatorCommands> browserCoordinatorHandler = HandlerForProtocol(
+      self.browser->GetCommandDispatcher(), BrowserCoordinatorCommands);
   _navigationMediator = [[ComposeboxNavigationMediator alloc]
-      initWithUrlLoadingBrowserAgent:urlLoadingBrowserAgent];
-  _navigationMediator.delegate = self;
+      initWithUrlLoadingBrowserAgent:urlLoadingBrowserAgent
+           browserCoordinatorHandler:browserCoordinatorHandler];
 
   if (experimental_flags::IsOmniboxDebuggingEnabled()) {
     _debuggerCoordinator = [[ComposeboxDebuggerCoordinator alloc]
@@ -313,23 +279,6 @@ web::WebFrame* GetMainWebFrame(web::WebState* web_state) {
                          }];
 }
 
-#pragma mark - ComposeboxNavigationMediatorDelegate
-
-- (void)navigationMediatorDidFinish:
-    (ComposeboxNavigationMediator*)navigationMediator {
-  [self dismissComposebox];
-}
-
-- (void)navigationMediator:(ComposeboxNavigationMediator*)navigationMediator
-    wantsToLoadJavaScriptURL:(const GURL&)URL {
-  web::WebState* activeWebState =
-      self.browser->GetWebStateList()->GetActiveWebState();
-  if (![self isOnInitialPage:activeWebState]) {
-    return;
-  }
-  LoadJavaScriptURL(URL, self.browser, activeWebState);
-}
-
 #pragma mark - OmniboxStateProvider
 
 - (BOOL)isOmniboxFocused {
@@ -340,30 +289,6 @@ web::WebFrame* GetMainWebFrame(web::WebState* web_state) {
 }
 
 #pragma mark - Private
-
-// Returns whether `webState` is the WebState that was active when the
-// composebox was started, and is still on the initial page.
-- (BOOL)isOnInitialPage:(web::WebState*)webState {
-  if (!webState || !_initialWebStateID.valid() ||
-      webState->GetUniqueIdentifier() != _initialWebStateID) {
-    return NO;
-  }
-  // The script runs in the last committed page.
-  if (webState->GetLastCommittedURL() != _initialLastCommittedURL) {
-    return NO;
-  }
-  // Pages with the same URL can have different origins, so also check the
-  // origin of the main frame, where the script runs.
-  web::WebFrame* mainFrame = GetMainWebFrame(webState);
-  if (!mainFrame ||
-      !mainFrame->GetSecurityOrigin().IsSameOriginWith(_initialOrigin)) {
-    return NO;
-  }
-  // A pending navigation could commit before the script runs.
-  const web::NavigationManager* navigationManager =
-      webState->GetNavigationManager();
-  return navigationManager && !navigationManager->GetPendingItem();
-}
 
 // Sends the command to get the composebox dismissed. If not `immediately`,
 // stop the prototoype on the next run loop as this might be called while the
@@ -426,19 +351,15 @@ web::WebFrame* GetMainWebFrame(web::WebState* web_state) {
     return;
   }
 
-  std::set<ClipboardContentType> desired_types = {ClipboardContentType::URL,
-                                                  ClipboardContentType::Text,
-                                                  ClipboardContentType::Image};
+  ClipboardContentTypeSet desired_types = ClipboardContentTypeSet::All();
   __weak __typeof(self) weakSelf = self;
   clipboardRecentContent->HasRecentContentFromClipboard(
-      desired_types,
-      base::BindOnce(^(std::set<ClipboardContentType> matched_types) {
+      desired_types, base::BindOnce(^(ClipboardContentTypeSet matched_types) {
         [weakSelf onClipboardMatchedTypesReceived:matched_types];
       }));
 }
 
-- (void)onClipboardMatchedTypesReceived:
-    (std::set<ClipboardContentType>)matchedTypes {
+- (void)onClipboardMatchedTypesReceived:(ClipboardContentTypeSet)matchedTypes {
   BOOL hasClipboardContent = !matchedTypes.empty();
   [_viewController setExpectsClipboardSuggestion:hasClipboardContent];
 }

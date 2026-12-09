@@ -38,12 +38,11 @@ import org.chromium.base.test.util.ApplicationTestUtils;
 import org.chromium.base.test.util.CommandLineFlags;
 import org.chromium.base.test.util.Criteria;
 import org.chromium.base.test.util.CriteriaHelper;
+import org.chromium.base.test.util.DisableIf;
 import org.chromium.base.test.util.DoNotBatch;
-import org.chromium.base.test.util.Features.EnableFeatures;
 import org.chromium.base.test.util.MinAndroidSdkLevel;
 import org.chromium.chrome.browser.ChromeTabbedActivity;
 import org.chromium.chrome.browser.IntentHandler;
-import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.flags.ChromeSwitches;
 import org.chromium.chrome.browser.multiwindow.MultiInstanceManager.CloseWindowAppSource;
 import org.chromium.chrome.browser.multiwindow.MultiInstanceManager.NewWindowAppSource;
@@ -66,6 +65,7 @@ import org.chromium.components.signin.test.util.TestAccounts;
 import org.chromium.components.sync.SyncService;
 import org.chromium.components.sync.UserSelectableType;
 import org.chromium.components.user_prefs.UserPrefs;
+import org.chromium.ui.base.DeviceFormFactor;
 
 import java.util.Collections;
 import java.util.HashSet;
@@ -77,7 +77,6 @@ import java.util.Set;
 @RunWith(ChromeJUnit4ClassRunner.class)
 @CommandLineFlags.Add({ChromeSwitches.DISABLE_FIRST_RUN_EXPERIENCE})
 @MinAndroidSdkLevel(VERSION_CODES.S)
-@EnableFeatures(ChromeFeatureList.SYNC_RESTORE_ON_STARTUP_PREF)
 public class TabbedStartupWindowPolicyDelegateTest {
     @Rule public MockitoRule mMockitoRule = MockitoJUnit.rule();
 
@@ -173,6 +172,7 @@ public class TabbedStartupWindowPolicyDelegateTest {
 
     @Test
     @MediumTest
+    @DisableIf.Device(DeviceFormFactor.DESKTOP_FREEFORM) // https://crbug.com/592684926
     public void testStandardStartup_RestoreOnStartup_UrlsPref_OpensUrls() throws Exception {
         // Setup.
         setRestoreOnStartupUrlsPref(STARTUP_URLS);
@@ -187,6 +187,7 @@ public class TabbedStartupWindowPolicyDelegateTest {
 
     @Test
     @MediumTest
+    @DisableIf.Device(DeviceFormFactor.DESKTOP_FREEFORM) // https://crbug.com/592684926
     public void testStandardStartup_RestoreOnStartup_UrlsPref_FiltersUnsafeUrls() throws Exception {
         // Setup: Configure startup URLs with a mix of web-safe and privileged/disallowed schemes.
         setRestoreOnStartupUrlsPref(

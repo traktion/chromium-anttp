@@ -43,10 +43,6 @@ namespace network {
 class SharedURLLoaderFactory;
 }  // namespace network
 
-namespace enterprise {
-class ProfileIdService;
-}  // namespace enterprise
-
 namespace enterprise_net {
 
 // State-machine service responsible for managing multiple
@@ -145,7 +141,6 @@ class EnterpriseProxyService
       PrefService* pref_service,
       EnterpriseNetworkAuthService* auth_service,
       GetURLLoaderFactoryCallback url_loader_factory_callback,
-      enterprise::ProfileIdService* profile_id_service = nullptr,
       net::NetLog* net_log = nullptr,
       std::optional<std::string> user_agent = std::nullopt);
 
@@ -270,11 +265,11 @@ class EnterpriseProxyService
   // challenge, grouping callbacks for duplicate requests to the same proxy.
   struct PendingAuthRequest;
 
-  // Resolves variable placeholders (e.g. `${profile_id}`, `${accept_language}`)
-  // in the proxy endpoint extra headers and formats them as URL-escaped query
-  // parameters to be used as the Basic Auth username. Adds `user_agent_`, if
-  // set, as `x-user-agent`, replacing any PvD entry for that key regardless of
-  // its casing.
+  // Resolves variable placeholders (e.g. `${profile_id}`, `${accept_language}`,
+  // `${is_isolated_mode}`) in the proxy endpoint extra headers and formats them
+  // as URL-escaped query parameters to be used as the Basic Auth username. Adds
+  // `user_agent_`, if set, as `x-user-agent`, replacing any PvD entry for that
+  // key regardless of its casing.
   std::string BuildBasicAuthUsername(
       const std::vector<ProxyExtraHeader>& proxy_headers) const;
 
@@ -291,8 +286,6 @@ class EnterpriseProxyService
   // SharedURLLoaderFactory pointer because Profile StoragePartition
   // initialization may not be ready at KeyedService creation time.
   GetURLLoaderFactoryCallback url_loader_factory_callback_;
-
-  const raw_ptr<enterprise::ProfileIdService> profile_id_service_;
 
   // User agent embedded in proxy credentials. A valid header value when set.
   const std::optional<std::string> user_agent_;

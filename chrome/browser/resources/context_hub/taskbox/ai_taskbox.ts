@@ -14,7 +14,7 @@ import {loadTimeData} from '//resources/js/load_time_data.js';
 import {CrLitElement} from '//resources/lit/v3_0/lit.rollup.js';
 import type {Time} from '//resources/mojo/mojo/public/mojom/base/time.mojom-webui.js';
 
-import {browserProxyFactory} from '../context_hub.mojom-webui.js';
+import {browserProxyFactory} from '../launchpad.mojom-webui.js';
 import {TaskStatus} from '../launchpad_types.mojom-webui.js';
 import type {LaunchpadTask, TasksGenerationMetadata} from '../launchpad_types.mojom-webui.js';
 
@@ -28,7 +28,8 @@ function convertMojoTimeToDate(mojoTime: Time|null): Date|null {
     return null;
   }
   const unixEpochUs = mojoTime.internalValue - 11644473600000000n;
-  return new Date(Number(unixEpochUs / 1000n));
+  const date = new Date(Number(unixEpochUs / 1000n));
+  return Number.isNaN(date.getTime()) ? null : date;
 }
 
 function compareTasks(a: LaunchpadTask, b: LaunchpadTask): number {
@@ -61,7 +62,6 @@ export class AiTaskboxElement extends CrLitElement {
       dismissedTodos: {type: Array},
       isGeneratingGmailTodos_: {type: Boolean},
       hasGmailGenerationError_: {type: Boolean},
-      hasGeneratedGmail_: {type: Boolean},
       isCompletedExpanded_: {type: Boolean},
       isDismissedExpanded_: {type: Boolean},
       lastGmailGenerationTime_: {type: Object},
@@ -77,7 +77,6 @@ export class AiTaskboxElement extends CrLitElement {
 
   protected accessor isGeneratingGmailTodos_: boolean = false;
   protected accessor hasGmailGenerationError_: boolean = false;
-  protected accessor hasGeneratedGmail_: boolean = false;
   protected accessor isCompletedExpanded_: boolean = false;
   protected accessor isDismissedExpanded_: boolean = false;
   protected accessor lastGmailGenerationTime_: Date|null = null;
@@ -89,7 +88,7 @@ export class AiTaskboxElement extends CrLitElement {
   private listenerIds_: number[] = [];
   private updateTimerId_: number|null = null;
   // Guards against stale `getTasks()` task lists when a newer `onTasksChanged`
-  // notification, `generateTasks()` result, or reconnect supersedes it.
+  // notification or reconnect supersedes it.
   private launchpadLoadEpoch_: number = 0;
   // Guards against stale `generateTasks()` replies across disconnect/reconnect.
   private launchpadGenerateEpoch_: number = 0;
@@ -144,7 +143,6 @@ export class AiTaskboxElement extends CrLitElement {
     }
     this.lastGmailGenerationTime_ =
         convertMojoTimeToDate(metadata.lastGenerationTime);
-    this.hasGeneratedGmail_ = this.lastGmailGenerationTime_ !== null;
     this.syncLaunchpadGeneratingState_();
   }
 
@@ -211,10 +209,11 @@ export class AiTaskboxElement extends CrLitElement {
       window.clearInterval(this.updateTimerId_);
       this.updateTimerId_ = null;
     }
-    this.listenerIds_.forEach(
-        id => browserProxyFactory.getInstance().callbackRouter.removeListener(
-            id));
-    this.listenerIds_ = [];
+    if (this.listenerIds_.length > 0) {
+      const {callbackRouter} = browserProxyFactory.getInstance();
+      this.listenerIds_.forEach(id => callbackRouter.removeListener(id));
+      this.listenerIds_ = [];
+    }
   }
 
   protected onFeedbackModeToggleChange_(e: CustomEvent<boolean>) {
@@ -254,19 +253,13 @@ export class AiTaskboxElement extends CrLitElement {
     this.launchpadGenerationStateEpoch_++;
     this.syncLaunchpadGeneratingState_();
     try {
-      const {tasks} =
+      const {success} =
           await browserProxyFactory.getInstance().handler.generateTasks();
       if (!this.isConnected || generateEpoch !== this.launchpadGenerateEpoch_) {
         return;
       }
       if (this.shouldApplyGenerateTasksReply_()) {
-        this.remoteLaunchpadHasError_ = tasks === null;
-        if (tasks !== null) {
-          this.launchpadLoadEpoch_++;
-          this.updateTasks_(tasks);
-          this.hasGeneratedGmail_ = true;
-          this.lastGmailGenerationTime_ = new Date();
-        }
+        this.remoteLaunchpadHasError_ = !success;
       }
     } catch (e) {
       if (!this.isConnected || generateEpoch !== this.launchpadGenerateEpoch_) {

@@ -143,8 +143,7 @@ void RasterDecoderTestBase::InitDecoder(const InitState& init) {
   }
 
   shared_context_state_ = base::MakeRefCounted<SharedContextState>(
-      new gl::GLShareGroup(), surface_, context_,
-      feature_info()->workarounds().use_virtualized_gl_contexts,
+      context_, feature_info()->workarounds().use_virtualized_gl_contexts,
       base::DoNothing(), GpuPreferences().gr_context_type);
   shared_context_state_->disable_check_reset_status_throttling_for_test_ = true;
   shared_context_state_->InitializeGLWithFeatureInfo(feature_info_);
@@ -206,9 +205,6 @@ void RasterDecoderTestBase::TearDown() {
 }
 
 GLint RasterDecoderTestBase::GetGLError() {
-  EXPECT_CALL(*gl_, GetError())
-      .WillOnce(Return(GL_NO_ERROR))
-      .RetiresOnSaturation();
   cmds::GetError cmd;
   cmd.Init(shared_memory_id_, shared_memory_offset_);
   EXPECT_EQ(error::kNoError, ExecuteCmd(cmd));

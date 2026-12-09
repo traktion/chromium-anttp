@@ -4,6 +4,8 @@
 
 #include "chrome/browser/contextual_cueing/features.h"
 
+#include "base/time/time.h"
+
 namespace contextual_cueing {
 
 BASE_FEATURE(kContextualCueingV2, base::FEATURE_DISABLED_BY_DEFAULT);
@@ -20,7 +22,7 @@ const base::FeatureParam<double> kEduClassifierThreshold(
 const base::FeatureParam<double> kShoppingClassifierThreshold(
     &kContextualCueingV2,
     "ContextualCueingV2ShoppingClassifierThreshold",
-    0.5);
+    0.9);
 
 const base::FeatureParam<bool> kDiscardShoppingPdfs(
     &kContextualCueingV2,
@@ -55,7 +57,7 @@ const base::FeatureParam<int> kMinPageCountBetweenNudges(
 const base::FeatureParam<base::TimeDelta> kMinTimeBetweenNudges(
     &kContextualCueingV2,
     "ContextualCueingV2MinTimeBetweenNudges",
-    base::Minutes(10));
+    base::Hours(8));
 
 // Cap number of cues shown to a user to be at most `kCueCapCount` in
 // `kCueCapTime` duration.
@@ -93,10 +95,15 @@ const base::FeatureParam<double> kDismissBackoffMultiplierBase(
     "ContextualCueingV2DismissBackoffMultiplierBase",
     2.0);
 
+const base::FeatureParam<base::TimeDelta> kMaxDismissBackoffTime(
+    &kContextualCueingV2,
+    "ContextualCueingV2MaxDismissBackoffTime",
+    base::Days(32));
+
 const base::FeatureParam<base::TimeDelta> kClickBackoffTime(
     &kContextualCueingV2,
     "ContextualCueingV2ClickBackoffTime",
-    base::Hours(1));
+    base::Hours(4));
 
 const base::FeatureParam<bool> kUsePrivateAi(&kContextualCueingV2,
                                              "ContextualCueingV2UsePrivateAi",
@@ -156,7 +163,7 @@ const base::FeatureParam<bool> kShouldShowCueInSplitView(
 const base::FeatureParam<bool> kEnablePrivateInsightsLogging(
     &kContextualCueingV2,
     "ContextualCueingV2EnablePrivateInsightsLogging",
-    false);
+    true);
 
 const base::FeatureParam<base::TimeDelta> kAnchoredMessageTimeout(
     &kContextualCueingV2,

@@ -101,6 +101,7 @@
 #import "ios/chrome/browser/save_to_photos/ui_bundled/save_to_photos_coordinator.h"
 #import "ios/chrome/browser/saved_tab_groups/model/tab_group_service.h"
 #import "ios/chrome/browser/saved_tab_groups/model/tab_group_service_factory.h"
+#import "ios/chrome/browser/saved_tab_groups/ui/last_tab_in_shared_group_alerts.h"
 #import "ios/chrome/browser/search_engine_choice/coordinator/search_engine_choice_coordinator.h"
 #import "ios/chrome/browser/send_tab_to_self/coordinator/send_tab_to_self_coordinator.h"
 #import "ios/chrome/browser/send_tab_to_self/coordinator/send_tab_to_self_coordinator_delegate.h"
@@ -120,6 +121,7 @@
 #import "ios/chrome/browser/shared/public/commands/activity_service_commands.h"
 #import "ios/chrome/browser/shared/public/commands/activity_service_share_url_command.h"
 #import "ios/chrome/browser/shared/public/commands/actor_overlay_commands.h"
+#import "ios/chrome/browser/shared/public/commands/actuation_form_suggestions_commands.h"
 #import "ios/chrome/browser/shared/public/commands/add_contacts_commands.h"
 #import "ios/chrome/browser/shared/public/commands/autofill_commands.h"
 #import "ios/chrome/browser/shared/public/commands/browser_coordinator_commands.h"
@@ -196,8 +198,6 @@
 #import "ios/chrome/browser/synced_set_up/coordinator/synced_set_up_coordinator_delegate.h"
 #import "ios/chrome/browser/synced_set_up/public/synced_set_up_utils.h"
 #import "ios/chrome/browser/tab_picker/coordinator/tab_picker_coordinator.h"
-#import "ios/chrome/browser/tab_switcher/ui_bundled/tab_group_action_type.h"
-#import "ios/chrome/browser/tab_switcher/ui_bundled/tab_group_confirmation_coordinator.h"
 #import "ios/chrome/browser/unit_conversion/ui_bundled/unit_conversion_coordinator.h"
 #import "ios/chrome/browser/web/model/choose_file/choose_file_tab_helper.h"
 #import "ios/chrome/browser/webauthn/coordinator/passkey_embedded_reauth_coordinator.h"
@@ -226,6 +226,7 @@ const char kOpenDownloadsPerProfileTypeHistogram[] =
 
 @interface BrowserModalHost () <ActivityServiceCommands,
                                 ActorOverlayCommands,
+                                ActuationFormSuggestionsCommands,
                                 AddContactsCommands,
                                 AutofillAddCreditCardCoordinatorDelegate,
                                 AutofillCommands,
@@ -329,7 +330,7 @@ const char kOpenDownloadsPerProfileTypeHistogram[] =
   API_AVAILABLE(ios(18.4))
   FileUploadPanelCoordinator* _fileUploadPanelCoordinator;
   GoogleOneCoordinator* _googleOneCoordinator;
-  TabGroupConfirmationCoordinator* _lastTabClosingAlert;
+  __weak UIAlertController* _lastTabClosingAlert;
   LevelUpCoordinator* _levelUpCoordinator;
   MiniMapCoordinator* _miniMapCoordinator;
   NonModalSignInPromoCoordinator* _nonModalSignInPromoCoordinator;
@@ -440,8 +441,7 @@ const char kOpenDownloadsPerProfileTypeHistogram[] =
     [self hideFileUploadPanel];
   }
   [self hideGoogleOne];
-  [_lastTabClosingAlert stop];
-  _lastTabClosingAlert = nil;
+  [self dismissLastTabClosingAlert];
   [self dismissLevelUp];
   [self stopPassKitCoordinator];
   [self dismissPasskeyCreation];
@@ -757,6 +757,7 @@ const char kOpenDownloadsPerProfileTypeHistogram[] =
   NSArray<Protocol*>* protocols = @[
     @protocol(ActivityServiceCommands),
     @protocol(ActorOverlayCommands),
+    @protocol(ActuationFormSuggestionsCommands),
     @protocol(AddContactsCommands),
     @protocol(AutofillCommands),
     @protocol(CobaltCommands),
@@ -924,6 +925,31 @@ const char kOpenDownloadsPerProfileTypeHistogram[] =
 
 - (void)showActorInteractionLimitedSnackbar {
   [_actorOverlayCoordinator showInteractionLimitedSnackbar];
+}
+
+#pragma mark - ActuationFormSuggestionsCommands
+
+- (void)
+    presentCredentialBottomSheetWithSuggestions:
+        (NSArray<FormSuggestion*>*)suggestions
+                                    activeIndex:(NSInteger)activeIndex
+                                     completion:
+                                         (ActuationSuggestionSelectionCompletion)
+                                             completion {
+  CHECK(completion);
+  [self dismissCredentialBottomSheet];
+  _credentialSuggestionBottomSheetCoordinator =
+      [[CredentialSuggestionBottomSheetCoordinator alloc]
+          initWithBaseViewController:_baseViewController
+                             browser:_browser
+                         suggestions:suggestions
+                         activeIndex:activeIndex
+                          completion:completion];
+  [_credentialSuggestionBottomSheetCoordinator start];
+}
+
+- (void)dismissActuationFormSuggestions {
+  [self dismissCredentialBottomSheet];
 }
 
 #pragma mark - AddContactsCommands
@@ -1576,19 +1602,22 @@ const char kOpenDownloadsPerProfileTypeHistogram[] =
   if (!tab_helper || !tab_helper->IsChoosingFiles()) {
     return;
   }
-  if (!(base::FeatureList::IsEnabled(kIOSChooseFromDriveSignedOut) ||
-        AuthenticationServiceFactory::GetForProfile(_browser->GetProfile())
-            ->HasPrimaryIdentity())) {
-    // Drive can be accessed if either:
-    //   - The user has a primary identity, or
-    //   - The kIOSChooseFromDriveSignedOut flag is enabled.
-    // Since neither of these are true, the file picker is not presented.
-    tab_helper->SetIsPresentingFilePicker(false);
-    return;
-  }
   // The user should not have been offered to use the drive if they are in
   // incognito.
   CHECK_EQ(_browser->type(), Browser::Type::kRegular);
+  AuthenticationService* authenticationService =
+      AuthenticationServiceFactory::GetForProfile(_browser->GetProfile());
+  // Drive can be accessed if sign-in is enabled and either the user has a
+  // primary identity or `kIOSChooseFromDriveSignedOut` is enabled.
+  const bool signedIn = authenticationService->HasPrimaryIdentity();
+  const bool signedOutEnabled =
+      base::FeatureList::IsEnabled(kIOSChooseFromDriveSignedOut);
+  const bool canAccessDrive =
+      authenticationService->SigninEnabled() && (signedIn || signedOutEnabled);
+  if (!canAccessDrive) {
+    tab_helper->SetIsPresentingFilePicker(false);
+    return;
+  }
   _driveFilePickerCoordinator = [[RootDriveFilePickerCoordinator alloc]
       initWithBaseViewController:_baseViewController
                          browser:_browser
@@ -1615,16 +1644,23 @@ const char kOpenDownloadsPerProfileTypeHistogram[] =
                         maxAttachmentCount:(NSUInteger)maxAttachmentCount
                          snackbarPresenter:
                              (ComposeboxSnackbarPresenter*)snackbarPresenter {
-  // In the context of the compose box the user should not have been offered to
-  // use the drive if they are not signed-in.
-  CHECK(AuthenticationServiceFactory::GetForProfile(_browser->GetProfile())
-            ->HasPrimaryIdentity());
   // The user should not have been offered to use the drive if they are in
   // incognito.
   CHECK_EQ(_browser->type(), Browser::Type::kRegular);
+  AuthenticationService* authenticationService =
+      AuthenticationServiceFactory::GetForProfile(_browser->GetProfile());
+  // In the context of the compose box the user should not have been offered to
+  // use the drive if they are not signed-in.
+  CHECK(authenticationService->HasPrimaryIdentity());
 
   // If there is a coordinator, stop it before showing it again.
   [self hideDriveFilePicker];
+  // Sign-in can be disabled by policy/settings before the asynchronous sign-out
+  // completes while UI is presented, so `HasPrimaryIdentity()` may still be
+  // true even though `SigninEnabled()` is already false.
+  if (!authenticationService->SigninEnabled()) {
+    return;
+  }
   web::WebState* activeWebState = self.activeWebState;
   if (!activeWebState || activeWebState->IsBeingDestroyed()) {
     return;
@@ -1877,33 +1913,25 @@ const char kOpenDownloadsPerProfileTypeHistogram[] =
 
 - (void)presentMiniMapWithIPHForText:(NSString*)text {
   [_miniMapCoordinator stop];
-  // TODO(crbug.com/544607135): Do the check inside the coordinator.
-  MiniMapMode mode = base::FeatureList::IsEnabled(kIOSMiniMapLinkifiedAddress)
-                         ? MiniMapMode::kMapNativePreviewURL
-                         : MiniMapMode::kMap;
   _miniMapCoordinator =
       [[MiniMapCoordinator alloc] initWithBaseViewController:_baseViewController
                                                      browser:_browser
                                                         text:text
                                                          URL:nil
                                                      withIPH:YES
-                                                        mode:mode];
+                                                        mode:MiniMapMode::kMap];
   [_miniMapCoordinator start];
 }
 
 - (void)presentMiniMapForText:(NSString*)text {
   [_miniMapCoordinator stop];
-  // TODO(crbug.com/544607135): Do the check inside the coordinator.
-  MiniMapMode mode = base::FeatureList::IsEnabled(kIOSMiniMapLinkifiedAddress)
-                         ? MiniMapMode::kMapNativePreviewURL
-                         : MiniMapMode::kMap;
   _miniMapCoordinator =
       [[MiniMapCoordinator alloc] initWithBaseViewController:_baseViewController
                                                      browser:_browser
                                                         text:text
                                                          URL:nil
                                                      withIPH:NO
-                                                        mode:mode];
+                                                        mode:MiniMapMode::kMap];
   [_miniMapCoordinator start];
 }
 
@@ -1921,13 +1949,13 @@ const char kOpenDownloadsPerProfileTypeHistogram[] =
 
 - (void)presentMiniMapNativePreviewForURL:(NSURL*)URL {
   [_miniMapCoordinator stop];
-  _miniMapCoordinator = [[MiniMapCoordinator alloc]
-      initWithBaseViewController:_baseViewController
-                         browser:_browser
-                            text:nil
-                             URL:URL
-                         withIPH:NO
-                            mode:MiniMapMode::kMapNativePreviewURL];
+  _miniMapCoordinator =
+      [[MiniMapCoordinator alloc] initWithBaseViewController:_baseViewController
+                                                     browser:_browser
+                                                        text:nil
+                                                         URL:URL
+                                                     withIPH:NO
+                                                        mode:MiniMapMode::kMap];
   [_miniMapCoordinator start];
 }
 
@@ -2071,13 +2099,15 @@ const char kOpenDownloadsPerProfileTypeHistogram[] =
 #pragma mark - PasswordProtectionCommands
 
 - (void)showPasswordProtectionWarning:(NSString*)warningText
+                    changePasswordURL:(const GURL&)changePasswordURL
                            completion:(void (^)(safe_browsing::WarningAction))
                                           completion {
   [self dismissPasswordProtectionWarning];
   _passwordProtectionCoordinator = [[PasswordProtectionCoordinator alloc]
       initWithBaseViewController:_baseViewController
                          browser:_browser
-                     warningText:warningText];
+                     warningText:warningText
+               changePasswordURL:changePasswordURL];
   [_passwordProtectionCoordinator startWithCompletion:completion];
 }
 
@@ -2622,54 +2652,57 @@ const char kOpenDownloadsPerProfileTypeHistogram[] =
   UIViewController* viewController = command.baseViewController
                                          ? command.baseViewController
                                          : _baseViewController;
-  UIView* sourceView =
-      command.sourceView ? command.sourceView : _baseViewController.view;
 
-  _lastTabClosingAlert = [[TabGroupConfirmationCoordinator alloc]
-      initWithBaseViewController:viewController
-                         browser:_browser
-                      actionType:command.actionType
-                      sourceView:sourceView];
-
-  // TODO(crbug.com/545566706): This should be done in
-  // TabGroupConfirmationCoordinator if possible.
+  [self dismissLastTabClosingAlert];
   __weak BrowserModalHost* weakSelf = self;
-  _lastTabClosingAlert.primaryAction = ^{
-    [weakSelf runLeaveOrDeleteCompletion:command.group
-                          viewController:viewController];
+  ProceduralBlock keepGroup = ^{
+    [weakSelf runKeepGroup:command.group lastTabID:command.tabID];
   };
-  if (command.actionType == TabGroupActionType::kCloseLastTabUnknownRole) {
-    // If the user's member role is unknown (i.e. sync not complete yet),
-    // cannot show option to leave/keep group when attempting to close last
-    // tab. Instead, close last tab and replace with new tab after an error
-    // alert is shown.
-    _lastTabClosingAlert.primaryAction = ^{
-      [weakSelf runKeepGroup:command.group lastTabID:command.tabID];
-    };
-  }
-  _lastTabClosingAlert.secondaryAction = ^{
-    if (command.closing) {
-      [weakSelf runKeepGroup:command.group lastTabID:command.tabID];
+  UIAlertController* alert;
+  switch (command.userRole) {
+    case SharedTabGroupLastTabUserRole::kUnknown:
+      // The user's role is not known yet (i.e. sync is not complete), so
+      // leaving or deleting the group cannot be offered. Instead, the last tab
+      // is replaced with a new tab once the error alert is acknowledged.
+      alert = CreateSharedTabGroupUnknownRoleAlert(keepGroup);
+      break;
+    case SharedTabGroupLastTabUserRole::kOwner:
+    case SharedTabGroupLastTabUserRole::kMember: {
+      ProceduralBlock leaveOrDeleteGroup = ^{
+        [weakSelf runLeaveOrDeleteCompletion:command.group
+                              viewController:viewController];
+      };
+      // When the last tab is moved instead of closed, the group already
+      // received a replacement NTP, so there is no tab to replace.
+      ProceduralBlock maybeKeepGroup =
+          command.closing ? keepGroup : ProceduralBlock(nil);
+      alert = CreateLastTabInSharedGroupAlert(
+          command.userRole == SharedTabGroupLastTabUserRole::kOwner,
+          command.groupTitle, command.sourceView, command.canCancel,
+          leaveOrDeleteGroup, maybeKeepGroup);
+      break;
     }
-  };
-
-  _lastTabClosingAlert.tabGroupName = command.groupTitle;
-  _lastTabClosingAlert.showAsAlert = command.displayAsAlert;
-  _lastTabClosingAlert.canCancel = command.canCancel;
-  [_lastTabClosingAlert start];
+  }
+  _lastTabClosingAlert = alert;
+  [viewController presentViewController:alert animated:YES completion:nil];
 }
 
 #pragma mark - SharedTabGroupLastTabAlertCommands helpers
 
+// Dismisses `_lastTabClosingAlert`, without running any of its actions.
+- (void)dismissLastTabClosingAlert {
+  [_lastTabClosingAlert.presentingViewController
+      dismissViewControllerAnimated:NO
+                         completion:nil];
+  _lastTabClosingAlert = nil;
+}
+
 // Starts the `CollaborationService` leave-or-delete flow for `group`,
 // confirming it right away as the user already confirmed through the alert.
 // No-op if `group` was deleted while the alert was presented (`nullptr`).
-// TODO(crbug.com/545566706): This should be done in
-// TabGroupConfirmationCoordinator if possible.
 - (void)runLeaveOrDeleteCompletion:(const TabGroup*)group
                     viewController:(UIViewController*)viewController {
   if (!group) {
-    _lastTabClosingAlert = nil;
     return;
   }
 
@@ -2705,17 +2738,13 @@ const char kOpenDownloadsPerProfileTypeHistogram[] =
       collaboration::CollaborationServiceLeaveOrDeleteEntryPoint::kUnknown;
   collaborationService->StartLeaveOrDeleteFlow(
       std::move(delegate), group->tab_group_id(), entryPoint);
-  _lastTabClosingAlert = nil;
 }
 
 // Replaces the last tab with a New Tab Page (NTP). No-op if `group` was
 // deleted (`nullptr`), or is not part of this browser's `WebStateList`.
-// TODO(crbug.com/545566706): This should be done in
-// TabGroupConfirmationCoordinator if possible.
 - (void)runKeepGroup:(const TabGroup*)group lastTabID:(web::WebStateID)tabID {
   WebStateList* webStateList = _browser->GetWebStateList();
   if (!group || !webStateList->ContainsGroup(group)) {
-    _lastTabClosingAlert = nil;
     return;
   }
 
@@ -2736,7 +2765,6 @@ const char kOpenDownloadsPerProfileTypeHistogram[] =
     webStateList->CloseWebStateAt(index,
                                   WebStateList::ClosingReason::kUserAction);
   }
-  _lastTabClosingAlert = nil;
 }
 
 #pragma mark - SyncPresenterCommands

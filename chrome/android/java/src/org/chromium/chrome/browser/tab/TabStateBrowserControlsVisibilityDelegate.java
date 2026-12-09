@@ -11,13 +11,13 @@ import android.os.Handler;
 import android.os.Message;
 import android.util.ArraySet;
 
-import androidx.annotation.IntDef;
 import androidx.annotation.VisibleForTesting;
 
 import org.chromium.base.DeviceInfo;
-import org.chromium.base.Log;
 import org.chromium.base.MathUtils;
 import org.chromium.base.ResettersForTesting;
+import org.chromium.base.UserData;
+import org.chromium.base.UserDataHost;
 import org.chromium.base.metrics.RecordHistogram;
 import org.chromium.build.annotations.NullMarked;
 import org.chromium.build.annotations.Nullable;
@@ -42,19 +42,22 @@ import org.chromium.ui.base.WindowAndroid;
 import org.chromium.url.GURL;
 import org.chromium.url.Origin;
 
-import java.lang.annotation.Retention;
-import java.lang.annotation.RetentionPolicy;
 import java.util.Set;
 
 /**
  * Determines the desired visibility of the browser controls based on the current state of a given
  * tab.
+ *
+ * <p>Scoped to a single instance per {@link Tab} via {@link UserData} ({@link #from(Tab)}).
+ * Delegate factories should compose this delegate rather than subclassing it so tab-scoped state is
+ * preserved across reparenting.
  */
 @NullMarked
-public class TabStateBrowserControlsVisibilityDelegate extends BrowserControlsVisibilityDelegate
-        implements ImeEventObserver {
-    private static final String TAG = "BrowserControls";
-    protected static final int MSG_ID_ENABLE_FULLSCREEN_AFTER_LOAD = 1;
+public final class TabStateBrowserControlsVisibilityDelegate
+        extends BrowserControlsVisibilityDelegate implements ImeEventObserver, UserData {
+    private static final Class<TabStateBrowserControlsVisibilityDelegate> USER_DATA_KEY =
+            TabStateBrowserControlsVisibilityDelegate.class;
+    private static final int MSG_ID_ENABLE_FULLSCREEN_AFTER_LOAD = 1;
     private static final int MSG_ID_SHOW_CONTROLS_ON_SLOW_LOAD = 2;
 
     /** The maximum amount of time to wait for a page to load before entering fullscreen. */
@@ -62,36 +65,10 @@ public class TabStateBrowserControlsVisibilityDelegate extends BrowserControlsVi
 
     private static final long SECURITY_MIN_LOCKOUT_DURATION_MS = 1000;
 
-    // These values are persisted to logs. Entries should not be renumbered and
-    // numeric values should never be reused.
-    @IntDef({
-        LockReason.CHROME_URL,
-        LockReason.TAB_CONTENT_DANGEROUS,
-        LockReason.EDITABLE_NODE_FOCUS,
-        LockReason.TAB_ERROR,
-        LockReason.TAB_HIDDEN,
-        LockReason.FULLSCREEN_LOADING,
-        LockReason.A11Y_ENABLED,
-        LockReason.FULLSCREEN_DISABLED,
-        LockReason.NUM_TOTAL
-    })
-    @Retention(RetentionPolicy.SOURCE)
-    @interface LockReason {
-        int CHROME_URL = 0;
-        int TAB_CONTENT_DANGEROUS = 1;
-        int EDITABLE_NODE_FOCUS = 2;
-        int TAB_ERROR = 3;
-        int TAB_HIDDEN = 4;
-        int FULLSCREEN_LOADING = 5;
-        int A11Y_ENABLED = 6;
-        int FULLSCREEN_DISABLED = 7;
-
-        int NUM_TOTAL = 8;
-    }
-
     private static boolean sDisableLoadingCheck;
 
-    protected final TabImpl mTab;
+    private final Tab mTab;
+    private final TabObserver mTabObserver;
     private @Nullable WebContents mWebContents;
 
     private boolean mIsFullscreenWaitingForLoad;
@@ -122,13 +99,25 @@ public class TabStateBrowserControlsVisibilityDelegate extends BrowserControlsVi
             };
 
     /**
-     * Basic constructor.
-     *
-     * @param tab The associated {@link Tab}.
+     * Returns the {@link TabStateBrowserControlsVisibilityDelegate} for {@code tab}, creating and
+     * attaching one to its {@link UserDataHost} if not already present.
      */
-    public TabStateBrowserControlsVisibilityDelegate(Tab tab) {
-        mTab = (TabImpl) tab;
-        mTab.addObserver(
+    public static TabStateBrowserControlsVisibilityDelegate from(Tab tab) {
+        assert !tab.isDestroyed();
+        UserDataHost host = tab.getUserDataHost();
+        TabStateBrowserControlsVisibilityDelegate delegate = host.getUserData(USER_DATA_KEY);
+        if (delegate == null) {
+            delegate =
+                    host.setUserData(
+                            USER_DATA_KEY, new TabStateBrowserControlsVisibilityDelegate(tab));
+        }
+        return delegate;
+    }
+
+    /** Use {@link #from(Tab)} to retrieve or create the delegate for a {@link Tab}. */
+    private TabStateBrowserControlsVisibilityDelegate(Tab tab) {
+        mTab = tab;
+        mTabObserver =
                 new TabObserver() {
                     @Override
                     public void onContentChanged(Tab tab) {
@@ -231,16 +220,32 @@ public class TabStateBrowserControlsVisibilityDelegate extends BrowserControlsVi
 
                     @Override
                     public void onDestroyed(Tab tab) {
-                        // Remove pending handler actions to prevent memory leaks.
-                        mHandler.removeCallbacksAndMessages(null);
+                        destroy();
                     }
-                });
+                };
+        mTab.addObserver(mTabObserver);
         onWebContentsUpdated(mTab.getWebContents());
         updateVisibilityConstraints();
     }
 
+    @Override
+    public void destroy() {
+        mHandler.removeCallbacksAndMessages(null);
+        mTab.removeObserver(mTabObserver);
+        detachImeObserver();
+        mWebContents = null;
+    }
+
+    private void detachImeObserver() {
+        if (mWebContents != null && !mWebContents.isDestroyed()) {
+            ImeAdapter adapter = ImeAdapter.fromWebContents(mWebContents);
+            if (adapter != null) adapter.removeEventObserver(this);
+        }
+    }
+
     private void onWebContentsUpdated(@Nullable WebContents contents) {
         if (mWebContents == contents) return;
+        detachImeObserver();
         mWebContents = contents;
         lockKeptHiddenNavigations();
 
@@ -262,51 +267,28 @@ public class TabStateBrowserControlsVisibilityDelegate extends BrowserControlsVi
      * Based on the current tab and {@link WebContents} state, returns whether the browser controls
      * can be hidden or must stay locked visible.
      *
-     * @param recordMetrics Whether to record {@code Android.BrowserControls.LockedByTabState} and
-     *     debug flags.
+     * @param recordMetrics Whether to record {@code Android.BrowserControls.LockedByTabState}.
      */
     private boolean enableHidingBrowserControlsDueToLockState(boolean recordMetrics) {
         WebContents webContents = mTab.getWebContents();
         if (webContents == null || webContents.isDestroyed()) return false;
 
-        int flags = 0;
-        if (UrlUtilities.isChromeScheme(mTab.getUrl())) {
-            flags |= (1 << (int) LockReason.CHROME_URL);
-        }
-        if (SecurityStateModel.isContentDangerous(webContents)) {
-            flags |= (1 << (int) LockReason.TAB_CONTENT_DANGEROUS);
-        }
-        if (mIsFocusedNodeEditable) {
-            flags |= (1 << (int) LockReason.EDITABLE_NODE_FOCUS);
-        }
-        if (mTab.isShowingErrorPage() || mTab.isRendererUnresponsive()) {
-            flags |= (1 << (int) LockReason.TAB_ERROR);
-        }
-        if (mTab.isHidden()) {
-            flags |= (1 << (int) LockReason.TAB_HIDDEN);
-        }
-        if (mIsFullscreenWaitingForLoad) {
-            flags |= (1 << (int) LockReason.FULLSCREEN_LOADING);
-        }
-        // TODO(tedchoc): AccessibilityUtil and DeviceClassManager checks do not belong in Tab
-        //                logic.  They should be moved to application level checks.
-        if (ChromeAccessibilityUtil.get().isAccessibilityEnabled()) {
-            flags |= (1 << (int) LockReason.A11Y_ENABLED);
-        }
-        if (!DeviceClassManager.enableFullscreen()) {
-            flags |= (1 << (int) LockReason.FULLSCREEN_DISABLED);
-        }
+        boolean enableHidingBrowserControls =
+                !UrlUtilities.isChromeScheme(mTab.getUrl())
+                        && !SecurityStateModel.isContentDangerous(webContents)
+                        && !mIsFocusedNodeEditable
+                        && !mTab.isShowingErrorPage()
+                        && !mTab.isRendererUnresponsive()
+                        && !mTab.isHidden()
+                        && !mIsFullscreenWaitingForLoad
+                        // TODO(tedchoc): AccessibilityUtil and DeviceClassManager checks do not
+                        // belong in Tab logic. They should be moved to application level checks.
+                        && !ChromeAccessibilityUtil.get().isAccessibilityEnabled()
+                        && DeviceClassManager.enableFullscreen();
 
-        boolean enableHidingBrowserControls = flags == 0;
         if (recordMetrics) {
             RecordHistogram.recordBooleanHistogram(
                     "Android.BrowserControls.LockedByTabState", !enableHidingBrowserControls);
-
-            if (ChromeFeatureList.sBrowserControlsDebugging.isEnabled()) {
-                Log.i(
-                        TAG,
-                        "Browser controls hiding reason flags: " + Integer.toBinaryString(flags));
-            }
         }
         return enableHidingBrowserControls;
     }
@@ -333,9 +315,11 @@ public class TabStateBrowserControlsVisibilityDelegate extends BrowserControlsVi
      */
     private boolean shouldKeepControlsHiddenOnStart(
             NavigationHandle navigation, int fallbackShowAfterMs) {
-        return fallbackShowAfterMs > 0
-                && canKeepOmniboxHiddenInTab()
-                && isToolbarScrolledOffScreen()
+        if (fallbackShowAfterMs <= 0) return false;
+        BrowserControlsStateProvider provider = getBrowserControlsStateProvider();
+        return provider != null
+                && canKeepOmniboxHiddenInTab(mTab, provider)
+                && BrowserControlsUtils.isTopToolbarScrolledOffScreen(provider)
                 && canHideBrowserControls()
                 && isSameOriginHttpOrHttpsNavigation(navigation)
                 && isEligibleNavigationType(navigation);
@@ -368,6 +352,31 @@ public class TabStateBrowserControlsVisibilityDelegate extends BrowserControlsVi
         return isInitiatedBySameOrigin(navigation);
     }
 
+    /**
+     * Returns whether the Omnibox can stay hidden across navigations in {@code tab}.
+     *
+     * <p>Shared with {@link org.chromium.chrome.browser.SwipeRefreshHandler} so two-step
+     * pull-to-refresh suppression stays in sync with the cohort of tabs where the Omnibox can stay
+     * hidden across same-origin navigations.
+     *
+     * @param tab The tab to evaluate.
+     * @param provider The active {@link BrowserControlsStateProvider} for {@code tab}.
+     */
+    public static boolean canKeepOmniboxHiddenInTab(
+            Tab tab, BrowserControlsStateProvider provider) {
+        // A hidden tab reads the controls offset of the foreground tab, and a detached tab retains
+        // its previous WindowAndroid without setting isHidden(). Keep the load lock for both.
+        if (!tab.isTabInBrowser() || tab.isHidden() || tab.isDetachedFromActivity()) {
+            return false;
+        }
+        if (DeviceInfo.isAutomotive() || DeviceInfo.isTV() || DeviceInfo.isXr()) {
+            return false;
+        }
+        // Only the top toolbar stays hidden across same-origin navigations; a bottom toolbar keeps
+        // the load lock.
+        return provider.getControlsPosition() == ControlsPosition.TOP;
+    }
+
     /** Returns whether the initiator origin of a navigation is the origin of its URL. */
     private static boolean isInitiatedBySameOrigin(NavigationHandle navigation) {
         Origin initiator = navigation.getInitiatorOrigin();
@@ -384,32 +393,6 @@ public class TabStateBrowserControlsVisibilityDelegate extends BrowserControlsVi
         return UrlUtilities.isHttpOrHttps(targetUrl)
                 && UrlUtilities.isHttpOrHttps(currentUrl)
                 && targetUrl.getOrigin().equals(currentUrl.getOrigin());
-    }
-
-    /** Returns whether the Omnibox can stay hidden across navigations in this tab. */
-    private boolean canKeepOmniboxHiddenInTab() {
-        // A hidden tab reads the controls offset of the foreground tab, and a detached tab retains
-        // its previous WindowAndroid without setting isHidden(). Keep the load lock for both.
-        if (!mTab.isTabInBrowser() || mTab.isHidden() || mTab.isDetachedFromActivity()) {
-            return false;
-        }
-        if (DeviceInfo.isAutomotive() || DeviceInfo.isTV() || DeviceInfo.isXr()) {
-            return false;
-        }
-        BrowserControlsStateProvider provider = getBrowserControlsStateProvider();
-        // Keeping the Omnibox hidden across navigations covers only the top toolbar. With a bottom
-        // toolbar, navigations keep the load lock.
-        return provider != null && provider.getControlsPosition() == ControlsPosition.TOP;
-    }
-
-    /**
-     * Returns whether the toolbar and the layers that scroll with it are scrolled off screen. A
-     * non-scrollable strip above them (for example the edge-to-edge top scalp) can still be
-     * visible.
-     */
-    private boolean isToolbarScrolledOffScreen() {
-        BrowserControlsStateProvider provider = getBrowserControlsStateProvider();
-        return provider != null && BrowserControlsUtils.isTopToolbarScrolledOffScreen(provider);
     }
 
     private @Nullable BrowserControlsStateProvider getBrowserControlsStateProvider() {
@@ -464,10 +447,11 @@ public class TabStateBrowserControlsVisibilityDelegate extends BrowserControlsVi
     private boolean canKeepControlsHiddenOnCommit(NavigationHandle navigation) {
         // Re-check tab and window eligibility in case the tab moved windows or changed controls
         // position while the navigation was in flight.
-        if (!canKeepOmniboxHiddenInTab()) return false;
+        BrowserControlsStateProvider provider = getBrowserControlsStateProvider();
+        if (provider == null || !canKeepOmniboxHiddenInTab(mTab, provider)) return false;
         // If the user scrolled to partially reveal the controls mid-load, finish showing and lock
         // them rather than leaving them partially visible on the new document.
-        if (!isToolbarScrolledOffScreen()) return false;
+        if (!BrowserControlsUtils.isTopToolbarScrolledOffScreen(provider)) return false;
         // Error pages must always display the Omnibox even when NavigationHandle#isSameOrigin() is
         // true.
         if (navigation.isErrorPage()) return false;
@@ -478,14 +462,17 @@ public class TabStateBrowserControlsVisibilityDelegate extends BrowserControlsVi
     }
 
     /** Returns the constraints that determine the visibility of the browser controls. */
-    protected @BrowserControlsState int calculateVisibilityConstraints() {
+    @VisibleForTesting
+    @BrowserControlsState
+    int calculateVisibilityConstraints() {
         return enableHidingBrowserControls()
                 ? BrowserControlsState.BOTH
                 : BrowserControlsState.SHOWN;
     }
 
     /** Updates the browser controls visibility constraints based on the current configuration. */
-    protected void updateVisibilityConstraints() {
+    @VisibleForTesting
+    void updateVisibilityConstraints() {
         set(calculateVisibilityConstraints());
     }
 

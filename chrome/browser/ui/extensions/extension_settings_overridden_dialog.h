@@ -9,6 +9,7 @@
 #include <optional>
 #include <string>
 
+#include "base/auto_reset.h"
 #include "base/functional/callback.h"
 #include "base/memory/raw_ptr_exclusion.h"
 #include "base/memory/raw_ref.h"
@@ -86,6 +87,10 @@ class ExtensionSettingsOverriddenDialog
 
   static void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry);
 
+  // Records the enforcement start timestamp on profile startup when the
+  // unconditional dialog feature is enabled, or clears it when disabled.
+  static void InitializeSimpleOverrideConfirmationTimestamp(Profile& profile);
+
   // Returns true if the extension with the given `id` has already been
   // acknowledged.
   static bool HasAcknowledgedExtension(
@@ -128,6 +133,11 @@ class ExtensionSettingsOverriddenDialog
       "Closed without user action";
 
  private:
+  // Returns true when the explicit-choice feature is enabled and the dialog
+  // parameters contain the information required for an explicit choice dialog
+  // (not all dialogs utilize the explicit choice UI).
+  bool UsesExplicitChoiceUi() const;
+
   // Disables the extension that controls the setting.
   void DisableControllingExtension();
 
@@ -135,12 +145,17 @@ class ExtensionSettingsOverriddenDialog
   // prompting.
   void AcknowledgeControllingExtension();
 
+  // Configuration, display content, and metrics metadata for the dialog.
   const Params params_;
 
   // The profile associated with the controller.
   const raw_ref<Profile> profile_;
 
   DialogResultCallback dialog_result_callback_;
+
+  // Holds the process-wide active-dialog lock while an explicit-choice dialog
+  // is open.
+  std::optional<base::AutoReset<bool>> active_dialog_reset_;
 
   // Time the dialog was shown.
   base::TimeTicks show_time_;

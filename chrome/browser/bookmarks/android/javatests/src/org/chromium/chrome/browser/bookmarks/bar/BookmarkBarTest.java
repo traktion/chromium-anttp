@@ -68,6 +68,7 @@ import org.chromium.base.test.params.ParameterizedRunner;
 import org.chromium.base.test.util.Batch;
 import org.chromium.base.test.util.Criteria;
 import org.chromium.base.test.util.CriteriaHelper;
+import org.chromium.base.test.util.Features.DisableFeatures;
 import org.chromium.base.test.util.Features.EnableFeatures;
 import org.chromium.base.test.util.Restriction;
 import org.chromium.chrome.R;
@@ -105,12 +106,18 @@ import java.util.stream.IntStream;
 public class BookmarkBarTest {
 
     /** Where a click on a bookmark bar URL item opens the bookmark. */
-    @IntDef({ClickResult.CURRENT_TAB, ClickResult.NEW_BACKGROUND_TAB, ClickResult.NEW_WINDOW})
+    @IntDef({
+        ClickResult.CURRENT_TAB,
+        ClickResult.NEW_BACKGROUND_TAB,
+        ClickResult.NEW_FOREGROUND_TAB,
+        ClickResult.NEW_WINDOW
+    })
     @Retention(RetentionPolicy.SOURCE)
     private @interface ClickResult {
         int CURRENT_TAB = 0;
         int NEW_BACKGROUND_TAB = 1;
-        int NEW_WINDOW = 2;
+        int NEW_FOREGROUND_TAB = 2;
+        int NEW_WINDOW = 3;
     }
 
     /**
@@ -131,16 +138,14 @@ public class BookmarkBarTest {
                     new ParameterSet()
                             .value(META_SHIFT_ON, false, ClickResult.NEW_WINDOW)
                             .name("Shift"),
-                    // Desktop opens a foreground tab.
                     new ParameterSet()
                             .value(
                                     META_CTRL_ON | META_SHIFT_ON,
                                     false,
-                                    ClickResult.NEW_BACKGROUND_TAB)
+                                    ClickResult.NEW_FOREGROUND_TAB)
                             .name("CtrlShift"),
-                    // Desktop opens a foreground tab.
                     new ParameterSet()
-                            .value(META_SHIFT_ON, true, ClickResult.NEW_BACKGROUND_TAB)
+                            .value(META_SHIFT_ON, true, ClickResult.NEW_FOREGROUND_TAB)
                             .name("MiddleShift"),
                     // Desktop opens nothing.
                     new ParameterSet()
@@ -298,8 +303,25 @@ public class BookmarkBarTest {
 
     @Test
     @MediumTest
+    @DisableFeatures(ChromeFeatureList.ANDROID_BOOKMARK_BAR_UI_CONTROLLER)
     @UseMethodParameter(ClickParams.class)
     public void testOnBookmarkItemClick(
+            int metaState, boolean isMiddleClick, @ClickResult int expectedResult)
+            throws ExecutionException {
+        clickBookmarkAndExpect(metaState, isMiddleClick, expectedResult);
+    }
+
+    @Test
+    @MediumTest
+    @EnableFeatures(ChromeFeatureList.ANDROID_BOOKMARK_BAR_UI_CONTROLLER)
+    @UseMethodParameter(ClickParams.class)
+    public void testOnBookmarkItemClick_UiController(
+            int metaState, boolean isMiddleClick, @ClickResult int expectedResult)
+            throws ExecutionException {
+        clickBookmarkAndExpect(metaState, isMiddleClick, expectedResult);
+    }
+
+    private void clickBookmarkAndExpect(
             int metaState, boolean isMiddleClick, @ClickResult int expectedResult)
             throws ExecutionException {
         final Tab originalTab = getCurrentTab();
@@ -336,6 +358,16 @@ public class BookmarkBarTest {
         clickItem.run();
         CriteriaHelper.pollUiThread(
                 () -> {
+                    if (expectedResult == ClickResult.NEW_FOREGROUND_TAB) {
+                        final Tab currentTab = getCurrentTab();
+                        Criteria.checkThat(
+                                mCtaTestRule.tabsCount(/* incognito= */ false),
+                                is(initialTabCount + 1));
+                        Criteria.checkThat(currentTab, notNullValue());
+                        Criteria.checkThat(currentTab, is(not(originalTab)));
+                        Criteria.checkThat(currentTab.getUrl(), is(url));
+                        return;
+                    }
                     Criteria.checkThat(getCurrentTab(), is(originalTab));
                     if (expectedResult == ClickResult.CURRENT_TAB) {
                         Criteria.checkThat(
@@ -354,7 +386,20 @@ public class BookmarkBarTest {
 
     @Test
     @MediumTest
+    @DisableFeatures(ChromeFeatureList.ANDROID_BOOKMARK_BAR_UI_CONTROLLER)
     public void testOnBookmarkItemClick_JavascriptBookmarklet() throws ExecutionException {
+        verifyJavascriptBookmarkletClick();
+    }
+
+    @Test
+    @MediumTest
+    @EnableFeatures(ChromeFeatureList.ANDROID_BOOKMARK_BAR_UI_CONTROLLER)
+    public void testOnBookmarkItemClick_JavascriptBookmarklet_UiController()
+            throws ExecutionException {
+        verifyJavascriptBookmarkletClick();
+    }
+
+    private void verifyJavascriptBookmarkletClick() throws ExecutionException {
         final GURL pageUrl = getTestServerUrl("/chrome/test/data/android/google.html");
         mCtaTestRule.loadUrl(pageUrl);
         final Tab originalTab = getCurrentTab();

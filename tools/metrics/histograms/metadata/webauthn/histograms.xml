@@ -934,7 +934,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="WebAuthentication.Hybrid.Outcome"
-    enum="WebAuthenticationHybridPasskeyOutcome" expires_after="2027-04-01">
+    enum="WebAuthenticationHybridPasskeyOutcome" expires_after="2027-06-06">
   <owner>nsatragno@chromium.org</owner>
   <owner>chrome-webauthn@google.com</owner>
   <summary>
@@ -949,7 +949,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="WebAuthentication.Hybrid.QrEngagement"
-    enum="WebAuthenticationHybridPasskeyEngagement" expires_after="2027-04-01">
+    enum="WebAuthenticationHybridPasskeyEngagement" expires_after="2027-06-06">
   <owner>nsatragno@chromium.org</owner>
   <owner>chrome-webauthn@google.com</owner>
   <summary>
@@ -1125,8 +1125,26 @@ chromium-metrics-reviews@google.com.
   </summary>
 </histogram>
 
+<histogram name="WebAuthentication.NonCanonicalRpIdOutcome.{RpIdForm}"
+    enum="WebAuthenticationNonCanonicalRpIdOutcome" expires_after="2027-06-30">
+  <owner>nsatragno@chromium.org</owner>
+  <owner>chrome-webauthn@google.com</owner>
+  <summary>
+    Records the RP ID validation outcome for a WebAuthn request whose RP ID is
+    not a canonical host and {RpIdForm}.
+  </summary>
+  <token key="RpIdForm">
+    <variant name="CaseOnly"
+        summary="only differs from its canonical form by ASCII case (e.g.
+                 Example.com)"/>
+    <variant name="Other"
+        summary="differs from its canonical form in other ways (e.g. Unicode
+                 or percent-encoded), or is not a valid host"/>
+  </token>
+</histogram>
+
 <histogram name="WebAuthentication.OnboardingEvents" enum="OnboardingEvents"
-    expires_after="2027-04-04">
+    expires_after="2027-06-06">
   <owner>natiahlyi@google.com</owner>
   <owner>chrome-webauthn@google.com</owner>
   <summary>
@@ -1173,7 +1191,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="WebAuthentication.PinRenewalEvent"
-    enum="WebAuthenticationPinRenewalEvent" expires_after="2027-04-04">
+    enum="WebAuthenticationPinRenewalEvent" expires_after="2027-06-06">
   <owner>agl@google.com</owner>
   <owner>kenrb@chromium.org</owner>
   <summary>Records events related to GPM PIN renewals</summary>
@@ -1237,7 +1255,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram name="WebAuthentication.UnexportableKeyProviderType"
     enum="WebAuthenticationUnexportableKeyProviderType"
-    expires_after="2027-04-01">
+    expires_after="2027-06-06">
   <owner>nsatragno@chromium.org</owner>
   <owner>chrome-webauthn@google.com</owner>
   <summary>

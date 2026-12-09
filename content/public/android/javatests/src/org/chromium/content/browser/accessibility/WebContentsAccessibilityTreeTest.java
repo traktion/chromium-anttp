@@ -1634,10 +1634,8 @@ public class WebContentsAccessibilityTreeTest {
         performApgPatternThirdPartyTest("disclosure/examples/disclosure-faq.html");
     }
 
-    // TODO(crbug.com/545647752): disabled due to flakiness
     @Test
     @SmallTest
-    @DisabledTest(message = "b/545647752")
     public void test_ariaApgPatternThirdPartyDisclosureImageDescription() {
         performApgPatternThirdPartyTest("disclosure/examples/disclosure-image-description.html");
     }
@@ -3127,6 +3125,13 @@ public class WebContentsAccessibilityTreeTest {
     @MinAndroidSdkLevel(Build.VERSION_CODES.CINNAMON_BUN)
     public void test_mathIntent() {
         performMathmlTest("intent.html");
+    }
+
+    @Test
+    @SmallTest
+    @EnableFeatures(AccessibilityFeatures.ACCESSIBILITY_ANDROID_MATH)
+    public void test_mathAriaLabel() {
+        performMathmlTest("aria-label.html");
     }
 
     @Test

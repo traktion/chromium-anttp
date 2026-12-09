@@ -34,9 +34,12 @@
 #include "third_party/blink/renderer/core/css/resolver/style_resolver.h"
 #include "third_party/blink/renderer/core/css/style_recalc_context.h"
 #include "third_party/blink/renderer/core/dom/dom_token_list.h"
+#include "third_party/blink/renderer/core/dom/node_traversal.h"
 #include "third_party/blink/renderer/core/dom/pseudo_element.h"
 #include "third_party/blink/renderer/core/dom/shadow_root.h"
 #include "third_party/blink/renderer/core/frame/local_dom_window.h"
+#include "third_party/blink/renderer/core/html/html_div_element.h"
+#include "third_party/blink/renderer/core/html/html_slot_element.h"
 #include "third_party/blink/renderer/core/html_names.h"
 #include "third_party/blink/renderer/core/layout/layout_object.h"
 #include "third_party/blink/renderer/core/layout/layout_object_inlines.h"
@@ -787,7 +790,7 @@ String GenerateTransitionHTMLFrom(const FlagData& data) {
   FormatTo(builder, "#test.after {{ {}:{}; }}", property, after);
   builder.Append("</style>");
   builder.Append("<div id=test class=before>Test</div>");
-  return builder.ToString();
+  return builder.ReleaseString();
 }
 
 String GenerateCSSAnimationHTMLFrom(const FlagData& data) {
@@ -804,7 +807,7 @@ String GenerateCSSAnimationHTMLFrom(const FlagData& data) {
   builder.Append("#test.after { animation:anim 1s; }");
   builder.Append("</style>");
   builder.Append("<div id=test>Test</div>");
-  return builder.ToString();
+  return builder.ReleaseString();
 }
 
 }  // namespace
@@ -4907,11 +4910,137 @@ TEST_P(CSSAnimationsTest, ColorAnimationUsesIndependentInheritedFastPath) {
             child_style->VisitedDependentColor(GetCSSPropertyColor()));
 }
 
+TEST_P(CSSAnimationsTest,
+       RetargetedAnimationCancellationInvalidatesTargetStyle) {
+  SetBodyInnerHTML(R"HTML(
+    <style>
+      @keyframes k1 {
+        from { color: rgb(255, 0, 0); }
+        to { color: rgb(255, 0, 0); }
+      }
+      @keyframes k2 {
+        from { color: rgb(0, 0, 255); }
+        to { color: rgb(0, 0, 255); }
+      }
+      #owner {
+        animation: k1 100s paused, k2 100s paused;
+      }
+      #local {
+        animation: k1 100s paused, k2 100s paused;
+      }
+      #target {
+        color: rgb(0, 128, 0);
+      }
+    </style>
+    <div id="owner"></div>
+    <div id="local"></div>
+    <div id="target"></div>
+  )HTML");
+  UpdateAllLifecyclePhasesForTest();
+
+  Element* owner = GetElementById("owner");
+  Element* local = GetElementById("local");
+  Element* target = GetElementById("target");
+
+  // Cancelling a non-retargeted animation on #local must not trigger a
+  // redundant extra style recalc on #local during ApplyAnimations().
+  unsigned count = GetStyleEngine().StyleForElementCount();
+  local->setAttribute(html_names::kStyleAttr,
+                      AtomicString("animation-name: k1"));
+  UpdateAllLifecyclePhasesForTest();
+  EXPECT_EQ(1u, GetStyleEngine().StyleForElementCount() - count);
+  EXPECT_FALSE(GetStyleEngine().HasPendingAnimationStyleRecalcs());
+  EXPECT_EQ(
+      Color::FromRGB(255, 0, 0),
+      local->GetComputedStyle()->VisitedDependentColor(GetCSSPropertyColor()));
+
+  // Retarget #owner's animations to #target.
+  HeapVector<Member<Animation>> animations = owner->getAnimations();
+  ASSERT_EQ(animations.size(), 2u);
+  To<KeyframeEffect>(animations[0]->effect())->setTarget(target);
+  To<KeyframeEffect>(animations[1]->effect())->setTarget(target);
+  UpdateAllLifecyclePhasesForTest();
+  EXPECT_EQ(
+      Color::FromRGB(0, 0, 255),
+      target->GetComputedStyle()->VisitedDependentColor(GetCSSPropertyColor()));
+
+  // Cancel k2 on #owner: PostStyleUpdateScope::ApplyAnimations() must not
+  // dirty style synchronously, and instead records #target for the next style
+  // update so #target picks up k1 before any subsequent layout runs.
+  owner->setAttribute(html_names::kStyleAttr,
+                      AtomicString("animation-name: k1"));
+  UpdateAllLifecyclePhasesForTest();
+  EXPECT_FALSE(GetDocument().NeedsLayoutTreeUpdate());
+  EXPECT_TRUE(GetStyleEngine().HasPendingAnimationStyleRecalc(*target));
+
+  UpdateAllLifecyclePhasesForTest();
+  EXPECT_FALSE(GetDocument().NeedsLayoutTreeUpdate());
+  EXPECT_FALSE(GetStyleEngine().HasPendingAnimationStyleRecalcs());
+  EXPECT_EQ(
+      Color::FromRGB(255, 0, 0),
+      target->GetComputedStyle()->VisitedDependentColor(GetCSSPropertyColor()));
+}
+
 class CSSAnimationsDeathTest : public RenderingTest {
  public:
   CSSAnimationsDeathTest()
       : RenderingTest(MakeGarbageCollected<SingleChildLocalFrameClient>()) {}
 };
+
+namespace {
+
+// A shadow host with user-agent manual slotting whose ManuallyAssignSlots()
+// hook invokes CSSAnimations::Cancel() on a target element during pass 1 of
+// lazy slot assignment recalc. Used by CSSAnimationsDeathTest to trigger a
+// reentrant Cancel() call from inside ApplyAnimatedStyle() and
+// PostStyleUpdateScope::Apply().
+class CancelOnSlotAssignHostElement final : public HTMLDivElement {
+ public:
+  explicit CancelOnSlotAssignHostElement(Document& document)
+      : HTMLDivElement(document) {
+    ShadowRoot& root = EnsureUserAgentShadowRoot(SlotAssignmentMode::kManual);
+    slot_ = MakeGarbageCollected<HTMLSlotElement>(document);
+    root.AppendChild(slot_);
+  }
+
+  void CancelOnNextAssign(Element* target) { cancel_target_ = target; }
+
+  void ManuallyAssignSlots() override {
+    HeapVector<Member<Node>> nodes;
+    for (Node& child : NodeTraversal::ChildrenOf(*this)) {
+      if (child.IsSlotable()) {
+        nodes.push_back(&child);
+      }
+    }
+    slot_->SetManuallyAssignedNodesForRecalc(nodes);
+    if (Element* target = cancel_target_.Release()) {
+      target->GetElementAnimations()->CssAnimations().Cancel(
+          target->GetDocument());
+    }
+  }
+
+  void Trace(Visitor* visitor) const override {
+    visitor->Trace(slot_);
+    visitor->Trace(cancel_target_);
+    HTMLDivElement::Trace(visitor);
+  }
+
+ private:
+  Member<HTMLSlotElement> slot_;
+  Member<Element> cancel_target_;
+};
+
+CancelOnSlotAssignHostElement* AppendCancelOnSlotAssignHost(
+    ContainerNode& parent,
+    const String& inner_html) {
+  auto* host =
+      MakeGarbageCollected<CancelOnSlotAssignHostElement>(parent.GetDocument());
+  host->SetInnerHTMLWithoutTrustedTypes(inner_html);
+  parent.AppendChild(host);
+  return host;
+}
+
+}  // namespace
 
 TEST_F(CSSAnimationsDeathTest, CancelForbiddenDuringApplyAnimatedStyle) {
   SetBodyInnerHTML(R"HTML(
@@ -4925,32 +5054,22 @@ TEST_F(CSSAnimationsDeathTest, CancelForbiddenDuringApplyAnimatedStyle) {
         animation: anim 1s linear;
       }
     </style>
-    <div id="host">
-      <div id="slotted" slot="s">
-        <div id="target"></div>
-      </div>
-    </div>
   )HTML");
 
-  Element* host = GetElementById("host");
-  ShadowRoot& shadow_root =
-      host->AttachShadowRootForTesting(ShadowRootMode::kOpen);
-  shadow_root.SetInnerHTMLWithoutTrustedTypes(
-      R"HTML(<slot name="s"></slot>)HTML");
+  auto* host = AppendCancelOnSlotAssignHost(
+      *GetDocument().body(), "<div><div id=\"target\"></div></div>");
   UpdateAllLifecyclePhasesForTest();
 
-  Element* slotted = GetElementById("slotted");
   Element* target = GetElementById("target");
   ASSERT_TRUE(target->GetElementAnimations());
   ASSERT_TRUE(target->GetElementAnimations()->CssAnimations().HasTimelines());
 
-  // Dirtying slot assignment before resolving animated style causes flat-tree
-  // timeline lookup in ForEachTimeline to trigger
-  // SlotAssignment::RecalcAssignment and detach #slotted/#target, calling
-  // CSSAnimations::Cancel() mid-iteration.
+  // Triggering a reentrant CSSAnimations::Cancel() during flat-tree timeline
+  // lookup in ForEachTimeline must hit the InApplyAnimatedStyle CHECK.
   EXPECT_CHECK_DEATH_WITH(
       {
-        slotted->setAttribute(html_names::kSlotAttr, AtomicString("other"));
+        host->CancelOnNextAssign(target);
+        host->UserAgentShadowRoot()->SetNeedsAssignmentRecalc();
         GetDocument().GetStyleResolver().ResolveStyle(target,
                                                       StyleRecalcContext());
       },
@@ -4967,19 +5086,12 @@ TEST_F(CSSAnimationsDeathTest, CancelForbiddenDuringApplyAnimationUpdate) {
         scroll-timeline-name: --t;
       }
     </style>
-    <div id="scope">
-      <div id="host">
-        <div id="first" slot="s"></div>
-        <div id="second" slot="s"></div>
-      </div>
-    </div>
+    <div id="scope"></div>
   )HTML");
 
-  Element* host = GetElementById("host");
-  ShadowRoot& shadow_root =
-      host->AttachShadowRootForTesting(ShadowRootMode::kOpen);
-  shadow_root.SetInnerHTMLWithoutTrustedTypes(
-      R"HTML(<slot name="s"></slot>)HTML");
+  auto* host = AppendCancelOnSlotAssignHost(
+      *GetElementById("scope"),
+      "<div id=\"first\"></div><div id=\"second\"></div>");
   UpdateAllLifecyclePhasesForTest();
 
   Element* first = GetElementById("first");
@@ -4988,9 +5100,8 @@ TEST_F(CSSAnimationsDeathTest, CancelForbiddenDuringApplyAnimationUpdate) {
   ASSERT_TRUE(first->GetElementAnimations()->CssAnimations().HasTimelines());
 
   // Applying a pending timeline attachment compares flat-tree positions in
-  // DeferredTimeline::AttachTimeline; if a dirty slot assignment detaches
-  // slotted elements there, CSSAnimations::Cancel() must CHECK rather than
-  // clearing pending updates and attached timelines mid-application.
+  // DeferredTimeline::AttachTimeline; a reentrant CSSAnimations::Cancel()
+  // there must hit the InApplyAnimationUpdate CHECK.
   EXPECT_CHECK_DEATH_WITH(
       {
         PostStyleUpdateScope post_style_update_scope(GetDocument());
@@ -4998,8 +5109,8 @@ TEST_F(CSSAnimationsDeathTest, CancelForbiddenDuringApplyAnimationUpdate) {
                              AtomicString("scroll-timeline-name: --t"));
         GetDocument().GetStyleResolver().ResolveStyle(second,
                                                       StyleRecalcContext());
-        first->setAttribute(html_names::kSlotAttr, AtomicString("other"));
-        second->setAttribute(html_names::kSlotAttr, AtomicString("other"));
+        host->CancelOnNextAssign(first);
+        host->UserAgentShadowRoot()->SetNeedsAssignmentRecalc();
         post_style_update_scope.Apply();
       },
       "InApplyAnimationUpdate");
@@ -5017,19 +5128,12 @@ TEST_F(CSSAnimationsDeathTest,
         scroll-timeline-name: --t;
       }
     </style>
-    <div id="scope">
-      <div id="host">
-        <div id="first" slot="s"></div>
-        <div id="second" slot="s"></div>
-      </div>
-    </div>
+    <div id="scope"></div>
   )HTML");
 
-  Element* host = ChildDocument().getElementById(AtomicString("host"));
-  ShadowRoot& shadow_root =
-      host->AttachShadowRootForTesting(ShadowRootMode::kOpen);
-  shadow_root.SetInnerHTMLWithoutTrustedTypes(
-      R"HTML(<slot name="s"></slot>)HTML");
+  auto* host = AppendCancelOnSlotAssignHost(
+      *ChildDocument().getElementById(AtomicString("scope")),
+      "<div id=\"first\"></div><div id=\"second\"></div>");
   UpdateAllLifecyclePhasesForTest();
 
   Element* first = ChildDocument().getElementById(AtomicString("first"));
@@ -5047,11 +5151,56 @@ TEST_F(CSSAnimationsDeathTest,
                              AtomicString("scroll-timeline-name: --t"));
         ChildDocument().GetStyleResolver().ResolveStyle(second,
                                                         StyleRecalcContext());
-        first->setAttribute(html_names::kSlotAttr, AtomicString("other"));
-        second->setAttribute(html_names::kSlotAttr, AtomicString("other"));
+        host->CancelOnNextAssign(first);
+        host->UserAgentShadowRoot()->SetNeedsAssignmentRecalc();
         outer_scope.Apply();
       },
       "InApplyAnimationUpdate");
+}
+
+TEST_P(CSSAnimationsTest, LayoutTransitionParsingAndSerialization) {
+  ScopedLayoutTransitionsForTest enabled(true);
+  SetBodyInnerHTML(R"HTML(
+    <style>
+      #valid {
+        transition-property: layout(width), layout(height), layout(inline-size), layout(block-size);
+      }
+      #shorthand {
+        transition: layout(height) 1s linear;
+      }
+      #invalid1 { transition-property: layout(); }
+      #invalid2 { transition-property: layout(color); }
+      #invalid3 { transition-property: layout(width, height); }
+    </style>
+    <div id="valid"></div>
+    <div id="shorthand"></div>
+    <div id="invalid1"></div>
+    <div id="invalid2"></div>
+    <div id="invalid3"></div>
+  )HTML");
+
+  auto get_transition_property = [&](const char* id) {
+    Element* el = GetElementById(id);
+    return ComputedStyleUtils::ValueForTransitionProperty(
+               el->ComputedStyleRef().Transitions())
+        ->CssText();
+  };
+
+  EXPECT_EQ(
+      "layout(width), layout(height), layout(inline-size), layout(block-size)",
+      get_transition_property("valid"));
+  EXPECT_EQ("layout(height)", get_transition_property("shorthand"));
+  EXPECT_EQ("all", get_transition_property("invalid1"));
+  EXPECT_EQ("all", get_transition_property("invalid2"));
+  EXPECT_EQ("all", get_transition_property("invalid3"));
+
+  {
+    ScopedLayoutTransitionsForTest disabled(false);
+    SetBodyInnerHTML(R"HTML(
+      <div id="flag_off" style="transition-property: layout(height)"></div>
+    )HTML");
+    EXPECT_EQ("all", get_transition_property("flag_off"));
+  }
 }
 
 }  // namespace blink

@@ -646,6 +646,13 @@ NET_EXPORT BASE_DECLARE_FEATURE(kDeviceBoundSessionsConcurrentKeyRestore);
 NET_EXPORT BASE_DECLARE_FEATURE(
     kDeviceBoundSessionsProactiveRefreshImprovements);
 
+// Kill switch for ignoring DBSC operations (deferral, proactive refresh,
+// registration, challenge, and key generation) on requests carrying a nonced
+// `IsolationInfo` (e.g. credentialless iframes).
+//
+// TODO(crbug.com/577040284): Remove once this has shipped to Stable.
+NET_EXPORT BASE_DECLARE_FEATURE(kDeviceBoundSessionsIgnoreNoncedRequests);
+
 // Enables more checks when creating a SpdySession for proxy. These checks are
 // already applied to non-proxy SpdySession creations.
 // TODO(crbug.com/343519247): Remove this once we are sure that these checks are
@@ -677,10 +684,6 @@ NET_EXPORT BASE_DECLARE_FEATURE(kDataUrlMimeTypeParameterPreservation);
 // If enabled, unrecognized keys in a No-Vary-Search header will be ignored.
 // Otherwise, unrecognized keys are treated as if the header was invalid.
 NET_EXPORT BASE_DECLARE_FEATURE(kNoVarySearchIgnoreUnrecognizedKeys);
-
-// Enables enforcement of One-RFC6962 policy for Certificate Transparency. When
-// disabled, Chrome does not distinguish between SCTs based on log type.
-NET_EXPORT BASE_DECLARE_FEATURE(kEnforceOneRfc6962CtPolicy);
 
 // When enabled, CRLSet stores blocked serials in a compact representation
 // instead of std::vector<std::vector<uint8_t>> per issuer.
@@ -888,6 +891,9 @@ NET_EXPORT BASE_DECLARE_FEATURE(kNetTaskSchedulerHostResolver);
 // When enabled, Simple Disk Cache uses the Net Task Scheduler.
 NET_EXPORT BASE_DECLARE_FEATURE(kNetTaskSchedulerSimpleDiskCache);
 
+// When enabled, QUIC stream callbacks use the Net Task Scheduler.
+NET_EXPORT BASE_DECLARE_FEATURE(kNetTaskSchedulerQuic);
+
 // When enabled, Net Task Scheduler supports per-net::RequestPriority task
 // queues for each RequestPriority variant.
 //
@@ -912,12 +918,9 @@ NET_EXPORT BASE_DECLARE_FEATURE_PARAM(bool, kNetTaskSchedulerURLRequestJob);
 NET_EXPORT BASE_DECLARE_FEATURE_PARAM(bool,
                                       kNetTaskSchedulerURLRequestRedirectJob);
 
-NET_EXPORT BASE_DECLARE_FEATURE(kNetTaskScheduler2);
-NET_EXPORT BASE_DECLARE_FEATURE_PARAM(bool, kNetTaskSchedulerHttpCache);
-NET_EXPORT BASE_DECLARE_FEATURE_PARAM(bool,
-                                      kNetTaskSchedulerHttpCacheTransaction);
-
-
+// When enabled, `HttpCache` and `HttpCache::Transaction` use the Net Task
+// Scheduler.
+NET_EXPORT BASE_DECLARE_FEATURE(kNetTaskSchedulerHttpCache);
 
 // If enabled, we will add an additional delay to the main job in
 // HttpStreamFactoryJobController.
@@ -1211,6 +1214,14 @@ NET_EXPORT BASE_DECLARE_FEATURE(
 // with a shared dictionary) and TLS certificate compression.
 NET_EXPORT BASE_DECLARE_FEATURE(kRustBrotliInNet);
 
+// Decode zlib with the Rust `zlib-rs` crate instead of the C library in
+// //third_party/zlib. This covers the `gzip` and `deflate` content encodings.
+NET_EXPORT BASE_DECLARE_FEATURE(kRustZlibInNet);
+
+// Compress and decompress the permessage-deflate WebSocket extension with the
+// Rust `zlib-rs` crate instead of the C library in //third_party/zlib.
+NET_EXPORT BASE_DECLARE_FEATURE(kRustZlibInWebSockets);
+
 // If enabled, proxy server ports are checked against
 // `IsPortAllowedForScheme()`.
 // TODO(crbug.com/574902296): Remove the `base::Feature` once it has been
@@ -1265,6 +1276,25 @@ NET_EXPORT BASE_DECLARE_FEATURE(kQuicDefaultPragueCubic);
 // TODO(crbug.com/588407199): Remove the `base::Feature` once it has been
 // verified safe.
 NET_EXPORT BASE_DECLARE_FEATURE(kBlockCredentialsInPacFileFetcher);
+
+// If enabled, CertVerifyProcBuiltin rejects certificate chains issued by a
+// known root if any non-leaf certificate in the chain has an ECDSA P-256 public
+// key.
+NET_EXPORT BASE_DECLARE_FEATURE(kRejectNonLeafEcdsaP256ForKnownRoots);
+
+// Controls whether `ParseWebSocketExtensions()` uses the Rust implementation.
+NET_EXPORT BASE_DECLARE_FEATURE(kWebSocketExtensionParserInRust);
+
+// If enabled, cookie Max-Age attribute values with a leading '+' are ignored
+// per RFC 6265bis section 5.6.2 instead of being parsed as a positive integer.
+// TODO(crbug.com/583535430): Remove the `base::Feature` once it has been
+// verified safe.
+NET_EXPORT BASE_DECLARE_FEATURE(kCookieIgnoreMaxAgeWithLeadingPlus);
+
+// When enabled, P-384 is preferred above other elliptic curve cryptography
+// (ECC) groups for key exchange in TLS, and a P-384 key share is sent in the
+// initial TLS 1.3 ClientHello.
+NET_EXPORT BASE_DECLARE_FEATURE(kTLSKeyExchangeECCPreferP384);
 
 }  // namespace net::features
 

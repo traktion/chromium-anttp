@@ -14,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+#include "base/barrier_closure.h"
 #include "base/check.h"
 #include "base/command_line.h"
 #include "base/containers/to_vector.h"
@@ -126,6 +127,8 @@ class FakeAutofillAgent : public mojom::AutofillAgent {
     receivers_.Add(this, mojo::PendingAssociatedReceiver<mojom::AutofillAgent>(
                              std::move(handle)));
   }
+
+  void CloseReceivers() { receivers_.Clear(); }
 
   void SetQuitLoopClosure(base::OnceClosure closure) {
     quit_closure_ = std::move(closure);
@@ -917,6 +920,79 @@ INSTANTIATE_TEST_SUITE_P(
     ContentAutofillDriverTest_TriggerFormExtractionWithResponse,
     Bool());
 
+TEST_F(ContentAutofillDriverTest,
+       TriggerFormExtractionInAllFrames_SubframeDetachedBeforeResponse) {
+  content::RenderFrameHost* child_rfh =
+      content::NavigationSimulator::NavigateAndCommitFromDocument(
+          GURL("https://a.test/child"),
+          content::RenderFrameHostTester::For(main_rfh())
+              ->AppendChild("child"));
+
+  base::RunLoop run_loop;
+  base::RepeatingClosure both_called =
+      base::BarrierClosure(2, run_loop.QuitClosure());
+  base::OnceCallback<void(bool)> main_callback;
+  base::OnceCallback<void(bool)> child_callback;
+  EXPECT_CALL(agent(main_frame()), TriggerFormExtractionWithResponse(false, _))
+      .WillOnce(DoAll(RunClosure(both_called), MoveArg<1>(&main_callback)));
+  EXPECT_CALL(agent(child_rfh), TriggerFormExtractionWithResponse(false, _))
+      .WillOnce(DoAll(RunClosure(both_called), MoveArg<1>(&child_callback)));
+
+  base::test::TestFuture<bool> extraction_finished;
+  driver().browser_events().TriggerFormExtractionInAllFrames(
+      /*force=*/false, extraction_finished.GetCallback());
+  run_loop.Run();
+
+  ASSERT_TRUE(main_callback);
+  ASSERT_TRUE(child_callback);
+  EXPECT_FALSE(extraction_finished.IsReady());
+
+  std::move(main_callback).Run(true);
+  EXPECT_FALSE(extraction_finished.IsReady());
+
+  // Detaching `child_rfh` destroys its `ContentAutofillDriver` and drops the
+  // pending Mojo response callback. The barrier must still complete via a
+  // posted task rather than running synchronously from
+  // `~ContentAutofillDriver()`.
+  content::RenderFrameHostTester::For(child_rfh)->Detach();
+  EXPECT_FALSE(extraction_finished.IsReady());
+  EXPECT_FALSE(extraction_finished.Get());
+}
+
+TEST_F(ContentAutofillDriverTest,
+       TriggerFormExtractionInAllFrames_AgentDisconnectedBeforeResponse) {
+  content::RenderFrameHost* child_rfh =
+      content::NavigationSimulator::NavigateAndCommitFromDocument(
+          GURL("https://a.test/child"),
+          content::RenderFrameHostTester::For(main_rfh())
+              ->AppendChild("child"));
+
+  base::RunLoop run_loop;
+  base::RepeatingClosure both_called =
+      base::BarrierClosure(2, run_loop.QuitClosure());
+  base::OnceCallback<void(bool)> main_callback;
+  base::OnceCallback<void(bool)> child_callback;
+  EXPECT_CALL(agent(main_frame()), TriggerFormExtractionWithResponse(false, _))
+      .WillOnce(DoAll(RunClosure(both_called), MoveArg<1>(&main_callback)));
+  EXPECT_CALL(agent(child_rfh), TriggerFormExtractionWithResponse(false, _))
+      .WillOnce(DoAll(RunClosure(both_called), MoveArg<1>(&child_callback)));
+
+  base::test::TestFuture<bool> extraction_finished;
+  driver().browser_events().TriggerFormExtractionInAllFrames(
+      /*force=*/false, extraction_finished.GetCallback());
+  run_loop.Run();
+
+  ASSERT_TRUE(main_callback);
+  ASSERT_TRUE(child_callback);
+  EXPECT_FALSE(extraction_finished.IsReady());
+
+  std::move(main_callback).Run(true);
+  // Closing the receiver drops `child_callback` as if the renderer crashed.
+  agent(child_rfh).CloseReceivers();
+  child_callback.Reset();
+  EXPECT_FALSE(extraction_finished.Get());
+}
+
 TEST_F(ContentAutofillDriverWithMultiFrameCreditCardForm,
        ExtractFormWithField_NotFound) {
   using RendererResponseHandler =
@@ -1040,14 +1116,35 @@ TEST_F(ContentAutofillDriverTest, ExtractLabeledTextNodeValue_Success) {
 // Tests that `LoadCustomFormControlScript()` forwards the script to the main
 // frame's `CustomFormControlAgent` and forwards the agent's reply.
 TEST_F(ContentAutofillDriverTest, LoadCustomFormControlScript) {
-  base::test::TestFuture<bool> loaded;
+  base::test::TestFuture<mojom::CustomFormControlOperationResult> loaded;
   EXPECT_CALL(custom_form_control_agent(main_frame()),
               LoadUnsafeScript(main_frame()->GetDocumentToken(), "script1", _))
-      .WillOnce(RunOnceCallback<2>(true));
+      .WillOnce(RunOnceCallback<2>(
+          mojom::CustomFormControlOperationResult::kSuccess));
   driver(main_frame())
       .browser_events()
       .LoadCustomFormControlScript("script1", loaded.GetCallback());
-  EXPECT_TRUE(loaded.Get());
+  EXPECT_EQ(loaded.Get(), mojom::CustomFormControlOperationResult::kSuccess);
+}
+
+// Tests that `LoadCustomFormControlScript()` replies `kDocumentGone` without
+// loading the script if the frame is inactive.
+TEST_F(ContentAutofillDriverTest, LoadCustomFormControlScript_InactiveFrame) {
+  content::test::ScopedPrerenderWebContentsDelegate web_contents_delegate(
+      *web_contents());
+  NavigateAndCommit(GURL("https://a.test/"));
+  content::RenderFrameHost* rfh =
+      content::WebContentsTester::For(web_contents())
+          ->AddPrerenderAndCommitNavigation(GURL("https://a.test/prerender"));
+  ASSERT_NE(rfh->GetLifecycleState(),
+            content::RenderFrameHost::LifecycleState::kActive);
+
+  base::test::TestFuture<mojom::CustomFormControlOperationResult> loaded;
+  EXPECT_CALL(custom_form_control_agent(rfh), LoadUnsafeScript).Times(0);
+  driver(rfh).browser_events().LoadCustomFormControlScript(
+      "script1", loaded.GetCallback());
+  EXPECT_EQ(loaded.Get(),
+            mojom::CustomFormControlOperationResult::kDocumentGone);
 }
 
 class MockAutofillVisibilityObserver

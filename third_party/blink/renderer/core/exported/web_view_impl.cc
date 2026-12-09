@@ -49,7 +49,6 @@
 #include "media/base/media_switches.h"
 #include "third_party/blink/public/common/associated_interfaces/associated_interface_provider.h"
 #include "third_party/blink/public/common/features.h"
-#include "third_party/blink/public/common/fingerprinting_protection/noise_token.h"
 #include "third_party/blink/public/common/history/session_history_constants.h"
 #include "third_party/blink/public/common/input/web_input_event.h"
 #include "third_party/blink/public/common/page/color_provider_color_maps.h"
@@ -2280,7 +2279,7 @@ void WebViewImpl::DidAttachRemoteMainFrame(
 
   auto& viewport = GetPage()->GetVisualViewport();
   DCHECK(!viewport.IsActiveViewport());
-  viewport.Reset();
+  viewport.ResetScrollAndScale();
 }
 
 void WebViewImpl::DidDetachLocalMainFrame() {
@@ -3530,7 +3529,7 @@ void WebViewImpl::ResetScrollAndScaleState() {
     last_page_lifecycle_state_update_restored_from_bfcache_ = false;
     return;
   }
-  GetPage()->GetVisualViewport().Reset();
+  GetPage()->GetVisualViewport().ResetScrollAndScale();
 
   auto* main_local_frame = DynamicTo<LocalFrame>(GetPage()->MainFrame());
   if (!main_local_frame) {

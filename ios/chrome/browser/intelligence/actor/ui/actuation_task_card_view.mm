@@ -96,6 +96,18 @@ const NSTimeInterval kCollapseAnimationDuration = 0.45;
   return _actionButton.title;
 }
 
+- (void)setButtonIcon:(UIImage*)buttonIcon {
+  _buttonIcon = buttonIcon;
+  if (!buttonIcon) {
+    _actionButton.primaryButtonImage = PrimaryButtonImageNone;
+    return;
+  }
+  UIButtonConfiguration* configuration = _actionButton.configuration;
+  configuration.image = buttonIcon;
+  _actionButton.configuration = configuration;
+  _actionButton.primaryButtonImage = PrimaryButtonImageCustom;
+}
+
 - (void)setHeaderIcon:(UIImage*)headerIcon {
   _headerImageView.image = headerIcon;
   _headerImageView.hidden = (headerIcon == nil);
@@ -112,6 +124,15 @@ const NSTimeInterval kCollapseAnimationDuration = 0.45;
 
 - (NSString*)subtitle {
   return _subtitleLabel.text;
+}
+
+- (void)setAttributedSubtitle:(NSAttributedString*)attributedSubtitle {
+  _subtitleLabel.attributedText = attributedSubtitle;
+  _subtitleLabel.hidden = (attributedSubtitle.length == 0);
+}
+
+- (NSAttributedString*)attributedSubtitle {
+  return _subtitleLabel.attributedText;
 }
 
 - (void)setCollapsed:(BOOL)collapsed {

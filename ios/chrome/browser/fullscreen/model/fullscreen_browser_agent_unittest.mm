@@ -79,6 +79,12 @@ class RangeTestFullscreenBrowserAgentObserver
     agent->AddObscuredInset(edge_, current);
   }
 
+  void DidUpdateState(FullscreenBrowserAgent* agent) override {
+    did_update_called_ = true;
+  }
+
+  bool did_update_called_ = false;
+
  private:
   UIRectEdge edge_;
   CGFloat min_;
@@ -880,8 +886,11 @@ TEST_F(FullscreenBrowserAgentTest, ForceFullscreenMultipleFeatures) {
   EXPECT_EQ(FullscreenState::kUIExpanded, agent->State());
 }
 
-// Test exiting forced fullscreen mode for all features.
+// Tests exiting forced fullscreen mode for all features as well as exiting
+// non-forced fullscreen, verifying that the passed transition trigger is
+// recorded.
 TEST_F(FullscreenBrowserAgentTest, ExitForceFullscreen) {
+  base::HistogramTester histogram_tester;
   FullscreenBrowserAgent::CreateForBrowser(browser_.get());
   FullscreenBrowserAgent* agent =
       FullscreenBrowserAgent::FromBrowser(browser_.get());
@@ -891,11 +900,33 @@ TEST_F(FullscreenBrowserAgentTest, ExitForceFullscreen) {
   agent->ForceFullscreen(PassKey(), /*enable=*/true,
                          ForceFullscreenFeature::kFindInPage);
   EXPECT_TRUE(agent->IsForceFullscreen());
+  histogram_tester.ExpectUniqueSample(
+      kEnterFullscreenModeTransitionTriggerHistogram,
+      FullscreenModeTransitionTrigger::kForcedByUser, 1);
 
   agent->ExitForceFullscreen(PassKey(),
                              FullscreenModeTransitionTrigger::kForcedByUser);
   EXPECT_FALSE(agent->IsForceFullscreen());
   EXPECT_EQ(FullscreenState::kUIExpanded, agent->State());
+  histogram_tester.ExpectUniqueSample(
+      kExitFullscreenModeTransitionTriggerHistogram,
+      FullscreenModeTransitionTrigger::kForcedByUser, 1);
+
+  // Calling `ExitForceFullscreen()` when fullscreen was not forced still exits
+  // regular fullscreen and records the passed trigger.
+  agent->EnterFullscreen(PassKey(),
+                         FullscreenModeTransitionTrigger::kUserControlled,
+                         /*animated=*/false);
+  EXPECT_FALSE(agent->IsForceFullscreen());
+  EXPECT_EQ(FullscreenState::kUICollapsed, agent->State());
+
+  agent->ExitForceFullscreen(PassKey(),
+                             FullscreenModeTransitionTrigger::kForcedByUser);
+  EXPECT_FALSE(agent->IsForceFullscreen());
+  EXPECT_EQ(FullscreenState::kUIExpanded, agent->State());
+  histogram_tester.ExpectUniqueSample(
+      kExitFullscreenModeTransitionTriggerHistogram,
+      FullscreenModeTransitionTrigger::kForcedByUser, 2);
 }
 
 // Test interaction between disabled counter and forced fullscreen mode.
@@ -1067,4 +1098,62 @@ TEST_F(FullscreenBrowserAgentTest, IncrementalScrollTimingHistograms) {
 
   agent->RemoveObserver(&observer1);
   agent->RemoveObserver(&observer2);
+}
+
+// Tests that `ExitFullscreen`'s `animate_alongside` block runs after observers
+// update state when a transition occurs (inside the UIKit animation block when
+// animated), and is skipped when already expanded or forced fullscreen.
+TEST_F(FullscreenBrowserAgentTest, ExitFullscreenAnimateAlongside) {
+  FullscreenBrowserAgent::CreateForBrowser(browser_.get());
+  FullscreenBrowserAgent* agent =
+      FullscreenBrowserAgent::FromBrowser(browser_.get());
+
+  RangeTestFullscreenBrowserAgentObserver observer(UIRectEdgeBottom, 0.0, 60.0);
+  RangeTestFullscreenBrowserAgentObserver* observer_ptr = &observer;
+  base::ScopedObservation<FullscreenBrowserAgent,
+                          FullscreenBrowserAgentObserver>
+      observation(&observer);
+  observation.Observe(agent);
+  agent->InvalidateInsetRange();
+
+  __block bool ran = false;
+  for (bool animated : {false, true}) {
+    SCOPED_TRACE(animated ? "animated" : "non_animated");
+    agent->EnterFullscreen(PassKey(),
+                           FullscreenModeTransitionTrigger::kUserControlled,
+                           /*animated=*/false);
+    ASSERT_EQ(agent->insets().bottom, 0.0);
+
+    ran = false;
+    observer.did_update_called_ = false;
+    __block bool did_update_when_run = false;
+    __block NSTimeInterval animation_duration = -1.0;
+    agent->ExitFullscreen(
+        PassKey(), FullscreenModeTransitionTrigger::kBottomReached, animated, ^{
+          ran = true;
+          did_update_when_run = observer_ptr->did_update_called_;
+          animation_duration = [UIView inheritedAnimationDuration];
+        });
+    EXPECT_TRUE(ran);
+    EXPECT_TRUE(did_update_when_run);
+    EXPECT_EQ(animation_duration > 0.0, animated);
+  }
+
+  // Already expanded: no transition occurs, so `animate_alongside` is skipped.
+  ran = false;
+  agent->ExitFullscreen(PassKey(),
+                        FullscreenModeTransitionTrigger::kBottomReached,
+                        /*animated=*/true, ^{
+                          ran = true;
+                        });
+  EXPECT_FALSE(ran);
+
+  // Forced fullscreen: exit is ignored, so `animate_alongside` is skipped.
+  agent->ForceFullscreen(PassKey(), true, ForceFullscreenFeature::kFindInPage);
+  agent->ExitFullscreen(PassKey(),
+                        FullscreenModeTransitionTrigger::kBottomReached,
+                        /*animated=*/true, ^{
+                          ran = true;
+                        });
+  EXPECT_FALSE(ran);
 }

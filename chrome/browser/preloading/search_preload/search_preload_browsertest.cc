@@ -3,6 +3,7 @@
 // found in the LICENSE file.
 
 #include <limits>
+#include <optional>
 #include <string>
 
 #include "base/functional/bind.h"
@@ -10,14 +11,17 @@
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/test/bind.h"
 #include "base/test/metrics/histogram_tester.h"
 #include "chrome/browser/autocomplete/chrome_autocomplete_scheme_classifier.h"
 #include "chrome/browser/battery/battery_saver.h"
+#include "chrome/browser/page_load_metrics/chrome_navigation_initiator.h"
 #include "chrome/browser/preloading/chrome_preloading.h"
 #include "chrome/browser/preloading/prefetch/search_prefetch/field_trial_settings.h"
 #include "chrome/browser/preloading/prefetch/search_prefetch/search_preload_test_response_utils.h"
 #include "chrome/browser/preloading/preloading_features.h"
 #include "chrome/browser/preloading/prerender/prerender_manager.h"
+#include "chrome/browser/preloading/prerender/prerender_utils.h"
 #include "chrome/browser/preloading/prerender/search_preload_progress_service.h"
 #include "chrome/browser/preloading/prerender/search_preload_progress_service_factory.h"
 #include "chrome/browser/preloading/scoped_prewarm_feature_list.h"
@@ -34,10 +38,17 @@
 #include "components/omnibox/browser/autocomplete_input.h"
 #include "components/omnibox/browser/autocomplete_result.h"
 #include "components/omnibox/browser/omnibox.mojom.h"
+#include "components/page_load_metrics/browser/navigation_initiator.h"
 #include "components/page_load_metrics/browser/page_load_metrics_test_waiter.h"
 #include "components/search_engines/template_url_data.h"
 #include "components/search_engines/template_url_service.h"
+#include "content/public/browser/frame_tree_node_id.h"
+#include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/preload_pipeline_info.h"
+#include "content/public/browser/preloading_trigger_type.h"
+#include "content/public/browser/prerender_handle.h"
+#include "content/public/browser/prerender_host_id.h"
+#include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/common/content_client.h"
 #include "content/public/common/content_features.h"
@@ -68,7 +79,10 @@ enum class PrefetchStatus {
 // Minimal copy of content/browser/preloading/prerender/prerender_final_status.h
 enum class PrerenderFinalStatus {
   kActivated = 0,
+  kTriggerDestroyed = 16,
+  kMaxNumOfRunningEmbedderPrerendersExceeded = 75,
   kPrerenderFailedDuringPrefetch = 86,
+  kPrerenderHostReused = 88,
 };
 
 // Minimal copy of content/browser/preloading/preloading_data_impl.h
@@ -1562,6 +1576,192 @@ IN_PROC_BROWSER_TEST_F(SearchPreloadBrowserTest,
   // Prefetch is not available.
   EXPECT_EQ(1, request_collector().CountByPath(urls.prefetch_on_suggest));
   EXPECT_EQ(1, request_collector().CountByPath(urls.navigation));
+}
+
+// Verifies that `SearchPreloadPipeline::StartPrerender()` attaches
+// `chrome_navigation_initiator::kOmniboxDefaultSearchEngine` to the prerender
+// initial navigation.
+//
+// Scenario:
+//
+// - Observe committed prerender main-frame navigations on `GetWebContents()`.
+// - Trigger prefetch + prerender for "cat" and wait for prerender completion.
+// - Verify `page_load_metrics::GetNavigationInitiator()` returns
+//   `chrome_navigation_initiator::kOmniboxDefaultSearchEngine`.
+IN_PROC_BROWSER_TEST_F(
+    SearchPreloadBrowserTest,
+    PrerenderNavigationAttachesOmniboxDefaultSearchEngineInitiator) {
+  SetUpTemplateURLService();
+  SetUpSearchPreloadService({
+      .no_vary_search_data_cache = R"(key-order, params, except=("q"))",
+  });
+
+  ASSERT_TRUE(content::NavigateToURL(
+      &GetWebContents(), embedded_test_server()->GetURL("/empty.html")));
+
+  std::optional<page_load_metrics::NavigationInitiator> initiator;
+  content::DidFinishNavigationObserver initiator_observer(
+      &GetWebContents(),
+      base::BindLambdaForTesting(
+          [&](content::NavigationHandle* navigation_handle) {
+            if (navigation_handle->IsInPrerenderedMainFrame() &&
+                navigation_handle->HasCommitted()) {
+              initiator =
+                  page_load_metrics::GetNavigationInitiator(*navigation_handle);
+            }
+          }));
+  SearchUrls cat_urls = GetSearchUrls("cat");
+
+  {
+    content::test::TestPrefetchWatcher watcher;
+    content::test::PrerenderHostRegistryObserver registry_observer(
+        GetWebContents());
+
+    ChangeAutocompleteResult("ca", "cat", PrefetchHint::kEnabled,
+                             PrerenderHint::kEnabled);
+
+    watcher.WaitUntilPrefetchResponseCompleted(std::nullopt,
+                                               cat_urls.prefetch_on_suggest);
+    registry_observer.WaitForTrigger(cat_urls.prerender);
+    prerender_helper().WaitForPrerenderLoadCompletion(GetWebContents(),
+                                                      cat_urls.prerender);
+  }
+
+  ASSERT_TRUE(initiator.has_value());
+  EXPECT_EQ(*initiator,
+            chrome_navigation_initiator::kOmniboxDefaultSearchEngine);
+}
+
+// Verifies that consecutive `SearchPreload` prerenders reuse the existing
+// `PrerenderHost` and allow retriggering a previously replaced query.
+//
+// Scenario:
+//
+// - Trigger prefetch + prerender for "cat" and record its `PrerenderHostId`
+//   and `FrameTreeNodeId`.
+// - Trigger prefetch + prerender for "cats", verifying "cat" is destroyed with
+//   `WasHostReused() == true` and "cats" inherits the same `FrameTreeNodeId`
+//   with a distinct `PrerenderHostId`.
+// - Trigger prerender again for "cat" (e.g. user presses Backspace), verifying
+//   "cats" is reused into the new "cat" host with the same `FrameTreeNodeId`.
+// - Activate "cat" and check `PrerenderHostFinalStatus` histograms.
+IN_PROC_BROWSER_TEST_F(SearchPreloadBrowserTest,
+                       ConsecutivePrerendersReuseHostAndAllowRetrigger) {
+  SetUpTemplateURLService();
+  SetUpSearchPreloadService({
+      .no_vary_search_data_cache = R"(key-order, params, except=("q"))",
+  });
+
+  ASSERT_TRUE(content::NavigateToURL(
+      &GetWebContents(), embedded_test_server()->GetURL("/empty.html")));
+
+  SearchUrls cat_urls = GetSearchUrls("cat");
+  SearchUrls cats_urls = GetSearchUrls("cats");
+
+  {
+    content::test::TestPrefetchWatcher watcher;
+    content::test::PrerenderHostRegistryObserver registry_observer(
+        GetWebContents());
+
+    ChangeAutocompleteResult("ca", "cat", PrefetchHint::kEnabled,
+                             PrerenderHint::kEnabled);
+
+    watcher.WaitUntilPrefetchResponseCompleted(std::nullopt,
+                                               cat_urls.prefetch_on_suggest);
+    registry_observer.WaitForTrigger(cat_urls.prerender);
+    prerender_helper().WaitForPrerenderLoadCompletion(GetWebContents(),
+                                                      cat_urls.prerender);
+  }
+
+  const content::PrerenderHostId cat_host_id_1 =
+      prerender_helper().GetHostForUrl(cat_urls.prerender);
+  ASSERT_TRUE(cat_host_id_1);
+  const content::FrameTreeNodeId initial_frame_tree_node_id =
+      prerender_helper()
+          .GetPrerenderedMainFrameHost(cat_host_id_1)
+          ->GetFrameTreeNodeId();
+  ASSERT_TRUE(initial_frame_tree_node_id);
+
+  {
+    content::test::TestPrefetchWatcher watcher;
+    content::test::PrerenderHostRegistryObserver registry_observer(
+        GetWebContents());
+    content::test::PrerenderHostObserver cat_observer(GetWebContents(),
+                                                      cat_host_id_1);
+
+    ChangeAutocompleteResult("cat", "cats", PrefetchHint::kEnabled,
+                             PrerenderHint::kEnabled);
+
+    watcher.WaitUntilPrefetchResponseCompleted(std::nullopt,
+                                               cats_urls.prefetch_on_suggest);
+    cat_observer.WaitForDestroyed();
+    EXPECT_TRUE(cat_observer.WasHostReused());
+    registry_observer.WaitForTrigger(cats_urls.prerender);
+    prerender_helper().WaitForPrerenderLoadCompletion(GetWebContents(),
+                                                      cats_urls.prerender);
+  }
+
+  const content::PrerenderHostId cats_host_id =
+      prerender_helper().GetHostForUrl(cats_urls.prerender);
+  ASSERT_TRUE(cats_host_id);
+  EXPECT_NE(cat_host_id_1, cats_host_id);
+  EXPECT_EQ(initial_frame_tree_node_id,
+            prerender_helper()
+                .GetPrerenderedMainFrameHost(cats_host_id)
+                ->GetFrameTreeNodeId());
+
+  {
+    content::test::PrerenderHostRegistryObserver registry_observer(
+        GetWebContents());
+    content::test::PrerenderHostObserver cats_observer(GetWebContents(),
+                                                       cats_host_id);
+
+    ChangeAutocompleteResult("ca", "cat", PrefetchHint::kEnabled,
+                             PrerenderHint::kEnabled);
+
+    cats_observer.WaitForDestroyed();
+    EXPECT_TRUE(cats_observer.WasHostReused());
+    registry_observer.WaitForTrigger(cat_urls.prerender);
+    prerender_helper().WaitForPrerenderLoadCompletion(GetWebContents(),
+                                                      cat_urls.prerender);
+  }
+
+  const content::PrerenderHostId cat_host_id_2 =
+      prerender_helper().GetHostForUrl(cat_urls.prerender);
+  ASSERT_TRUE(cat_host_id_2);
+  EXPECT_NE(cats_host_id, cat_host_id_2);
+  EXPECT_EQ(initial_frame_tree_node_id,
+            prerender_helper()
+                .GetPrerenderedMainFrameHost(cat_host_id_2)
+                ->GetFrameTreeNodeId());
+
+  {
+    content::test::PrerenderHostObserver prerender_observer(GetWebContents(),
+                                                            cat_host_id_2);
+    page_load_metrics::PageLoadMetricsTestWaiter waiter(&GetWebContents());
+    waiter.AddPageExpectation(page_load_metrics::PageLoadMetricsTestWaiter::
+                                  TimingField::kFirstContentfulPaint);
+
+    NavigateToPrerenderedResult(cat_urls.navigation);
+
+    prerender_observer.WaitForActivation();
+    waiter.Wait();
+  }
+
+  NavigateAwayToRecordHistogram();
+
+  histogram_tester().ExpectBucketCount(
+      "Prerender.Experimental.PrerenderHostFinalStatus.Embedder_"
+      "DefaultSearchEngine",
+      alternative_content::PrerenderFinalStatus::kPrerenderHostReused, 2);
+  histogram_tester().ExpectBucketCount(
+      "Prerender.Experimental.PrerenderHostFinalStatus.Embedder_"
+      "DefaultSearchEngine",
+      alternative_content::PrerenderFinalStatus::kTriggerDestroyed, 0);
+  histogram_tester().ExpectBucketCount(
+      "Prerender.Experimental.PrerenderHostFinalStatus.Embedder_"
+      "DefaultSearchEngine",
+      alternative_content::PrerenderFinalStatus::kActivated, 1);
 }
 
 class SearchPreloadBrowserTest_ErrorBackoffDuration
@@ -3092,6 +3292,144 @@ IN_PROC_BROWSER_TEST_F(
   histogram_tester().ExpectBucketCount(
       "Omnibox.DsePreload.SignalResult.OnSuggest.Prefetch",
       SearchPreloadSignalResult::kNotTriggeredUnsupportedSearchMode, 1);
+}
+
+// Browser tests for `SearchPreload` with `kPrerender2ReuseHost` disabled.
+class SearchPreloadBrowserTest_ReuseHostDisabled
+    : public SearchPreloadBrowserTestBase {
+ public:
+  void InitFeatures(
+      base::test::ScopedFeatureList& scoped_feature_list) override {
+    scoped_feature_list.InitWithFeaturesAndParameters(
+        {
+            {
+                features::kDsePreload2,
+                {
+                    {"kDsePreload2UsePreloadServingMetrics", "true"},
+                    {"kDsePreload2DeviceMemoryThresholdMiB", "0"},
+                },
+            },
+        },
+        /*disabled_features=*/{features::kPrerender2ReuseHost});
+  }
+};
+
+// Verifies consecutive search prerenders eagerly cancel the previous prerender
+// when host reuse is disabled so they do not exceed the 2-slot embedder limit.
+//
+// Scenario:
+//
+// - Disable `kPrerender2ReuseHost` and start an unrelated embedder prerender
+//   to occupy slot 1/2 of the embedder prerender limit.
+// - Trigger prefetch + prerender for "cat" (occupying slot 2/2).
+// - Trigger prefetch + prerender for "cats" and verify "cat" is eagerly
+//   cancelled with `kTriggerDestroyed` while "cats" succeeds and activates
+//   instead of failing with `kMaxNumOfRunningEmbedderPrerendersExceeded`.
+IN_PROC_BROWSER_TEST_F(SearchPreloadBrowserTest_ReuseHostDisabled,
+                       ConsecutivePrerendersCancelEagerlyAtEmbedderLimit) {
+  SetUpTemplateURLService();
+  SetUpSearchPreloadService({
+      .no_vary_search_data_cache = R"(key-order, params, except=("q"))",
+  });
+
+  ASSERT_TRUE(content::NavigateToURL(
+      &GetWebContents(), embedded_test_server()->GetURL("/empty.html")));
+
+  // Occupy slot 1/2 of `PrerenderLimitGroup::kEmbedder` with an unrelated
+  // embedder prerender.
+  const GURL other_embedder_url =
+      embedded_test_server()->GetURL("/empty.html?other=1");
+  std::unique_ptr<content::PrerenderHandle> other_embedder_handle =
+      prerender_helper().AddEmbedderTriggeredPrerenderAsync(
+          other_embedder_url, content::PreloadingTriggerType::kEmbedder,
+          prerender_utils::kDirectUrlInputMetricSuffix,
+          ui::PageTransitionFromInt(ui::PAGE_TRANSITION_TYPED |
+                                    ui::PAGE_TRANSITION_FROM_ADDRESS_BAR));
+  ASSERT_TRUE(other_embedder_handle);
+  prerender_helper().WaitForPrerenderLoadCompletion(GetWebContents(),
+                                                    other_embedder_url);
+
+  SearchUrls cat_urls = GetSearchUrls("cat");
+  SearchUrls cats_urls = GetSearchUrls("cats");
+
+  // Occupy slot 2/2 with the "cat" search prerender.
+  {
+    content::test::TestPrefetchWatcher watcher;
+    content::test::PrerenderHostRegistryObserver registry_observer(
+        GetWebContents());
+
+    ChangeAutocompleteResult("ca", "cat", PrefetchHint::kEnabled,
+                             PrerenderHint::kEnabled);
+
+    watcher.WaitUntilPrefetchResponseCompleted(std::nullopt,
+                                               cat_urls.prefetch_on_suggest);
+    registry_observer.WaitForTrigger(cat_urls.prerender);
+    prerender_helper().WaitForPrerenderLoadCompletion(GetWebContents(),
+                                                      cat_urls.prerender);
+  }
+
+  const content::PrerenderHostId cat_host_id =
+      prerender_helper().GetHostForUrl(cat_urls.prerender);
+  ASSERT_TRUE(cat_host_id);
+
+  // Triggering "cats" must cancel "cat" before calling `StartPrerender()` so
+  // "cats" does not hit `kMaxNumOfRunningEmbedderPrerendersExceeded`.
+  {
+    content::test::TestPrefetchWatcher watcher;
+    content::test::PrerenderHostRegistryObserver registry_observer(
+        GetWebContents());
+    content::test::PrerenderHostObserver cat_observer(GetWebContents(),
+                                                      cat_host_id);
+
+    ChangeAutocompleteResult("cat", "cats", PrefetchHint::kEnabled,
+                             PrerenderHint::kEnabled);
+
+    watcher.WaitUntilPrefetchResponseCompleted(std::nullopt,
+                                               cats_urls.prefetch_on_suggest);
+    cat_observer.WaitForDestroyed();
+    EXPECT_FALSE(cat_observer.WasHostReused());
+    registry_observer.WaitForTrigger(cats_urls.prerender);
+    prerender_helper().WaitForPrerenderLoadCompletion(GetWebContents(),
+                                                      cats_urls.prerender);
+  }
+
+  const content::PrerenderHostId cats_host_id =
+      prerender_helper().GetHostForUrl(cats_urls.prerender);
+  ASSERT_TRUE(cats_host_id);
+
+  {
+    content::test::PrerenderHostObserver prerender_observer(GetWebContents(),
+                                                            cats_host_id);
+    page_load_metrics::PageLoadMetricsTestWaiter waiter(&GetWebContents());
+    waiter.AddPageExpectation(page_load_metrics::PageLoadMetricsTestWaiter::
+                                  TimingField::kFirstContentfulPaint);
+
+    NavigateToPrerenderedResult(cats_urls.navigation);
+
+    prerender_observer.WaitForActivation();
+    waiter.Wait();
+  }
+
+  NavigateAwayToRecordHistogram();
+
+  histogram_tester().ExpectBucketCount(
+      "Prerender.Experimental.PrerenderHostFinalStatus.Embedder_"
+      "DefaultSearchEngine",
+      alternative_content::PrerenderFinalStatus::kTriggerDestroyed, 1);
+  histogram_tester().ExpectBucketCount(
+      "Prerender.Experimental.PrerenderHostFinalStatus.Embedder_"
+      "DefaultSearchEngine",
+      alternative_content::PrerenderFinalStatus::
+          kMaxNumOfRunningEmbedderPrerendersExceeded,
+      0);
+  histogram_tester().ExpectBucketCount(
+      "Prerender.Experimental.PrerenderHostFinalStatus.Embedder_"
+      "DefaultSearchEngine",
+      alternative_content::PrerenderFinalStatus::kPrerenderHostReused, 0);
+  histogram_tester().ExpectBucketCount(
+      "Prerender.Experimental.PrerenderHostFinalStatus.Embedder_"
+      "DefaultSearchEngine",
+      alternative_content::PrerenderFinalStatus::kActivated, 1);
 }
 
 }  // namespace

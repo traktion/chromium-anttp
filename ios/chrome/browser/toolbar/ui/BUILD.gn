@@ -32,6 +32,7 @@ source_set("ui") {
     "//ios/chrome/browser/shared/ui/elements",
     "//ios/chrome/browser/shared/ui/util",
     "//ios/chrome/browser/shared/ui/util:util_swift",
+    "//ios/chrome/browser/shared/ui/util:vertical_bar_util",
     "//ios/chrome/browser/toolbar/legacy/ui_bundled:ui",
     "//ios/chrome/browser/toolbar/legacy/ui_bundled/public",
     "//ios/chrome/browser/toolbar/legacy/ui_bundled/public:constants",
@@ -59,12 +60,14 @@ source_set("vertical_sidebar") {
   deps = [
     ":constants",
     "//base",
+    "//ios/chrome/app/strings",
     "//ios/chrome/browser/intelligence/features",
     "//ios/chrome/browser/shared/ui/util",
     "//ios/chrome/browser/shared/ui/util:util_swift",
     "//ios/chrome/browser/toolbar/ui/buttons",
     "//ios/chrome/browser/toolbar/ui/buttons:actions",
     "//ios/chrome/common/ui/colors",
+    "//ui/base",
   ]
   frameworks = [ "UIKit.framework" ]
 }
@@ -102,21 +105,31 @@ source_set("utils") {
 
 source_set("unit_tests") {
   testonly = true
-  sources = [ "vertical_sidebar_view_controller_unittest.mm" ]
+  sources = [
+    "toolbar_view_controller_unittest.mm",
+    "vertical_sidebar_view_controller_unittest.mm",
+  ]
   deps = [
+    ":buttons_consumer",
     ":constants",
+    ":ui",
     ":vertical_sidebar",
     "//base",
     "//base/test:test_support",
+    "//ios/chrome/app/strings",
     "//ios/chrome/browser/intelligence/features",
     "//ios/chrome/browser/shared/public/commands",
     "//ios/chrome/browser/shared/public/features",
+    "//ios/chrome/browser/shared/ui/elements",
     "//ios/chrome/browser/shared/ui/util",
     "//ios/chrome/browser/shared/ui/util:util_swift",
+    "//ios/chrome/browser/shared/ui/util:vertical_bar_util",
     "//ios/chrome/browser/toolbar/ui/buttons",
     "//ios/chrome/browser/toolbar/ui/buttons:actions",
     "//ios/chrome/test/app:test_support",
     "//testing/gtest",
     "//third_party/ocmock",
+    "//ui/base",
   ]
+  frameworks = [ "UIKit.framework" ]
 }

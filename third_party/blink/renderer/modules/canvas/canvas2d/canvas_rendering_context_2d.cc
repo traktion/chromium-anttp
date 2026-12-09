@@ -882,30 +882,21 @@ void CanvasRenderingContext2D::DrawFocusRing(const Path& path,
 void CanvasRenderingContext2D::UpdateElementAccessibility(const Path& path,
                                                           Element* element) {
   HTMLCanvasElement* const canvas_element = canvas();
-  LayoutBoxModelObject* lbmo = canvas_element->GetLayoutBoxModelObject();
-  LayoutObject* renderer = canvas_element->GetLayoutObject();
-  if (!lbmo || !renderer) {
-    return;
-  }
-
   AXObjectCache* ax_object_cache =
       element->GetDocument().ExistingAXObjectCache();
   if (!ax_object_cache) {
     return;
   }
-  ax_object_cache->UpdateAXForAllDocuments();
 
-  // Get the transformed path.
+  // Get the transformed path. Border/padding offsets, post-layout deferral,
+  // and AX serialization dirtying are handled inside SetCanvasObjectBounds().
   const AffineTransform& transform = GetState().GetTransform();
   const Path transformed_path =
       transform.IsIdentity()
           ? path
           : PathBuilder(path).Transform(transform).Finalize();
-
-  // Add border and padding to the bounding rect.
   PhysicalRect element_rect =
       PhysicalRect::EnclosingRect(transformed_path.BoundingRect());
-  element_rect.Move((lbmo->BorderOutsets() + lbmo->PaddingOutsets()).Offset());
 
   // Update the accessible object.
   ax_object_cache->SetCanvasObjectBounds(canvas_element, element, element_rect);
@@ -947,7 +938,12 @@ HTMLCanvasElement* CanvasRenderingContext2D::HostAsHTMLCanvasElement() const {
 }
 
 void CanvasRenderingContext2D::Reshape(gfx::Size old_size, gfx::Size new_size) {
-  if (old_size == new_size) {
+  // Only reuse the backing when the canvas is already origin-clean. When
+  // resetting a tainted canvas (which restores `origin_clean_ = true` in
+  // HTMLCanvasElement::OnWidthOrHeightAssigned()), fall through to
+  // ResetBacking() so cross-origin pixel data cannot survive in a reused
+  // SharedImage backing.
+  if (old_size == new_size && OriginClean()) {
     ResetInternal();
     return;
   }

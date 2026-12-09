@@ -4,7 +4,9 @@
 
 package org.chromium.chrome.browser.autofill.autofill_ai;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
@@ -13,7 +15,10 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import static org.chromium.chrome.browser.autofill.autofill_ai.AutofillAiAttributionVerificationSheetProperties.ATTRIBUTES;
 import static org.chromium.chrome.browser.autofill.autofill_ai.AutofillAiAttributionVerificationSheetProperties.DISMISS_HANDLER;
+import static org.chromium.chrome.browser.autofill.autofill_ai.AutofillAiAttributionVerificationSheetProperties.SUBTITLE;
+import static org.chromium.chrome.browser.autofill.autofill_ai.AutofillAiAttributionVerificationSheetProperties.TITLE;
 
 import org.junit.Before;
 import org.junit.Rule;
@@ -27,13 +32,37 @@ import org.mockito.junit.MockitoRule;
 
 import org.chromium.base.test.BaseRobolectricTestRunner;
 import org.chromium.chrome.browser.autofill.autofill_ai.AutofillAiAttributionVerificationSheetCoordinator.Delegate;
+import org.chromium.components.autofill.autofill_ai.EntityAttributeUpdateType;
 import org.chromium.components.browser_ui.bottomsheet.BottomSheetContent;
 import org.chromium.components.browser_ui.bottomsheet.BottomSheetController;
 import org.chromium.ui.modelutil.PropertyModel;
 
+import java.util.List;
+
 /** Unit tests for {@link AutofillAiAttributionVerificationSheetMediator}. */
 @RunWith(BaseRobolectricTestRunner.class)
 public class AutofillAiAttributionVerificationSheetMediatorTest {
+    private static final String SAMPLE_TITLE = "Passport filled with Gemini";
+    private static final String OTHER_TITLE = "Driver's license filled with Gemini";
+    private static final String SAMPLE_SUBTITLE =
+            "From your Photos. To stop seeing this suggestion, remove it from Chrome.";
+    private static final String OTHER_SUBTITLE =
+            "From your Gmail. To stop seeing this suggestion, remove it from Chrome.";
+    private static final List<EntityAttributeUpdateDetails> SAMPLE_ATTRIBUTES =
+            List.of(
+                    new EntityAttributeUpdateDetails(
+                            "Name",
+                            "Alex Park",
+                            /* oldAttributeValue= */ "",
+                            EntityAttributeUpdateType.NEW_ENTITY_ATTRIBUTE_ADDED));
+    private static final List<EntityAttributeUpdateDetails> OTHER_ATTRIBUTES =
+            List.of(
+                    new EntityAttributeUpdateDetails(
+                            "Number",
+                            "E12345678",
+                            /* oldAttributeValue= */ "",
+                            EntityAttributeUpdateType.NEW_ENTITY_ATTRIBUTE_ADDED));
+
     @Rule public MockitoRule mMockitoRule = MockitoJUnit.rule();
 
     @Mock private BottomSheetController mBottomSheetController;
@@ -54,6 +83,9 @@ public class AutofillAiAttributionVerificationSheetMediatorTest {
     @Test
     public void testInitialModel() {
         assertNotNull(mModel.get(DISMISS_HANDLER));
+        assertNull(mModel.get(TITLE));
+        assertNull(mModel.get(SUBTITLE));
+        assertNull(mModel.get(ATTRIBUTES));
     }
 
     @Test
@@ -61,9 +93,12 @@ public class AutofillAiAttributionVerificationSheetMediatorTest {
         when(mBottomSheetController.requestShowContent(eq(mBottomSheetContent), eq(true)))
                 .thenReturn(true);
 
-        mMediator.requestShowContent();
-        mMediator.requestShowContent();
+        mMediator.requestShowContent(SAMPLE_TITLE, SAMPLE_SUBTITLE, SAMPLE_ATTRIBUTES);
+        mMediator.requestShowContent(OTHER_TITLE, OTHER_SUBTITLE, OTHER_ATTRIBUTES);
 
+        assertEquals(SAMPLE_TITLE, mModel.get(TITLE));
+        assertEquals(SAMPLE_SUBTITLE, mModel.get(SUBTITLE));
+        assertEquals(SAMPLE_ATTRIBUTES, mModel.get(ATTRIBUTES));
         InOrder inOrder = Mockito.inOrder(mBottomSheetController);
         inOrder.verify(mBottomSheetController)
                 .requestShowContent(eq(mBottomSheetContent), /* animate= */ eq(true));
@@ -78,7 +113,7 @@ public class AutofillAiAttributionVerificationSheetMediatorTest {
         when(mBottomSheetController.requestShowContent(eq(mBottomSheetContent), eq(true)))
                 .thenReturn(false);
 
-        mMediator.requestShowContent();
+        mMediator.requestShowContent(SAMPLE_TITLE, SAMPLE_SUBTITLE, SAMPLE_ATTRIBUTES);
         mModel.get(DISMISS_HANDLER).run();
 
         verify(mBottomSheetController)
@@ -97,7 +132,7 @@ public class AutofillAiAttributionVerificationSheetMediatorTest {
                             return true;
                         });
 
-        mMediator.requestShowContent();
+        mMediator.requestShowContent(SAMPLE_TITLE, SAMPLE_SUBTITLE, SAMPLE_ATTRIBUTES);
         mModel.get(DISMISS_HANDLER).run();
 
         verify(mBottomSheetController, never()).expandSheet();
@@ -108,7 +143,7 @@ public class AutofillAiAttributionVerificationSheetMediatorTest {
     public void testDismissHandler_whenShowing_notifiesDelegateOnceWithoutRehiding() {
         when(mBottomSheetController.requestShowContent(eq(mBottomSheetContent), eq(true)))
                 .thenReturn(true);
-        mMediator.requestShowContent();
+        mMediator.requestShowContent(SAMPLE_TITLE, SAMPLE_SUBTITLE, SAMPLE_ATTRIBUTES);
 
         mModel.get(DISMISS_HANDLER).run();
         mModel.get(DISMISS_HANDLER).run();
@@ -135,7 +170,7 @@ public class AutofillAiAttributionVerificationSheetMediatorTest {
                         })
                 .when(mBottomSheetController)
                 .hideContent(eq(mBottomSheetContent), eq(false));
-        mMediator.requestShowContent();
+        mMediator.requestShowContent(SAMPLE_TITLE, SAMPLE_SUBTITLE, SAMPLE_ATTRIBUTES);
 
         mMediator.destroy();
         mMediator.destroy();

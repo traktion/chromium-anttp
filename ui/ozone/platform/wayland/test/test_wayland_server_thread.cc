@@ -54,6 +54,7 @@ TestWaylandServerThread::TestWaylandServerThread(const ServerConfig& config)
       client_destroy_listener_(this),
       config_(config),
       compositor_(config.compositor_version),
+      xdg_shell_(config.xdg_shell_version),
       controller_(FROM_HERE) {
   DETACH_FROM_THREAD(thread_checker_);
 }
@@ -178,6 +179,10 @@ bool TestWaylandServerThread::Start() {
   }
   if (config_.supports_session_management &&
       !xx_session_manager_.Initialize(display_.get())) {
+    return false;
+  }
+  if (config_.supports_xdg_session_management &&
+      !xdg_session_manager_.Initialize(display_.get())) {
     return false;
   }
   if (config_.supports_xdg_output &&

@@ -33,6 +33,7 @@ import org.chromium.base.test.RobolectricUtil;
 import org.chromium.chrome.browser.app.tabmodel.CustomTabAppTabModel.PersistedAppTabState;
 import org.chromium.chrome.browser.crypto.CipherFactory;
 import org.chromium.chrome.browser.customtabs.CustomTabTabPersistencePolicy;
+import org.chromium.chrome.browser.customtabs.apptabs.AppTabsPlaceholder;
 import org.chromium.chrome.browser.price_tracking.PriceTrackingFeatures;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.tab.MockTab;
@@ -54,6 +55,7 @@ import org.chromium.chrome.browser.tabmodel.TabModel;
 import org.chromium.chrome.browser.tabmodel.TabModelObserver;
 import org.chromium.chrome.browser.tabmodel.TabModelSelector;
 import org.chromium.chrome.browser.tabmodel.TabModelType;
+import org.chromium.chrome.browser.tabmodel.TabModelUtils;
 import org.chromium.chrome.browser.tabmodel.TabRemover;
 import org.chromium.chrome.browser.tabmodel.TabUngrouper;
 import org.chromium.chrome.browser.tabmodel.UndoGroupMetadata;
@@ -213,6 +215,10 @@ public class CustomTabAppTabModelUnitTest {
     }
 
     private CustomTabAppTabModel createModel(List<TabModelSelector> selectors) {
+        return createModel(selectors, Tab.INVALID_TAB_ID);
+    }
+
+    private CustomTabAppTabModel createModel(List<TabModelSelector> selectors, int activeTabId) {
         AtomicReference<List<PersistedAppTabState>> persistedTabs = new AtomicReference<>();
         PostTask.postTask(
                 TaskTraits.USER_BLOCKING_MAY_BLOCK,
@@ -221,16 +227,19 @@ public class CustomTabAppTabModelUnitTest {
                                 CustomTabAppTabModel.loadPersistedTabsOnBackgroundThread(
                                         mStateDir, mCipherFactory)));
         RobolectricUtil.runAllBackgroundAndUi();
-        return CustomTabAppTabModel.create(mRegularProfile, selectors, persistedTabs.get());
+        return CustomTabAppTabModel.create(
+                mRegularProfile, selectors, persistedTabs.get(), activeTabId);
     }
 
     @Test
-    public void testAggregatesAndSortsLiveAndPersistedTabsDescending() {
-        MockTab liveTab1 = createLiveTab(10, mRegularProfile, "https://live1.example.com", 2000L);
+    public void testAggregatesAndSortsLiveAndPersistedTabsAscending() {
+        MockTab liveTab1 = createLiveTab(55, mRegularProfile, "https://live1.example.com", 2000L);
         MockTab liveTab2 = createLiveTab(20, mRegularProfile, "https://live2.example.com", 5000L);
         MockTab closingTab =
                 createLiveTab(30, mRegularProfile, "https://closing.example.com", 9000L);
         closingTab.setClosing(true);
+        MockTab placeholderTab = createLiveTab(35, mRegularProfile, "about:blank", 9200L);
+        AppTabsPlaceholder.mark(placeholderTab);
         MockTab incognitoLiveTab =
                 createLiveTab(40, mIncognitoProfile, "https://incog.example.com", 9500L);
         MockTab strayOtrTab =
@@ -240,7 +249,7 @@ public class CustomTabAppTabModelUnitTest {
                 createMockSelector(
                         mRegularProfile,
                         mIncognitoProfile,
-                        List.of(liveTab1, closingTab, strayOtrTab),
+                        List.of(liveTab1, closingTab, placeholderTab, strayOtrTab),
                         List.of(incognitoLiveTab));
         TabModelSelector selector2 =
                 createMockSelector(
@@ -286,17 +295,20 @@ public class CustomTabAppTabModelUnitTest {
         assertEquals(0, model.findFirstNonPinnedTabIndex());
         assertEquals(0, model.getPinnedTabsCount());
         assertNull(model.getCurrentTabSupplier().get());
+        assertTrue(model.getForegroundTabsSupplier().get().isEmpty());
         assertEquals(Integer.valueOf(6), model.getTabCountSupplier().get());
         assertEquals(6, model.getCount());
 
-        // Expected descending order by getTimestampMillis():
-        // 0: liveTab2 (5000L)
-        // 1: savedTab50 (4000L)
-        // 2: liveTab1 (2000L)
-        // 3: savedTab60 (1000L)
-        // 4: savedTab65 (-1L / TIMESTAMP_NOT_SET)
-        // 5: fallbackTab70 (-1L / TIMESTAMP_NOT_SET)
+        // Expected ascending order by getId() (creation order, oldest first, newest last,
+        // independent of timestampMillis):
+        // 0: liveTab2 (id=20, ts=5000L)
+        // 1: savedTab50 (id=50, ts=4000L)
+        // 2: liveTab1 (id=55, ts=2000L)
+        // 3: savedTab60 (id=60, ts=1000L)
+        // 4: savedTab65 (id=65, ts=-1L)
+        // 5: fallbackTab70 (id=70, ts=-1L)
         assertSame(liveTab2, model.getTabAt(0));
+
         assertEquals(50, model.getTabAt(1).getId());
         assertEquals("Saved 50", model.getTabAt(1).getTitle());
         assertEquals("https://saved50.example.com/", model.getTabAt(1).getUrl().getSpec());
@@ -329,6 +341,7 @@ public class CustomTabAppTabModelUnitTest {
 
         // Skipped tabs are not present.
         assertNull(model.getTabById(30));
+        assertNull(model.getTabById(35));
         assertNull(model.getTabById(40));
         assertNull(model.getTabById(41));
         assertNull(model.getTabById(99));
@@ -337,10 +350,101 @@ public class CustomTabAppTabModelUnitTest {
         assertSame(liveTab2, model.getTabById(20));
         assertEquals(0, model.indexOf(liveTab2));
         assertEquals(2, model.indexOf(liveTab1));
-        assertEquals(List.of(liveTab1), model.getRelatedTabList(10));
+        assertEquals(List.of(liveTab1), model.getRelatedTabList(55));
         assertTrue(model.getRelatedTabList(999).isEmpty());
 
         model.destroy();
+    }
+
+    @Test
+    public void testActiveTabIdExposesCurrentTabAndIndex() {
+        MockTab liveTab1 = createLiveTab(10, mRegularProfile, "https://live10.example.com/", 1L);
+        MockTab liveTab2 = createLiveTab(20, mRegularProfile, "https://live20.example.com/", 2L);
+        MockTab placeholderTab = createLiveTab(30, mRegularProfile, "about:blank", 3L);
+        AppTabsPlaceholder.mark(placeholderTab);
+        MockTab closingTab = createLiveTab(40, mRegularProfile, "https://closing.example.com/", 4L);
+        closingTab.setClosing(true);
+        MockTab destroyedTab =
+                createLiveTab(50, mRegularProfile, "https://destroyed.example.com/", 5L);
+        destroyedTab.destroy();
+        TabModelSelector selector =
+                createMockSelector(
+                        mRegularProfile,
+                        mIncognitoProfile,
+                        List.of(liveTab2, placeholderTab, closingTab, destroyedTab, liveTab1),
+                        Collections.emptyList());
+
+        CustomTabAppTabModel model = createModel(List.of(selector), /* activeTabId= */ 20);
+        assertSame(liveTab2, model.getCurrentTabSupplier().get());
+        assertEquals(1, model.index());
+        assertSame(liveTab2, TabModelUtils.getCurrentTab(model));
+        assertEquals(List.of(liveTab2), model.getForegroundTabsSupplier().get());
+        model.destroy();
+        assertNull(model.getCurrentTabSupplier().get());
+        assertEquals(TabList.INVALID_TAB_INDEX, model.index());
+        assertTrue(model.getForegroundTabsSupplier().get().isEmpty());
+
+        // An unknown ID or the ID of a skipped placeholder, closing, or destroyed tab leaves no
+        // current tab.
+        for (int activeTabId : new int[] {Tab.INVALID_TAB_ID, 999, 30, 40, 50}) {
+            CustomTabAppTabModel noActiveModel = createModel(List.of(selector), activeTabId);
+            assertNull(noActiveModel.getCurrentTabSupplier().get());
+            assertEquals(TabList.INVALID_TAB_INDEX, noActiveModel.index());
+            assertTrue(noActiveModel.getForegroundTabsSupplier().get().isEmpty());
+            noActiveModel.destroy();
+        }
+    }
+
+    @Test
+    public void testActiveFrozenTabIsClearedBeforeTabCountObserversOnDestroy() {
+        MockTab liveTab = createLiveTab(10, mRegularProfile, "https://live10.example.com/", 1L);
+        TabModelSelector selector =
+                createMockSelector(
+                        mRegularProfile,
+                        mIncognitoProfile,
+                        List.of(liveTab),
+                        Collections.emptyList());
+        writeTabStateFile(mStateDir, 60, "Saved 60", "https://saved60.example.com/", 1000L);
+        writeMetadataFile(
+                new File(mStateDir, CustomTabTabPersistencePolicy.APP_METADATA_FILE_NAME),
+                new int[] {60},
+                new String[] {"https://saved60.example.com/"});
+
+        CustomTabAppTabModel model = createModel(List.of(selector), /* activeTabId= */ 60);
+        Tab frozenTab60 = model.getTabById(60);
+        assertTrue(frozenTab60.isFrozen());
+        assertSame(frozenTab60, model.getCurrentTabSupplier().get());
+        assertEquals(1, model.index());
+        assertEquals(List.of(frozenTab60), model.getForegroundTabsSupplier().get());
+
+        // When the tab count reaches 0, the current tab must already be cleared and the owned
+        // frozen tab must not have been destroyed yet.
+        AtomicReference<Boolean> checkedOnCountZero = new AtomicReference<>(false);
+        model.getTabCountSupplier()
+                .addSyncObserver(
+                        count -> {
+                            if (count != 0) return;
+                            assertNull(model.getCurrentTabSupplier().get());
+                            assertEquals(TabList.INVALID_TAB_INDEX, model.index());
+                            assertTrue(model.getForegroundTabsSupplier().get().isEmpty());
+                            assertFalse(frozenTab60.isDestroyed());
+                            checkedOnCountZero.set(true);
+                        });
+        AtomicReference<Boolean> currentTabClearedFirst = new AtomicReference<>(false);
+        model.getCurrentTabSupplier()
+                .addSyncObserver(
+                        tab -> {
+                            if (tab != null) return;
+                            assertEquals(Integer.valueOf(2), model.getTabCountSupplier().get());
+                            currentTabClearedFirst.set(true);
+                        });
+
+        model.destroy();
+
+        assertTrue(checkedOnCountZero.get());
+        assertTrue(currentTabClearedFirst.get());
+        assertTrue(frozenTab60.isDestroyed());
+        assertFalse(liveTab.isDestroyed());
     }
 
     @Test
@@ -399,10 +503,10 @@ public class CustomTabAppTabModelUnitTest {
         CustomTabAppTabModel model = createModel(List.of(selector));
 
         assertEquals(2, model.getCount());
-        assertEquals(50, model.getTabAt(0).getId());
-        assertSame(liveTab, model.getTabAt(1));
+        assertSame(liveTab, model.getTabAt(0));
+        assertEquals(50, model.getTabAt(1).getId());
         assertSame(liveTab, model.getTabById(10));
-        assertEquals(1, model.indexOf(liveTab));
+        assertEquals(0, model.indexOf(liveTab));
 
         Tab ownedTab50 = model.getTabById(50);
         model.destroy();
@@ -446,7 +550,7 @@ public class CustomTabAppTabModelUnitTest {
                         /* isAllTabs= */ false,
                         TabRestoreEntryId.INVALID_TAB_RESTORE_ENTRY_ID,
                         TabClosingSource.UNKNOWN,
-                        /* undoRunnable= */ null);
+                        /* undoCallback= */ null);
 
         assertThrows(
                 UnsupportedOperationException.class,
@@ -558,10 +662,13 @@ public class CustomTabAppTabModelUnitTest {
         assertThrows(
                 UnsupportedOperationException.class,
                 () -> model.setTabGroupCollapsed(groupId, true, false));
-        assertThrows(UnsupportedOperationException.class, () -> model.unsplit(splitTabId));
         assertThrows(
                 UnsupportedOperationException.class,
                 () -> model.createSplit(singleTabList, splitVisualData));
+        assertThrows(UnsupportedOperationException.class, () -> model.unsplit(splitTabId));
+        assertThrows(
+                UnsupportedOperationException.class,
+                () -> model.setSplitTabVisualData(splitTabId, splitVisualData));
 
         model.destroy();
     }

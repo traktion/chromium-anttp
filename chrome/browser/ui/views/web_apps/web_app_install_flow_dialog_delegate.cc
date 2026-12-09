@@ -44,10 +44,10 @@
 #include "chrome/browser/ui/views/page_action/page_action_view_interface.h"
 #include "chrome/browser/ui/views/web_apps/progress_delay.h"
 #include "chrome/browser/ui/views/web_apps/web_app_icon_name_and_origin_view.h"
-#include "chrome/browser/ui/views/web_apps/web_app_install_dialog_delegate.h"
 #include "chrome/browser/ui/views/web_apps/web_app_install_intro_view.h"
 #include "chrome/browser/ui/views/web_apps/web_app_install_options_view.h"
 #include "chrome/browser/ui/views/web_apps/web_app_install_progress_view.h"
+#include "chrome/browser/ui/views/web_apps/web_app_views_utils.h"
 #include "chrome/browser/ui/web_applications/app_browser_controller.h"
 #include "chrome/browser/ui/web_applications/web_app_dialogs.h"
 #include "chrome/browser/ui/web_applications/web_app_info_image_source.h"
@@ -82,6 +82,7 @@
 #include "ui/base/mojom/window_open_disposition.mojom-shared.h"
 #include "ui/base/page_transition_types.h"
 #include "ui/base/resource/resource_bundle.h"
+#include "ui/base/ui_base_types.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/image/image_skia.h"
 #include "ui/gfx/image/image_skia_rep.h"
@@ -131,6 +132,32 @@ DEFINE_CLASS_ELEMENT_IDENTIFIER_VALUE(WebAppInstallFlowDialogDelegate,
                                       kCancelButtonId);
 DEFINE_CLASS_ELEMENT_IDENTIFIER_VALUE(WebAppInstallFlowDialogDelegate,
                                       kInstallButton);
+DEFINE_CLASS_CUSTOM_ELEMENT_EVENT_TYPE(WebAppInstallFlowDialogDelegate,
+                                       kInstalledPWAEventId);
+
+std::ostream& operator<<(std::ostream& os, InstallDialogType type) {
+  switch (type) {
+    case InstallDialogType::kSimple:
+      return os << "kSimple";
+    case InstallDialogType::kDetailed:
+      return os << "kDetailed";
+    case InstallDialogType::kDiy:
+      return os << "kDiy";
+  }
+  return os << "Unknown";
+}
+
+MaxAllowedShrinkage GetMaxAllowedShrinkage(InstallDialogType type) {
+  switch (type) {
+    case InstallDialogType::kSimple:
+      return kSimpleMaxShrinkage;
+    case InstallDialogType::kDetailed:
+      return kDetailedMaxShrinkage;
+    case InstallDialogType::kDiy:
+      return kDiyMaxShrinkage;
+  }
+  return kSimpleMaxShrinkage;
+}
 
 std::ostream& operator<<(std::ostream& os, InstallOsType type) {
   switch (type) {
@@ -224,6 +251,19 @@ NewPageActionHighlight(content::WebContents& web_contents) {
   return page_action_controller->AddActivity(kActionInstallPwa);
 }
 
+// A callback can destroy `delegate` or close its widget before async
+// teardown. Callers use this helper to avoid UI updates on a closed dialog.
+bool IsDialogClosing(
+    const base::WeakPtr<WebAppInstallFlowDialogDelegate>& delegate) {
+  if (!delegate || !delegate->dialog_model() ||
+      !delegate->dialog_model()->host()) {
+    return true;
+  }
+  auto* host = static_cast<views::BubbleDialogModelHost*>(
+      delegate->dialog_model()->host());
+  return !host->GetWidget() || host->GetWidget()->IsClosed();
+}
+
 }  // namespace
 
 WebAppInstallFlowDialogDelegate::WebAppInstallFlowDialogDelegate(
@@ -264,6 +304,13 @@ WebAppInstallFlowDialogDelegate::~WebAppInstallFlowDialogDelegate() {
 
 bool WebAppInstallFlowDialogDelegate::AdvanceToNextStepOrClose() {
   CHECK(dialog_model() && dialog_model()->host());
+
+  // Early exits return true so `DialogDelegate` keeps `already_started_close_`
+  // true after a synchronous close.
+  base::WeakPtr<WebAppInstallFlowDialogDelegate> weak_this = AsWeakPtr();
+  if (IsDialogClosing(weak_this)) {
+    return true;
+  }
 
   // During the grace period, a clipped dialog may remain open while bounds
   // settle. Block advancement during this period if the layout is unsafe.
@@ -346,12 +393,12 @@ bool WebAppInstallFlowDialogDelegate::AdvanceToNextStepOrClose() {
     }
 
     case InstallDialogStep::kProgress: {
-      // Trigger the installation.
+      // `OnAccept()` needs `kInstallButton` visible for `ui::ElementTracker`,
+      // and can synchronously close the dialog and destroy `this`.
       OnAccept();
-
-      progress_delay_->Start(
-          base::BindRepeating(&WebAppInstallFlowDialogDelegate::OnProgress,
-                              weak_ptr_factory_.GetWeakPtr()));
+      if (IsDialogClosing(weak_this)) {
+        return true;
+      }
 
       // Hide buttons on progress step.
       dialog_model()->SetVisible(kLearnMoreButtonId, false);
@@ -394,6 +441,16 @@ bool WebAppInstallFlowDialogDelegate::AdvanceToNextStepOrClose() {
 
   UpdateDialogTitleAndHeader(current_step_);
   UpdateFocusAndAnnounceStep(current_step_);
+
+  if (current_step_ == InstallDialogStep::kProgress) {
+    // This call runs last so a synchronous zero-delay timer advance to
+    // `kSuccessful` keeps its buttons visible.
+    progress_delay_->Start(base::BindRepeating(
+        &WebAppInstallFlowDialogDelegate::OnProgress, weak_this));
+    if (IsDialogClosing(weak_this)) {
+      return true;
+    }
+  }
   return false;
 }
 
@@ -460,17 +517,28 @@ void WebAppInstallFlowDialogDelegate::OnAccept() {
   }
 
   // The password manager PWA installation tutorial requires the
-  // `kInstalledPWAEventId` event to be fired from the detailed install dialog.
+  // `kInstalledPWAEventId` event to be fired when installing the PWA.
+  // `chrome://password-manager/` has no screenshots so it opens `kSimple`,
+  // while manifests with screenshots open `kDetailed`.
   // See `kPasswordManagerTutorialMetricPrefix` in
   // `MaybeRegisterChromeTutorials()` for more information.
-  if (dialog_type_ == InstallDialogType::kDetailed) {
-    auto* element_tracker = ui::ElementTracker::GetElementTracker();
-    auto* element_framework = ui::ElementTracker::GetFrameworkDelegate();
-    CHECK(element_tracker);
-    auto* ok_button = element_tracker->GetElementInAnyContext(kInstallButton);
-    if (ok_button && element_framework) {
-      element_framework->NotifyCustomEvent(
-          ok_button, WebAppInstallDialogDelegate::kInstalledPWAEventId);
+  if (dialog_type_ == InstallDialogType::kSimple ||
+      dialog_type_ == InstallDialogType::kDetailed) {
+    if (dialog_model() && dialog_model()->host()) {
+      auto* host =
+          static_cast<views::BubbleDialogModelHost*>(dialog_model()->host());
+      if (views::Widget* widget = host->GetWidget()) {
+        auto* element_tracker = ui::ElementTracker::GetElementTracker();
+        auto* element_framework = ui::ElementTracker::GetFrameworkDelegate();
+        CHECK(element_tracker);
+        ui::ElementContext context =
+            views::ElementTrackerViews::GetContextForWidget(widget);
+        auto* ok_button =
+            element_tracker->GetFirstMatchingElement(kInstallButton, context);
+        if (ok_button && element_framework) {
+          element_framework->NotifyCustomEvent(ok_button, kInstalledPWAEventId);
+        }
+      }
     }
   }
 
@@ -1095,11 +1163,18 @@ WebAppInstallFlowDialogDelegate::Show(
                                   IDS_WEB_APP_INSTALL_FLOW_NEXT))
               .SetId(WebAppInstallFlowDialogDelegate::kInstallButton)
               .SetEnabled(init_ok_button_enabled))
+      // Keep the Cancel button styled as `ui::ButtonStyle::kTonal` even though
+      // `OverrideDefaultButton()` makes it the default button for security
+      // (preventing Enter-holding attacks from accepting install), so `Cancel`
+      // does not appear more prominent than `Next`/`Install` on non-Mac
+      // platforms.
       .AddCancelButton(
           base::BindOnce(
               &WebAppInstallFlowDialogDelegate::OnCancelOrCloseClicked,
               delegate_weak_ptr),
-          ui::DialogModel::Button::Params().SetId(kCancelButtonId))
+          ui::DialogModel::Button::Params()
+              .SetId(kCancelButtonId)
+              .SetStyle(ui::ButtonStyle::kTonal))
       .SetCloseActionCallback(base::BindOnce(
           &WebAppInstallFlowDialogDelegate::OnClose, delegate_weak_ptr))
       .SetDialogDestroyingCallback(base::BindOnce(
@@ -1131,6 +1206,10 @@ WebAppInstallFlowDialogDelegate::Show(
     dialog_model_builder.SetInitiallyFocusedField(kIntroViewId);
   }
   if (install_type != InstallDialogType::kDetailed) {
+    // `IDR_WEB_APP_INSTALL_ILLUSTRATION` embeds 20dp of top padding and trims
+    // 4dp of transparent bottom margin (248x136) so the original 120dp box sits
+    // 20dp below the dialog top and 16dp above the title (20dp title top
+    // inset).
     dialog_model_builder.SetBannerImage(ui::ImageModel::FromImageSkia(
         *ui::ResourceBundle::GetSharedInstance().GetImageSkiaNamed(
             IDR_WEB_APP_INSTALL_ILLUSTRATION)));

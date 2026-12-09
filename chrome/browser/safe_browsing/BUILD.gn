@@ -151,6 +151,9 @@ static_library("safe_browsing") {
       "generated_security_settings_bundle_pref.cc",
       "settings/generated_safe_browsing_pref.cc",
     ]
+    public_deps +=
+        [ "//chrome/browser/extensions/api/settings_private:generated_pref" ]
+    deps += [ "//chrome/common/extensions/api" ]
   }
 
   if (is_chromeos) {
@@ -209,7 +212,6 @@ static_library("safe_browsing") {
       "client_side_detection/chrome_client_side_detection_service_delegate.h",
       "client_side_detection/client_side_detection_service_factory.h",
       "client_side_detection/intelligent_scan_delegate/client_side_detection_intelligent_scan_delegate_factory.h",
-      "client_side_detection/intelligent_scan_delegate/client_side_detection_intelligent_scan_delegate_util.h",
       "cloud_content_scanning/file_analysis_request.h",
       "db/chrome_sb_protocol_config_provider.h",
       "db/v5_get_hash_protocol_manager_factory.h",
@@ -266,7 +268,6 @@ static_library("safe_browsing") {
       "client_side_detection/chrome_client_side_detection_service_delegate.cc",
       "client_side_detection/client_side_detection_service_factory.cc",
       "client_side_detection/intelligent_scan_delegate/client_side_detection_intelligent_scan_delegate_factory.cc",
-      "client_side_detection/intelligent_scan_delegate/client_side_detection_intelligent_scan_delegate_util.cc",
       "cloud_content_scanning/file_analysis_request.cc",
       "db/chrome_sb_protocol_config_provider.cc",
       "db/v5_get_hash_protocol_manager_factory.cc",
@@ -379,6 +380,7 @@ static_library("safe_browsing") {
       "//components/safe_browsing/core/browser:token_fetcher",
       "//components/safe_browsing/core/browser:verdict_cache_manager",
       "//components/safe_browsing/core/browser/client_side_detection/intelligent_scan_delegate",
+      "//components/safe_browsing/core/browser/client_side_detection/intelligent_scan_delegate:intelligent_scan_delegate_base",
       "//components/safe_browsing/core/browser/db:allowlist_checker_client",
       "//components/safe_browsing/core/browser/db:v5_get_hash_protocol_manager",
       "//components/safe_browsing/core/browser/db:v5_search_hashes_cache",
@@ -594,6 +596,7 @@ static_library("safe_browsing") {
         "//components/security_interstitials/core:unsafe_resource",
         "//components/sync",
         "//content/public/browser",
+        "//crypto",
         "//extensions/browser",
         "//net",
         "//services/network/public/cpp",
@@ -854,6 +857,7 @@ source_set("unit_tests") {
       "//components/safe_browsing/core/browser/client_side_detection",
       "//components/safe_browsing/core/browser/client_side_detection:client_side_detection_service_base",
       "//components/safe_browsing/core/browser/client_side_detection/intelligent_scan_delegate",
+      "//components/safe_browsing/core/browser/client_side_detection/intelligent_scan_delegate:intelligent_scan_delegate_base",
       "//components/safe_browsing/core/browser/db:v5_get_hash_protocol_manager",
       "//components/safe_browsing/core/browser/sync",
       "//components/safe_browsing/core/common/phishing_classifier:unit_tests_support",
@@ -1103,6 +1107,7 @@ source_set("unit_tests") {
     }
 
     deps += [
+      "//chrome/browser/extensions:test_support",
       "//chrome/browser/sync",
       "//chrome/browser/ui/browser_window/test:test_support",
       "//chrome/browser/ui/tabs:test_support",
@@ -1389,6 +1394,8 @@ source_set("browser_tests") {
       "//chrome/common:constants",
       "//chrome/test:test_support",
       "//chrome/test/base:browser_test_waiters",
+      "//components/enterprise/common/proto:chrome_reporting_entity",
+      "//components/enterprise/common/proto:upload_request_response",
       "//components/enterprise/connectors/core",
       "//components/enterprise/isolated_mode",
       "//components/enterprise/isolated_mode:test_support",

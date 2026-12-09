@@ -44,6 +44,7 @@
 #include "base/strings/stringprintf.h"
 #include "base/synchronization/lock_impl.h"
 #include "base/synchronization/lock_metrics_recorder.h"
+#include "base/synchronization/lock_metrics_recorder_tags.h"
 #include "base/system/sys_info.h"
 #include "base/task/common/task_annotator.h"
 #include "base/task/single_thread_task_runner.h"
@@ -141,6 +142,8 @@ BootloaderOverride GetBootloaderOverride() {
 // first attempt. This is based on the insight that processes often don't live
 // paste this minute.
 constexpr base::TimeDelta kFirstPAPurgeOrReclaimDelay = base::Minutes(1);
+
+DEFINE_LOCK_METRIC_TAG(kPartitionAllocLockMetricTag, "PartitionAllocLock");
 
 #if PA_BUILDFLAG(USE_PARTITION_ALLOC_AS_MALLOC)
 // Only tolerate up to |total_size_of_committed_pages >>
@@ -315,7 +318,7 @@ void MemoryReclaimerSupport::MaybeScheduleTask(TimeDelta delay) {
 }
 
 const LockMetricTagList& GetPartitionAllocLockMetricTagList() {
-  static constexpr LockMetricTagList tags{LockMetricTag("PartitionAllocLock")};
+  static constexpr LockMetricTagList tags{kPartitionAllocLockMetricTag};
   return tags;
 }
 
@@ -1286,6 +1289,22 @@ void PartitionAllocSupport::ReconfigureAfterFeatureListInit(
   // check here too to wrap the GetMemoryTaggingModeForCurrentThread() call.
   if (!base::FeatureList::IsEnabled(
           base::features::kKillPartitionAllocMemoryTagging)) {
+#if BUILDFLAG(IS_APPLE)
+    // On Apple platforms, XNU enables MTE for the whole process at exec time
+    // based on its entitlements, always in synchronous mode, and it can't be
+    // changed afterwards. So unlike below, the startup mode doesn't indicate a
+    // forced configuration: only tag PartitionAlloc memory if the feature (and
+    // its process type configuration) says so.
+    enable_memory_tagging = ShouldEnableMemoryTagging(process_type);
+    memory_tagging_reporting_mode =
+        enable_memory_tagging
+            ? partition_alloc::internal::GetMemoryTaggingModeForCurrentThread()
+            : partition_alloc::TagViolationReportingMode::kDisabled;
+    if (enable_memory_tagging) {
+      VLOG(1) << "PartitionAlloc: Memory tagging enabled (Process: "
+              << process_type << ")";
+    }
+#else
     // If synchronous mode is enabled from startup it means this is a test or it
     // was force enabled in Chrome some how so honor that choice.
     partition_alloc::TagViolationReportingMode
@@ -1362,6 +1381,7 @@ void PartitionAllocSupport::ReconfigureAfterFeatureListInit(
       }
 #endif  // BUILDFLAG(IS_ANDROID)
     }
+#endif  // BUILDFLAG(IS_APPLE)
   }
 #endif  // PA_BUILDFLAG(HAS_MEMORY_TAGGING)
 

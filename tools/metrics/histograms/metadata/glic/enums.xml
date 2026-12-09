@@ -136,20 +136,6 @@ chromium-metrics-reviews@google.com.
 
 <!-- LINT.ThenChange(//chrome/browser/glic/gemini_enterprise/gemini_enterprise.mojom:SelectRolloutStageResult) -->
 
-<!-- LINT.IfChange(GeminiNavigationCaptureResult) -->
-
-<enum name="GeminiNavigationCaptureResult">
-  <int value="0" label="Success"/>
-  <int value="1" label="Failure: Invalid URL"/>
-  <int value="2" label="Failure: Non-HTTPS scheme"/>
-  <int value="3" label="Failure: CID too long"/>
-  <int value="4" label="Failure: Target URL too long"/>
-  <int value="5" label="Failure: No target URL"/>
-  <int value="6" label="Failure: Turn ID too long"/>
-</enum>
-
-<!-- LINT.ThenChange(//chrome/browser/glic/glic_enums.h:GeminiNavigationCaptureResult) -->
-
 <!-- LINT.IfChange(GlicActorTaskIdMismatchMethod) -->
 
 <enum name="GlicActorTaskIdMismatchMethod">
@@ -206,8 +192,6 @@ chromium-metrics-reviews@google.com.
 
 <!-- LINT.ThenChange(//chrome/browser/glic/public/glic_enabling.h:AnchoredDespiteEligibilityReason) -->
 
-<!-- LINT.IfChange(GlicCheckAuthBeforeLoadOutcome) -->
-
 <enum name="GlicCheckAuthBeforeLoadOutcome">
   <int value="0" label="Skipped sync: test automation is enabled"/>
   <int value="1" label="Skipped sync: user must manually sign in"/>
@@ -217,8 +201,6 @@ chromium-metrics-reviews@google.com.
   <int value="3" label="Skipped sync: GlicSkipCookieSyncOnOpen is on"/>
   <int value="4" label="Cookie sync was attempted"/>
 </enum>
-
-<!-- LINT.ThenChange(//chrome/browser/glic/host/auth_controller.h:CheckAuthBeforeLoadOutcome) -->
 
 <!-- LINT.IfChange(ClientErrorDialogType) -->
 
@@ -264,8 +246,6 @@ chromium-metrics-reviews@google.com.
 
 <!-- LINT.ThenChange(//chrome/browser/glic/host/glic_cookie_synchronizer.h:GlicCookieSyncResult) -->
 
-<!-- LINT.IfChange(GlicCookieSyncTrigger) -->
-
 <enum name="GlicCookieSyncTrigger">
   <int value="0" label="CheckAuthBeforeLoad"/>
   <int value="1" label="CheckAuthBeforeLoadForced"/>
@@ -275,8 +255,6 @@ chromium-metrics-reviews@google.com.
   <int value="5" label="GlicClient"/>
   <int value="6" label="InstanceCreated"/>
 </enum>
-
-<!-- LINT.ThenChange(//chrome/browser/glic/host/auth_controller.h:GlicCookieSyncTrigger) -->
 
 <!-- LINT.IfChange(GlicCuiOutcome) -->
 
@@ -510,6 +488,7 @@ chromium-metrics-reviews@google.com.
   <int value="20" label="Cannot Act On Web"/>
   <int value="21" label="Deferred For Background Opt-In"/>
   <int value="22" label="Opt-In Dialog Already Showing"/>
+  <int value="23" label="Locked Fullscreen"/>
 </enum>
 
 <!-- LINT.ThenChange(//chrome/browser/glic/experimental_triggering/glic_experimental_triggering_metrics.h:GlicExperimentalTriggeringIncomingMessageResult) -->
@@ -729,6 +708,9 @@ chromium-metrics-reviews@google.com.
   <int value="115" label="SwitchAssistant"/>
   <int value="116" label="ShowDrivePicker"/>
   <int value="117" label="SubscribeToActionFirstSuggestions"/>
+  <int value="118" label="SendTabToSelf"/>
+  <int value="119" label="ReportScriptToolRejections"/>
+  <int value="120" label="UpdateConversationStatus"/>
 </enum>
 
 <!-- LINT.ThenChange(//chrome/browser/glic/public/glic_api_metrics.h:GlicHostApiRequestId) -->
@@ -763,7 +745,7 @@ chromium-metrics-reviews@google.com.
   <int value="1" label="Custom"/>
 </enum>
 
-<!-- LINT.ThenChange(//chrome/browser/background/glic/glic_background_mode_manager.h:HotkeyUsage) -->
+<!-- LINT.ThenChange(//chrome/browser/glic/glic_enums.h:HotkeyUsage) -->
 
 <!-- LINT.IfChange(GlicInputModesUsed) -->
 
@@ -923,6 +905,7 @@ chromium-metrics-reviews@google.com.
       label="History page critical action row 'Open chat' linkout (opens at
              the recorded turn)"/>
   <int value="52" label="Context Hub Record Replay"/>
+  <int value="53" label="Tab added to an actor task"/>
 </enum>
 
 <!-- LINT.ThenChange(//chrome/common/glic_enums.mojom:InvocationSource) -->
@@ -961,6 +944,7 @@ chromium-metrics-reviews@google.com.
   <int value="26" label="Panel closed before the client was ready"/>
   <int value="27" label="User did not sign in before the invocation timed out"/>
   <int value="28" label="Browser in locked fullscreen"/>
+  <int value="29" label="Instance hibernated"/>
 </enum>
 
 <!-- LINT.ThenChange(//chrome/browser/glic/public/glic_invoke_options.h:GlicInvokeError) -->
@@ -1032,6 +1016,18 @@ chromium-metrics-reviews@google.com.
 
 <!-- LINT.ThenChange(//chrome/browser/glic/service/glic_invoke_preparation.h:GlicNativeFreSelection) -->
 
+<!-- LINT.IfChange(GlicNetworkWarmupResult) -->
+
+<enum name="GlicNetworkWarmupResult">
+  <int value="0" label="Success"/>
+  <int value="1" label="Entry fetch failed"/>
+  <int value="2" label="Entry redirected cross-origin"/>
+  <int value="3" label="No subresources found"/>
+  <int value="4" label="All subresources failed"/>
+</enum>
+
+<!-- LINT.ThenChange(//chrome/browser/glic/host/glic_network_warmer.h:GlicNetworkWarmupResult) -->
+
 <!-- LINT.IfChange(GlicOnboardingFunnelStep) -->
 
 <enum name="GlicOnboardingFunnelStep">
@@ -1063,7 +1059,7 @@ chromium-metrics-reviews@google.com.
   <int value="1" label="Experimental Triggering Opt-In Modal"/>
 </enum>
 
-<!-- LINT.ThenChange(//chrome/browser/glic/glic_metrics.h:OptInFlow) -->
+<!-- LINT.ThenChange(//chrome/browser/glic/service/metrics/metrics_types.h:GlicOptInFlowSource) -->
 
 <enum name="GlicPasteFailedEligibilityReason">
   <int value="0" label="PageContextIneligible"/>
@@ -1157,6 +1153,8 @@ chromium-metrics-reviews@google.com.
   <int value="14" label="LocalNoBoundTabs"/>
   <int value="15" label="LocalTabNotInWindow"/>
   <int value="16" label="LocalGlicAccessFromPageDisabled"/>
+  <int value="17" label="LocalMissingUserGesture"/>
+  <int value="18" label="LocalInvalidTargetUrl"/>
 </enum>
 
 <!-- LINT.ThenChange(//chrome/browser/extensions/api/glic_private/glic_private_api.cc:GlicPrivateApiStatusCodeHistogramValue) -->
@@ -1505,6 +1503,10 @@ chromium-metrics-reviews@google.com.
   <int value="210" label="Context Hub Record Replay, attached, audio mode."/>
   <int value="211" label="Context Hub Record Replay, detached, text mode."/>
   <int value="212" label="Context Hub Record Replay, detached, audio mode."/>
+  <int value="213" label="Actor task tab added, attached, text mode."/>
+  <int value="214" label="Actor task tab added, attached, audio mode."/>
+  <int value="215" label="Actor task tab added, detached, text mode."/>
+  <int value="216" label="Actor task tab added, detached, audio mode."/>
 </enum>
 
 <!-- LINT.ThenChange(//chrome/browser/glic/service/metrics/metrics_types.h:ResponseSegmentation) -->
@@ -1714,6 +1716,7 @@ chromium-metrics-reviews@google.com.
   <int value="4" label="Button hidden"/>
   <int value="5" label="Promo showing"/>
   <int value="6" label="Promotions disabled by policy"/>
+  <int value="7" label="Button can't play the cue"/>
 </enum>
 
 <!-- LINT.ThenChange(//chrome/browser/glic/service/glic_wayfinding_controller.h:GlicWayfindingCueResult) -->
@@ -1767,8 +1770,6 @@ chromium-metrics-reviews@google.com.
 
 <!-- LINT.ThenChange(//chrome/browser/glic/host/glic.mojom:WebUseCounter) -->
 
-<!-- LINT.IfChange(GlicWebviewExitReason) -->
-
 <enum name="GlicWebviewExitReason">
   <int value="0" label="Normal"/>
   <int value="1" label="Abnormal"/>
@@ -1780,8 +1781,6 @@ chromium-metrics-reviews@google.com.
   <int value="7" label="Integrity Failure"/>
   <int value="8" label="Unknown"/>
 </enum>
-
-<!-- LINT.ThenChange(//chrome/browser/resources/glic/webview.ts:WebviewExitReason) -->
 
 <!-- LINT.IfChange(GlicWiggleDetectorType) -->
 
@@ -1817,8 +1816,6 @@ chromium-metrics-reviews@google.com.
 
 <!-- LINT.ThenChange(//chrome/browser/glic/glic_enums.h:GlicZoomAction) -->
 
-<!-- LINT.IfChange(LoadingStage) -->
-
 <enum name="LoadingStage">
   <int value="0" label="Not loading"/>
   <int value="1" label="Awaiting profile ready"/>
@@ -1826,10 +1823,6 @@ chromium-metrics-reviews@google.com.
   <int value="3" label="Loading web client"/>
   <int value="4" label="Awaiting notifyPanelWillOpen()"/>
 </enum>
-
-<!-- LINT.ThenChange(//chrome/browser/resources/glic/glic_app_controller.ts:LoadingStage) -->
-
-<!-- LINT.IfChange(PanelWebUiStateErrorReason) -->
 
 <enum name="PanelWebUiStateErrorReason">
   <int value="0" label="Webview Error"/>
@@ -1844,8 +1837,6 @@ chromium-metrics-reviews@google.com.
     view was removed in 09/2026.
   </int>
 </enum>
-
-<!-- LINT.ThenChange(//chrome/browser/resources/glic/glic_app_controller.ts:PanelWebUiStateErrorReason) -->
 
 <!-- LINT.IfChange(PdfRequestStates) -->
 

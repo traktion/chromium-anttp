@@ -15,8 +15,10 @@
 #include "base/functional/callback.h"
 #include "base/functional/callback_helpers.h"
 #include "base/logging.h"
+#include "base/memory/weak_ptr.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/scoped_observation.h"
+#include "base/task/bind_post_task.h"
 #include "base/task/single_thread_task_runner.h"
 #include "build/build_config.h"
 #include "chrome/browser/browser_process.h"
@@ -52,8 +54,6 @@
 #include "components/signin/public/identity_manager/tribool.h"
 #include "components/supervised_user/core/common/features.h"
 #include "components/sync/base/data_type_histogram.h"
-#include "content/public/browser/navigation_controller.h"
-#include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/web_contents.h"
 #include "extensions/buildflags/buildflags.h"
 #include "google_apis/gaia/core_account_id.h"
@@ -153,10 +153,14 @@ class NewTabWebContentsObserver : public content::WebContentsObserver {
   base::OnceCallback<void(content::WebContents*)> callback_;
 };
 
-// Opens a new tab on |url| or reuses the current tab if it is the NTP.
-void ShowTabOverwritingNTP(BrowserWindowInterface* browser,
-                           TabStripModel* tab_strip_model,
-                           const GURL& url) {
+// Opens a new tab on `url` (which `Navigate()` may redirect to another tabbed
+// browser if `browser` cannot host tabs) or reuses the current tab if it is the
+// NTP. Returns the started navigation handle, or null if the navigation could
+// not be started.
+[[nodiscard]] base::WeakPtr<content::NavigationHandle> ShowTabOverwritingNTP(
+    BrowserWindowInterface* browser,
+    TabStripModel* tab_strip_model,
+    const GURL& url) {
   NavigateParams params(browser, url, ui::PAGE_TRANSITION_AUTO_BOOKMARK);
   params.disposition = ui::mojom::WindowOpenDisposition::kNewForegroundTab;
   params.window_action = NavigateParams::WindowAction::kShowWindow;
@@ -172,7 +176,7 @@ void ShowTabOverwritingNTP(BrowserWindowInterface* browser,
     }
   }
 
-  Navigate(&params);
+  return Navigate(&params);
 }
 
 // Returns the index of an existing re-usable Dice signin tab, or -1.
@@ -262,7 +266,6 @@ struct DiceSigninTabParams {
   signin_metrics::Reason reason = signin_metrics::Reason::kUnknownReason;
   std::string email_hint;
   GURL redirect_url;
-  signin::Flow flow = signin::Flow::NONE;
 };
 
 // URL of the Gaia page loaded in the Dice signin tab, with the information
@@ -332,8 +335,7 @@ DiceSigninUrlInfo GetSigninUrlForDiceSigninTab(
   }
 
   signin::ChromeSyncUrlArgs sync_url_args{.email = params.email_hint,
-                                          .continue_url = continue_url,
-                                          .flow = params.flow};
+                                          .continue_url = continue_url};
   return {.url = signin::GetChromeSyncURLForDice(sync_url_args)};
 }
 
@@ -359,17 +361,13 @@ DiceSigninTabParams GetEnableHistorySyncTabParams(
 
 DiceSigninTabParams GetDiceAddAccountTabParams(
     const signin::IdentityManager& identity_manager,
-    signin_metrics::AccessPoint access_point,
     const std::string& email_hint) {
   DiceSigninTabParams params{
       .reason =
           identity_manager.HasPrimaryAccount(signin::ConsentLevel::kSignin)
               ? signin_metrics::Reason::kAddSecondaryAccount
               : signin_metrics::Reason::kSigninPrimaryAccount,
-      .email_hint = email_hint,
-      .flow = (access_point == signin_metrics::AccessPoint::kExtensions)
-                  ? signin::Flow::PROMO
-                  : signin::Flow::NONE};
+      .email_hint = email_hint};
   if (!email_hint.empty() &&
       !identity_manager.FindExtendedAccountInfoByEmailAddress(email_hint)
            .IsEmpty()) {
@@ -589,9 +587,7 @@ bool SigninViewController::HasDiceSigninTabForExtensions(
                 enable_history_sync
                     ? GetEnableHistorySyncTabParams(identity_manager,
                                                     email_hint)
-                    : GetDiceAddAccountTabParams(
-                          identity_manager,
-                          signin_metrics::AccessPoint::kExtensions, email_hint);
+                    : GetDiceAddAccountTabParams(identity_manager, email_hint);
             signin_url =
                 GetSigninUrlForDiceSigninTab(identity_manager, params).url;
           }
@@ -607,11 +603,23 @@ bool SigninViewController::HasDiceSigninTabForExtensions(
 
 void SigninViewController::ShowModalInterceptFirstRunExperienceDialog(
     const CoreAccountId& account_id,
-    bool is_forced_intercept) {
+    signin_metrics::AccessPoint access_point,
+    const SigninInterceptFirstRunExperienceOptions& options,
+    base::OnceClosure on_close_callback) {
   CloseModalSignin();
+  base::OnceClosure modal_closed_callback = GetOnModalDialogClosedCallback();
+  if (on_close_callback) {
+    // Post `on_close_callback` asynchronously so it does not run synchronously
+    // inside `Show()` (when `raw_dialog->Show()` closes immediately) or midway
+    // through `CloseModalSignin()` before observers are notified and
+    // `CHECK(!dialog_)` runs.
+    modal_closed_callback = std::move(modal_closed_callback)
+                                .Then(base::BindPostTaskToCurrentDefault(
+                                    std::move(on_close_callback)));
+  }
   auto fre_dialog = std::make_unique<SigninInterceptFirstRunExperienceDialog>(
-      &browser_.get(), account_id, is_forced_intercept,
-      GetOnModalDialogClosedCallback());
+      &browser_.get(), account_id, access_point, options,
+      std::move(modal_closed_callback));
   SigninInterceptFirstRunExperienceDialog* raw_dialog = fre_dialog.get();
   // Casts pointer to a base class.
   dialog_ = std::move(fre_dialog);
@@ -715,12 +723,13 @@ void SigninViewController::MaybeShowChromeSigninDialogForExtensions(
 void SigninViewController::ShowModalProfileCustomizationDialog(
     ProfileCustomizationStyle style) {
   CloseModalSignin();
-  // The supervised user IPH is about newly signed-in or created profiles, and
-  // is not shown when editing an existing profile.
+  // The supervised user and profile switch IPHs are about newly signed-in or
+  // created profiles, and are not shown when editing an existing profile.
   dialog_ = std::make_unique<SigninModalDialogImpl>(
       SigninViewControllerDelegate::CreateProfileCustomizationDelegate(
           &browser_.get(), style,
-          /*show_supervised_user_iph=*/IsProfileCreationStyle(style)),
+          /*show_supervised_user_iph=*/IsProfileCreationStyle(style),
+          /*show_profile_switch_iph=*/IsProfileCreationStyle(style)),
       GetOnModalDialogClosedCallback());
 }
 
@@ -1124,8 +1133,35 @@ void SigninViewController::ShowModalSigninErrorDialog(
 }
 #endif  // !BUILDFLAG(IS_CHROMEOS)
 
-bool SigninViewController::ShowsModalDialog() {
+bool SigninViewController::ShowsModalDialog() const {
   return dialog_ != nullptr;
+}
+
+bool SigninViewController::ShowsOrHasPendingBubble() const {
+  if (bubble_widget_) {
+    return true;
+  }
+#if BUILDFLAG(ENABLE_DICE_SUPPORT)
+  if (pending_qr_bubble_anchor_ || is_showing_qr_bubble_ ||
+      !pending_qr_bubble_closing_callback_.is_null() ||
+      !pending_account_switching_bubble_callback_.is_null() ||
+      pending_intercept_bubble_ || intercept_bubble_) {
+    return true;
+  }
+#endif
+  return false;
+}
+
+bool SigninViewController::HasActiveOrPendingSigninUi() const {
+  if (ShowsModalDialog() || ShowsOrHasPendingBubble()) {
+    return true;
+  }
+#if BUILDFLAG(ENABLE_DICE_SUPPORT)
+  if (new_tab_web_contents_observer_) {
+    return true;
+  }
+#endif
+  return false;
 }
 
 void SigninViewController::CloseModalSignin() {
@@ -1207,8 +1243,7 @@ void SigninViewController::ShowDiceSigninTab(
     signin_metrics::AccessPoint access_point,
     signin_metrics::PromoAction promo_action,
     const std::string& email_hint,
-    const GURL& redirect_url,
-    signin::Flow signin_flow) {
+    const GURL& redirect_url) {
 #if DCHECK_IS_ON()
   if (!AccountConsistencyModeManager::IsDiceEnabledForProfile(GetProfile())) {
     // Developers often fall into the trap of not configuring the OAuth client
@@ -1234,8 +1269,7 @@ void SigninViewController::ShowDiceSigninTab(
       *IdentityManagerFactory::GetForProfile(GetProfile()),
       {.reason = signin_reason,
        .email_hint = email_hint,
-       .redirect_url = redirect_url,
-       .flow = signin_flow});
+       .redirect_url = redirect_url});
   const GURL& signin_url = signin_url_info.url;
 
   // Check if there is already a signin-tab open.
@@ -1257,27 +1291,25 @@ void SigninViewController::ShowDiceSigninTab(
     return;
   }
 
-  // Record metrics only when opening a new signin tab, not when reusing one.
+  base::WeakPtr<content::NavigationHandle> navigation_handle =
+      ShowTabOverwritingNTP(&browser_.get(), GetTabStripModel(), signin_url);
+  if (!navigation_handle) {
+    return;
+  }
+  content::WebContents* signin_tab_contents =
+      navigation_handle->GetWebContents();
+  CHECK(signin_tab_contents);
+
+  // Record metrics only when a new signin navigation starts (not when reusing
+  // an existing tab or when navigation fails to start).
   if (signin_url_info.reauth_proceed_to_challenge_result) {
     signin::RecordReauthProceedToChallengeResult(
         *signin_url_info.reauth_proceed_to_challenge_result);
   }
 
-  ShowTabOverwritingNTP(&browser_.get(), GetTabStripModel(), signin_url);
-  content::WebContents* active_contents =
-      tab_strip_model_->GetActiveWebContents();
-
-  // Checks that we have right contents, in which the signin page is being
-  // loaded. Note that we need to check the original URL, being mindful of
-  // possible redirects, but also the navigation hasn't happened yet.
-  CHECK(active_contents, base::NotFatalUntil::M162);
-  // TODO(crbug.com/591983579): CHECK-exclusion: Convert to a CHECK once we are
-  // confident it won't be triggered.
-  DCHECK_EQ(
-      signin_url,
-      active_contents->GetController().GetVisibleEntry()->GetUserTypedURL());
-  DiceTabHelper::CreateForWebContents(active_contents);
-  DiceTabHelper* tab_helper = DiceTabHelper::FromWebContents(active_contents);
+  DiceTabHelper::CreateForWebContents(signin_tab_contents);
+  DiceTabHelper* tab_helper =
+      DiceTabHelper::FromWebContents(signin_tab_contents);
 
   // Use `redirect_url` and not `continue_url`, so that the `DiceTabHelper` can
   // redirect to chrome:// URLs such as the NTP.
@@ -1296,18 +1328,17 @@ void SigninViewController::ShowEnableHistorySyncTab(
   const DiceSigninTabParams params = GetEnableHistorySyncTabParams(
       *IdentityManagerFactory::GetForProfile(GetProfile()), email_hint);
   ShowDiceSigninTab(params.reason, access_point, promo_action,
-                    params.email_hint, params.redirect_url, params.flow);
+                    params.email_hint, params.redirect_url);
 }
 
 void SigninViewController::ShowDiceAddAccountTab(
     signin_metrics::AccessPoint access_point,
     const std::string& email_hint) {
   const DiceSigninTabParams params = GetDiceAddAccountTabParams(
-      *IdentityManagerFactory::GetForProfile(GetProfile()), access_point,
-      email_hint);
+      *IdentityManagerFactory::GetForProfile(GetProfile()), email_hint);
   ShowDiceSigninTab(params.reason, access_point,
                     signin_metrics::PromoAction::PROMO_ACTION_NO_SIGNIN_PROMO,
-                    params.email_hint, params.redirect_url, params.flow);
+                    params.email_hint, params.redirect_url);
 }
 
 void SigninViewController::ShowGaiaLogoutTab(
@@ -1328,13 +1359,17 @@ void SigninViewController::ShowGaiaLogoutTab(
 
   // Do not use a singleton tab. A new tab should be opened even if there is
   // already a logout tab.
-  ShowTabOverwritingNTP(&browser_.get(), GetTabStripModel(), logout_url);
+  base::WeakPtr<content::NavigationHandle> navigation_handle =
+      ShowTabOverwritingNTP(&browser_.get(), GetTabStripModel(), logout_url);
+  if (!navigation_handle) {
+    return;
+  }
 
   // Monitor the logout and fallback to local signout if it fails. The
   // LogoutTabHelper deletes itself.
   content::WebContents* logout_tab_contents =
-      tab_strip_model_->GetActiveWebContents();
-  CHECK(logout_tab_contents, base::NotFatalUntil::M162);
+      navigation_handle->GetWebContents();
+  CHECK(logout_tab_contents);
   LogoutTabHelper::CreateForWebContents(logout_tab_contents);
 }
 
@@ -1441,7 +1476,10 @@ void SigninViewController::ShowChromeSigninDialogForExtensions(
         }
         signin::IdentityManager* identity_manager =
             IdentityManagerFactory::GetForProfile(profile.get());
-        if (identity_manager) {
+        // TODO(crbug.com/594545055): Auto-dismiss this dialog if a primary
+        // account is set while it is open.
+        if (identity_manager && !identity_manager->HasPrimaryAccount(
+                                    signin::ConsentLevel::kSignin)) {
           identity_manager->GetPrimaryAccountMutator()->SetPrimaryAccount(
               account_id, signin::ConsentLevel::kSignin,
               signin_metrics::AccessPoint::kExtensions);

@@ -29,6 +29,7 @@
 #include "base/test/test_timeouts.h"
 #include "base/threading/thread_restrictions.h"
 #include "base/time/time.h"
+#include "base/values.h"
 #include "build/build_config.h"
 #include "build/buildflag.h"
 #include "chrome/app/chrome_command_ids.h"
@@ -108,6 +109,7 @@
 #include "content/public/browser/browser_thread.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_handle.h"
+#include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "content/public/common/content_features.h"
 #include "content/public/common/content_switches.h"
@@ -141,6 +143,10 @@
 #include "ui/display/screen.h"
 #include "ui/events/event_constants.h"
 #include "ui/events/test/event_generator.h"
+#include "ui/gfx/geometry/point.h"
+#include "ui/gfx/geometry/rect.h"
+#include "ui/gfx/geometry/rect_conversions.h"
+#include "ui/gfx/geometry/rect_f.h"
 #include "ui/gfx/range/range.h"
 #include "ui/gfx/switches.h"
 #include "ui/views/bubble/bubble_dialog_model_host.h"
@@ -2877,8 +2883,7 @@ class WebUIToolbarFocusInteractiveUiTestBase
               return curr.getAttribute('data-native-id');
             }
             if (curr.id && curr.id !== 'container' &&
-                curr.id !== 'buttonWrapper' && curr.id !== 'textInput' &&
-                curr.id !== 'button') {
+                curr.id !== 'textInput' && curr.id !== 'button') {
               return curr.id;
             }
             let parent = curr.parentElement || curr.parentNode;
@@ -3087,13 +3092,13 @@ IN_PROC_BROWSER_TEST_F(WebUIToolbarFocusMinimalInteractiveUiTest,
 
       // Focus Reload button via JS.
       ExecuteJsAt(WebUIToolbarId(),
-                  {"toolbar-app", "#reload", "cr-icon-button"},
+                  {"toolbar-app", "#reload", "toolbar-chip-button"},
                   "el => el.focus()"),
       ExpectFocusedWebUIElement("reload"),
 
       // Dispatch Home keydown event via JS to focus Back button.
       ExecuteJsAt(WebUIToolbarId(),
-                  {"toolbar-app", "#reload", "cr-icon-button"},
+                  {"toolbar-app", "#reload", "toolbar-chip-button"},
                   "el => {"
                   "  const event = new KeyboardEvent('keydown', {key: 'Home', "
                   "bubbles: true, composed: true});"
@@ -3107,17 +3112,34 @@ IN_PROC_BROWSER_TEST_F(WebUIToolbarFocusMinimalInteractiveUiTest,
       ExpectFocusedView(kToolbarAppMenuButtonElementId));
 }
 
-// Test focus traversal of all WebUI controls.
-class WebUIToolbarFocusFullInteractiveUiTest
+// Test focus traversal of WebUI controls up to pinned.
+class WebUIToolbarFocusUptoPinnedInteractiveUiTest
     : public WebUIToolbarFocusInteractiveUiTestBase {
  public:
-  WebUIToolbarFocusFullInteractiveUiTest() {
+  WebUIToolbarFocusUptoPinnedInteractiveUiTest() {
     feature_list_.InitWithFeatures(
         {features::kInitialWebUI, features::kWebUIBackForwardButton,
          features::kWebUIReloadButton, features::kWebUIHomeButton,
          features::kWebUISplitTabsButton, features::kWebUILocationBar,
          features::kWebUIPinnedToolbarActions,
          features::kSkipIPCChannelPausingForNonGuests,
+         features::kWebUIInProcessResourceLoadingV2},
+        {});
+  }
+  ~WebUIToolbarFocusUptoPinnedInteractiveUiTest() override = default;
+
+ private:
+  base::test::ScopedFeatureList feature_list_;
+};
+
+// Test focus traversal of all WebUI controls.
+class WebUIToolbarFocusFullInteractiveUiTest
+    : public WebUIToolbarFocusInteractiveUiTestBase {
+ public:
+  WebUIToolbarFocusFullInteractiveUiTest() {
+    feature_list_.InitWithFeatures(
+        {features::kInitialWebUI, features::kWebUIReloadButton,
+         features::kWebUIToolbar, features::kSkipIPCChannelPausingForNonGuests,
          features::kWebUIInProcessResourceLoadingV2},
         {});
   }
@@ -3135,7 +3157,72 @@ class WebUIToolbarFocusWithBubblesInteractiveUiTest
   WebUIToolbarFocusWithBubblesInteractiveUiTest() { SetNeedsBubbles(); }
 };
 
+// Test that we don't end up throwing on arrow press after a button
+// (incorrectly) takes focus after a click.
 IN_PROC_BROWSER_TEST_F(WebUIToolbarFocusFullInteractiveUiTest,
+                       ArrowPressFromNormallyUnfocusable) {
+#if BUILDFLAG(IS_MAC)
+  // Set Mac to non-keyboard-navigable mode, which is needed to
+  // see this problem (and is closer to the behavior on non-Mac after
+  // IDC_FOCUS_LOCATION)
+  ui::test::ScopedFakeFullKeyboardAccess::GetInstance()
+      ->set_full_keyboard_access_state(false);
+  BrowserView::GetBrowserViewForBrowser(browser())
+      ->GetWidget()
+      ->GetFocusManager()
+      ->SetKeyboardAccessible(false);
+#endif
+
+  // Navigate to a URL so that back/forward buttons are enabled.
+  ASSERT_TRUE(embedded_test_server()->Start());
+  const GURL url1 = embedded_test_server()->GetURL("/title1.html");
+  const GURL url2 = embedded_test_server()->GetURL("/title2.html");
+
+  // Move mouse off of toolbar. Having the mouse over the reload button when a
+  // page finishes loading may temporarily disable the reload button, making it
+  // no longer focusable, which will cause walking through focusable elements to
+  // skip over it, and the test will then fail.
+  RunTestSequence(MoveMouseTo(ToolbarView::kToolbarElementId,
+                              base::BindOnce([](ui::TrackedElement* el) {
+                                return el->GetScreenBounds().bottom_center() +
+                                       gfx::Vector2d(0, 1);
+                              })));
+
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), url1));
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), url2));
+
+  RunTestSequence(
+      // Wait for toolbar to load.
+      WaitForToolbarLoaded(),
+
+      // Wait for Lit rendering to complete (until Back button is rendered in
+      // shadow DOM).
+      WaitForElementVisible(WebUIToolbarId(),
+                            DeepQuery({"toolbar-app", "#back"})),
+
+      // Focus the location bar.
+      Do(base::BindLambdaForTesting([this]() {
+        chrome::BrowserCommandController::From(browser())->ExecuteCommand(
+            IDC_FOCUS_LOCATION);
+      })),
+      ExpectFocusedWebUIElement("omnibox-text-input"),
+
+      // Click the back button. Currently, it incorrectly takes focus;
+      // which is a problem, but not the one this test covers.
+      MoveMouseTo(WebUIToolbarId(), DeepQuery({"toolbar-app", "#back"})),
+      ClickMouse(),
+
+      ExpectFocusedWebUIElement("back"),
+
+      // Now press arrow right.
+      SendKeyPress(WebUIToolbarId(), ui::VKEY_RIGHT),
+
+      // The omnibox is what should end up focused; on non-Mac it's one right of
+      // the location icon. On Mac, it's the only thing that is focusable.
+      ExpectFocusedWebUIElement("omnibox-text-input"));
+}
+
+IN_PROC_BROWSER_TEST_F(WebUIToolbarFocusUptoPinnedInteractiveUiTest,
                        KeyboardNavigation) {
   // Navigate to a URL so that back/forward buttons are enabled.
   ASSERT_TRUE(embedded_test_server()->Start());
@@ -3238,13 +3325,13 @@ IN_PROC_BROWSER_TEST_F(WebUIToolbarFocusFullInteractiveUiTest,
       // 12. Test Home and End keys.
       // Focus Reload button via JS.
       ExecuteJsAt(WebUIToolbarId(),
-                  {"toolbar-app", "#reload", "cr-icon-button"},
+                  {"toolbar-app", "#reload", "toolbar-chip-button"},
                   "el => el.focus()"),
       ExpectFocusedWebUIElement("reload"),
 
       // Dispatch Home keydown event via JS to focus Back button.
       ExecuteJsAt(WebUIToolbarId(),
-                  {"toolbar-app", "#reload", "cr-icon-button"},
+                  {"toolbar-app", "#reload", "toolbar-chip-button"},
                   "el => {"
                   "  const event = new KeyboardEvent('keydown', {key: 'Home', "
                   "bubbles: true, composed: true});"
@@ -3685,11 +3772,12 @@ IN_PROC_BROWSER_TEST_F(WebUIToolbarFocusFullInteractiveUiTest,
       ExpectFocusedWebUIElement("reload"));
 }
 
-class WebUIToolbarFocusFullRtlInteractiveUiTest
-    : public WebUIToolbarFocusFullInteractiveUiTest {
+class WebUIToolbarFocusUptoPinnedRtlInteractiveUiTest
+    : public WebUIToolbarFocusUptoPinnedInteractiveUiTest {
  public:
   void SetUpCommandLine(base::CommandLine* command_line) override {
-    WebUIToolbarFocusFullInteractiveUiTest::SetUpCommandLine(command_line);
+    WebUIToolbarFocusUptoPinnedInteractiveUiTest::SetUpCommandLine(
+        command_line);
     command_line->AppendSwitchASCII(switches::kForceUIDirection,
                                     switches::kForceDirectionRTL);
   }
@@ -3697,7 +3785,7 @@ class WebUIToolbarFocusFullRtlInteractiveUiTest
 
 // In RTL mode, right arrow should move to previous control, not next one.
 // (and correspondingly for left arrow)
-IN_PROC_BROWSER_TEST_F(WebUIToolbarFocusFullRtlInteractiveUiTest,
+IN_PROC_BROWSER_TEST_F(WebUIToolbarFocusUptoPinnedRtlInteractiveUiTest,
                        KeyboardNavigation) {
   // Navigate to a URL so that back/forward buttons are enabled.
   ASSERT_TRUE(embedded_test_server()->Start());
@@ -3983,6 +4071,7 @@ IN_PROC_BROWSER_TEST_P(WebUIToolbarButtonPressAndDragTest, PressAndDragDown) {
           ? base::StrCat({GetButtonIconJS(param.selector),
                           "?.disabled === false && ",
                           GetButtonIconJS(param.selector),
+                          "?.shadowRoot?.querySelector('#button')"
                           "?.getAttribute('aria-haspopup') === 'true'"})
           : base::StrCat(
                 {GetButtonIconJS(param.selector), "?.disabled === false"});
@@ -4088,20 +4177,60 @@ class WebUIToolbarFullyEnabledInteractiveUiTest
     command_line->AppendSwitch(switches::kForcePrefersReducedMotion);
   }
 
-  // Waits until the overflow button location is available, clicks it, and spins
-  // until the menu is created.
+  // Waits until the overflow button location is available and up to date with
+  // the DOM, clicks it, and spins until the menu is created.
   [[nodiscard]] OverflowMenu* OpenOverflowMenu(
       BrowserWindowInterface* browser_instance = nullptr) {
     BrowserWindowInterface* target_browser =
         browser_instance ? browser_instance : browser();
-    ui::TrackedElement* overflow_element = WaitForTrackedElementVisible(
-        kToolbarOverflowButtonElementId, target_browser);
-    if (!overflow_element) {
+    content::WebContents* web_contents = GetWebUIWebContents(target_browser);
+    gfx::Point screen_point;
+    // Wait until the tracked element is visible and its screen bounds match the
+    // overflow button's current DOM bounds, since a preceding layout change can
+    // shift an already-visible overflow button before TrackedElementManager
+    // delivers the post-layout update.
+    if (!base::test::RunUntil([&]() -> bool {
+          ui::TrackedElement* overflow_element = GetTrackedElement(
+              kToolbarOverflowButtonElementId, target_browser);
+          if (!overflow_element) {
+            return false;
+          }
+          const content::EvalJsResult result = content::EvalJs(
+              web_contents,
+              "(() => {"
+              "  const el = document.querySelector('toolbar-app')"
+              "      ?.shadowRoot?.querySelector('#overflow');"
+              "  if (!el) return [];"
+              "  const r = el.getBoundingClientRect();"
+              "  return [r.x, r.y, r.width, r.height];"
+              "})()");
+          if (!result.is_ok()) {
+            return false;
+          }
+          const base::ListValue& bounds = result.ExtractList();
+          if (bounds.size() != 4) {
+            return false;
+          }
+          gfx::Rect expected_bounds = gfx::ToRoundedRect(
+              gfx::RectF(static_cast<float>(bounds[0].GetDouble()),
+                         static_cast<float>(bounds[1].GetDouble()),
+                         static_cast<float>(bounds[2].GetDouble()),
+                         static_cast<float>(bounds[3].GetDouble())));
+          if (expected_bounds.IsEmpty()) {
+            return false;
+          }
+          expected_bounds.Offset(
+              web_contents->GetContainerBounds().OffsetFromOrigin());
+          if (overflow_element->GetScreenBounds() != expected_bounds) {
+            return false;
+          }
+          screen_point = overflow_element->GetScreenBounds().CenterPoint();
+          return true;
+        })) {
       return nullptr;
     }
 
     // Click on overflow button.
-    gfx::Point screen_point = overflow_element->GetScreenBounds().CenterPoint();
     if (!ui_test_utils::SendMouseMoveSync(screen_point) ||
         !ui_test_utils::SendMouseEventsSync(
             ui_controls::LEFT, ui_controls::DOWN | ui_controls::UP)) {
@@ -5102,6 +5231,96 @@ IN_PROC_BROWSER_TEST_F(WebUIToolbarFullyEnabledInteractiveUiTest,
 
   // Close the menu. Not strictly needed, but seems a good idea.
   overflow_menu->root_menu_item()->Cancel();
+}
+
+// Test that WebUIPinnedToolbarActions::GetBubbleAnchorAsync() resolves to an
+// anchor matching the overflow button's bounds when pinned toolbar actions are
+// overflowed, including when multiple actions are overflowed simultaneously.
+IN_PROC_BROWSER_TEST_F(WebUIToolbarFullyEnabledInteractiveUiTest,
+                       OverflowedPinnedActionBubbleAnchor) {
+  // Wait for the WebUI toolbar to finish initializing before forcing overflow.
+  ASSERT_TRUE(WaitForTrackedElements({kToolbarForwardButtonElementId}));
+
+  // Set the spacer width to the full width of the window and wait for the
+  // overflow button to appear (and the forward button to hide) so pinned
+  // toolbar actions will immediately overflow when pinned.
+  gfx::Rect window_bounds = browser()->GetWindow()->GetBounds();
+  ASSERT_EQ(SetSpacerWidth(window_bounds.width()), true);
+  ASSERT_TRUE(WaitForTrackedElements({kToolbarOverflowButtonElementId},
+                                     {kToolbarForwardButtonElementId}));
+
+  // Pin two actions while the toolbar is too narrow to display them.
+  PinnedToolbarActionsModel* pinned_actions_model =
+      PinnedToolbarActionsModel::Get(browser()->GetProfile());
+  pinned_actions_model->UpdatePinnedState(kActionShowDownloads, true);
+  pinned_actions_model->UpdatePinnedState(kActionSidePanelShowBookmarks, true);
+
+  auto* pinned_actions = GetWebUIToolbar()->GetPinnedToolbarActions();
+  ASSERT_TRUE(pinned_actions);
+
+  // Request bubble anchors asynchronously for both overflowed actions. Neither
+  // should hang, and both should resolve to TrackedElements with the overflow
+  // button's screen bounds.
+  views::BubbleAnchor downloads_anchor;
+  views::BubbleAnchor bookmarks_anchor;
+  base::RunLoop downloads_run_loop;
+  base::RunLoop bookmarks_run_loop;
+
+  pinned_actions->GetBubbleAnchorAsync(
+      kActionShowDownloads,
+      base::BindLambdaForTesting([&](BubbleAnchorResult result) {
+        downloads_run_loop.Quit();
+        ASSERT_TRUE(result.has_value());
+        downloads_anchor = result.value();
+      }));
+  pinned_actions->GetBubbleAnchorAsync(
+      kActionSidePanelShowBookmarks,
+      base::BindLambdaForTesting([&](BubbleAnchorResult result) {
+        bookmarks_run_loop.Quit();
+        ASSERT_TRUE(result.has_value());
+        bookmarks_anchor = result.value();
+      }));
+
+  downloads_run_loop.Run();
+  bookmarks_run_loop.Run();
+
+  ui::TrackedElement* overflow_element =
+      GetTrackedElement(kToolbarOverflowButtonElementId);
+  ASSERT_TRUE(overflow_element);
+
+  ASSERT_TRUE(downloads_anchor.GetIfElement());
+  ASSERT_TRUE(bookmarks_anchor.GetIfElement());
+  EXPECT_EQ(downloads_anchor.GetIfElement()->GetScreenBounds(),
+            bookmarks_anchor.GetIfElement()->GetScreenBounds());
+
+  // Pinning actions unhides #pinnedToolbarActions (even when all of its
+  // children are overflowed), which shifts the overflow button by a flex gap.
+  // Wait for the overflow button's own TrackedElement to receive its debounced
+  // bounds update so it matches the newly registered overflow anchors.
+  EXPECT_TRUE(base::test::RunUntil([&]() {
+    return downloads_anchor.GetIfElement()->GetScreenBounds() ==
+           overflow_element->GetScreenBounds();
+  }));
+  EXPECT_EQ(bookmarks_anchor.GetIfElement()->GetScreenBounds(),
+            overflow_element->GetScreenBounds());
+
+  // Synchronous GetBubbleAnchor() should also return the overflow button's
+  // bounds.
+  views::BubbleAnchor sync_downloads_anchor =
+      pinned_actions->GetBubbleAnchor(kActionShowDownloads);
+  ASSERT_TRUE(sync_downloads_anchor.GetIfElement());
+  EXPECT_EQ(sync_downloads_anchor.GetIfElement()->GetScreenBounds(),
+            overflow_element->GetScreenBounds());
+
+  // Unpinning an overflowed action should unregister its tracked element.
+  const ui::ElementIdentifier bookmarks_element_id =
+      bookmarks_anchor.GetIfElement()->identifier();
+  // Release `bookmarks_anchor` before unpinning so its
+  // `raw_ptr<TrackedElement>` does not dangle when the tracked element is
+  // destroyed.
+  bookmarks_anchor = views::BubbleAnchor();
+  pinned_actions_model->UpdatePinnedState(kActionSidePanelShowBookmarks, false);
+  EXPECT_TRUE(WaitForTrackedElementHidden(bookmarks_element_id));
 }
 
 #if !BUILDFLAG(IS_CHROMEOS)

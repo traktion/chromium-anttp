@@ -2476,6 +2476,21 @@ recorded in the same way, even if they fit the naming pattern. -->
   </summary>
 </histogram>
 
+<histogram name="Accessibility.PdfHeuristics.ImageClassification"
+    enum="PdfAccessibilityImageClassification" expires_after="2027-08-01">
+  <owner>kristislee@google.com</owner>
+  <owner>komo-eng@google.com</owner>
+  <owner>chrome-a11y-core@google.com</owner>
+  <summary>
+    Records the first matching trait, if any, of an image added to a PDF page's
+    accessibility tree when heuristic accessibility enhancements are enabled,
+    e.g. a full-page background, thin strip, or tiny icon. Unlabeled images
+    under 5px and images on pages that Chrome OCRs aren't added to the tree, so
+    they aren't recorded. Recorded once per image when the page's accessibility
+    tree is built.
+  </summary>
+</histogram>
+
 <histogram name="Accessibility.PdfHeuristics.ListEndReason"
     enum="PdfAccessibilityListEndReason" expires_after="2027-08-01">
   <owner>kristislee@google.com</owner>
@@ -2546,6 +2561,38 @@ recorded in the same way, even if they fit the naming pattern. -->
     PDF document, including pages with no tables. Pages with no text aren't
     recorded. Recorded once per page when the page's accessibility tree is
     built.
+  </summary>
+</histogram>
+
+<histogram name="Accessibility.PdfHeuristics.TableDetectionLimitExceeded"
+    enum="PdfAccessibilityTableDetectionLimitExceeded"
+    expires_after="2027-08-01">
+  <owner>kristislee@google.com</owner>
+  <owner>komo-eng@google.com</owner>
+  <owner>chrome-a11y-core@google.com</owner>
+  <summary>
+    Records each size limit exceeded on a page of an untagged PDF document,
+    which drops possible table borders or grids, e.g. on dense vector drawings
+    like maps. Pages with no text aren't recorded, matching
+    Accessibility.PdfHeuristics.TableCountPerPage, whose total count gives the
+    number of pages checked. Recorded at most once per limit per page when the
+    page's accessibility tree is built.
+  </summary>
+</histogram>
+
+<histogram name="Accessibility.PdfHeuristics.TableDetectionTime"
+    units="microseconds" expires_after="2027-08-01">
+  <owner>kristislee@google.com</owner>
+  <owner>komo-eng@google.com</owner>
+  <owner>chrome-a11y-core@google.com</owner>
+  <summary>
+    Records the renderer-side time spent detecting tables on a page of an
+    untagged PDF document: finding ruling lines, splitting text runs at vertical
+    lines, and detecting grid tables. Doesn't include extracting line segments
+    and filled rectangles from the PDF. Pages with no text aren't recorded.
+    Recorded once per page when the page's accessibility tree is built.
+
+    Note: This metric is only recorded on devices with high-resolution clocks.
   </summary>
 </histogram>
 
@@ -2804,7 +2851,7 @@ recorded in the same way, even if they fit the naming pattern. -->
 
 <histogram
     name="Accessibility.Performance.BrowserAccessibilityCocoa::childrenChanged"
-    units="microseconds" expires_after="2027-04-04">
+    units="microseconds" expires_after="2027-06-06">
   <owner>dtseng@chromium.org</owner>
   <owner>chrome-a11y-core@google.com</owner>
   <summary>
@@ -2880,7 +2927,7 @@ recorded in the same way, even if they fit the naming pattern. -->
 </histogram>
 
 <histogram name="Accessibility.Performance.FinalizingTreeLifecycleStage"
-    units="microseconds" expires_after="2027-04-04">
+    units="microseconds" expires_after="2027-06-06">
   <owner>lucasradaelli@google.com</owner>
   <owner>mschillaci@google.com</owner>
   <owner>lucasradaelli@google.com</owner>
@@ -3193,6 +3240,22 @@ recorded in the same way, even if they fit the naming pattern. -->
     <variant name="UMA_API_TEXTRANGE_MOVEENPOINTBYRANGE"
         summary="moves endpoint by the given range."/>
   </token>
+</histogram>
+
+<histogram name="Accessibility.ReadAnything.AiPlayback.FeedbackDialogOutcome"
+    enum="ReadAnythingAiPlaybackFeedbackDialogOutcome"
+    expires_after="2027-06-01">
+  <owner>srdzzz@google.com</owner>
+  <owner>read-aloud-tiger-team@google.com</owner>
+  <owner>komo-eng@google.com</owner>
+  <owner>chrome-a11y-core@google.com</owner>
+  <summary>
+    Records whether the AI Playback negative feedback dialog in Reading Mode was
+    submitted or cancelled/dismissed by the user. Recorded in WebUI on explicit
+    user submit or close (not on programmatic teardown such as navigation,
+    hiding Reading Mode, or toggling AI Playback off), regardless of whether the
+    browser accepts the submission.
+  </summary>
 </histogram>
 
 <histogram name="Accessibility.ReadAnything.AiPlayback.FeedbackSentiment"
@@ -3853,6 +3916,9 @@ recorded in the same way, even if they fit the naming pattern. -->
     request.
   </summary>
   <token key="Action">
+    <variant name="CollapseSelection"
+        summary="requested to collapse the tab's selection"/>
+    <variant name="Copy" summary="requested to copy the tab's selection"/>
     <variant name="ImageDataDownload" summary="requested to download an image"/>
     <variant name="LinkClick" summary="requested to click a link"/>
     <variant name="ScrollToTargetNode"
@@ -4999,6 +5065,35 @@ recorded in the same way, even if they fit the naming pattern. -->
     For distillable pages, records if the distillation result made it within the
     magic toolbar button timeout. Recorded when ReaderModeActionProvider gets a
     distillation result.
+  </summary>
+</histogram>
+
+<histogram name="DomDistiller.Android.Eligibility.Latency" units="ms"
+    expires_after="2027-06-01">
+  <owner>wylieb@google.com</owner>
+  <owner>chrome-reader-mode-team@google.com</owner>
+  <summary>
+    Records the time from starting a Reading Mode eligibility decision (at
+    DOMContentLoaded) to the result, including the start delay and the
+    Optimization Guide request. Logged when the eligibility decision completes
+    for the current page. Not logged when --reader-mode-heuristics forces the
+    result or when the page fails the URL or content type check. Only recorded
+    when ReaderModeEligibilityDecider is enabled.
+  </summary>
+</histogram>
+
+<histogram name="DomDistiller.Android.Eligibility.Result"
+    enum="ReaderModeHeuristicResult" expires_after="2027-06-01">
+  <owner>wylieb@google.com</owner>
+  <owner>chrome-reader-mode-team@google.com</owner>
+  <summary>
+    Records the result of the Reading Mode eligibility decision: the Readability
+    heuristic, followed by the Optimization Guide READER_MODE_ELIGIBLE hint when
+    the heuristic says eligible. Logged when the eligibility decision completes.
+    Not logged when --reader-mode-heuristics forces the result or when the page
+    fails the URL or content type check. Only recorded when
+    ReaderModeEligibilityDecider is enabled. Matches
+    IOS.ReaderMode.Heuristic.Result.
   </summary>
 </histogram>
 

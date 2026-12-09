@@ -10,6 +10,8 @@
 #include "base/strings/string_util.h"
 #include "chrome/browser/android/tab_android.h"
 #include "chrome/browser/profiles/profile.h"
+#include "components/actor/core/actor_surface_handle.h"
+#include "components/actor/core/task_source_info.h"
 #include "third_party/jni_zero/default_conversions.h"
 
 // Must come after headers that provide symbols used by @JniType.
@@ -63,13 +65,22 @@ std::optional<std::string> ActorTaskAndroid::GetGlicConversationId() {
   if (!task_) {
     return std::nullopt;
   }
-  if (task_->source_info().type == actor::TaskSourceInfo::Client::kGlic &&
-      task_->source_info().id.has_value() &&
-      !task_->source_info().id->empty() &&
-      base::IsStringUTF8(*task_->source_info().id)) {
-    return task_->source_info().id;
+  const TaskSourceInfo& source_info = task_->source_info();
+  std::optional<std::string> conversation_id;
+  if (source_info.conversation) {
+    switch (source_info.conversation->provider) {
+      case TaskSourceInfo::Conversation::Provider::kGemini:
+        conversation_id = source_info.conversation->id;
+        break;
+    }
+  } else if (source_info.type == TaskSourceInfo::Client::kGlic) {
+    conversation_id = source_info.id;
   }
-  return std::nullopt;
+  if (!conversation_id || conversation_id->empty() ||
+      !base::IsStringUTF8(*conversation_id)) {
+    return std::nullopt;
+  }
+  return conversation_id;
 }
 
 std::string ActorTaskAndroid::GetCurrentActionName() {
@@ -119,7 +130,7 @@ std::vector<int32_t> ActorTaskAndroid::GetLastActedTabs() {
 }
 
 int32_t ActorTaskAndroid::GetLastActuatedTabId() {
-  auto handle = task_->GetLastActuatedTabHandle();
+  auto handle = task_->GetLastActuatedActorSurface().GetTabHandle();
   auto* tab_android = TabAndroid::FromTabHandle(handle);
   return tab_android ? tab_android->GetAndroidId() : TabAndroid::kInvalidTabId;
 }

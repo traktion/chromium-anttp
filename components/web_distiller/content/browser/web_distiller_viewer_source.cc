@@ -382,8 +382,10 @@ std::string WebDistillerViewerSource::GetContentSecurityPolicy(
       return "base-uri 'none';";
     case network::mojom::CSPDirectiveName::StyleSrc:
       return "style-src 'self' https://fonts.googleapis.com;";
-    case network::mojom::CSPDirectiveName::ChildSrc:
-      return "child-src *;";
+    case network::mojom::CSPDirectiveName::FrameSrc:
+      return viewer::kFrameSrcCspDirective;
+    case network::mojom::CSPDirectiveName::FencedFrameSrc:
+      return "fenced-frame-src 'none';";
     case network::mojom::CSPDirectiveName::RequireTrustedTypesFor:
     case network::mojom::CSPDirectiveName::TrustedTypes:
       // This removes require-trusted-types-for and trusted-types directives

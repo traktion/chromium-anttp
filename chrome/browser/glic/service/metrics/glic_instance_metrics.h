@@ -29,6 +29,7 @@
 #include "chrome/browser/glic/service/metrics/glic_metrics_session_manager.h"
 #include "chrome/browser/glic/service/metrics/metrics_types.h"
 #include "chrome/browser/glic/suggestions/contextual_cueing_enums.h"
+#include "net/base/net_errors.h"
 #include "url/gurl.h"
 
 class PrefService;
@@ -170,9 +171,8 @@ class GlicInstanceMetrics : public GlicInstanceMetricsBackwardsCompatibility {
                                    bool is_new_tab_page,
                                    ZeroStateSuggestionsSource source);
 
-  // TODO(crbug.com/545714879): Remove OptInShownCallback once
-  // OnFreOptInShown is logged directly or via direct profile helpers instead of
-  // bubbling up to GlicOnboardingTracker.
+  // Callback invoked when the opt-in dialog/FRE content actually renders so
+  // profile onboarding metrics can record the shown funnel step.
   using OptInShownCallback = base::RepeatingCallback<void(ukm::SourceId)>;
   void SetOptInShownCallback(OptInShownCallback callback) {
     opt_in_shown_callback_ = std::move(callback);
@@ -298,9 +298,12 @@ class GlicInstanceMetrics : public GlicInstanceMetricsBackwardsCompatibility {
   void OnWebUiStateChanged(mojom::WebUiState state);
 
   // Called when the client failed to become usable. Records the
-  // Glic.ClientError structured metrics event, joined to the in-flight
-  // invocation if there is one.
-  void OnClientLoadError(ClientLoadErrorReason reason);
+  // Glic.ClientLoadError structured metrics event, joined to the in-flight
+  // invocation if there is one. When `net_error` is present and non-`net::OK`,
+  // records it as a positive `NetErrorCodes` value
+  // (`-static_cast<int>(*net_error)`).
+  void OnClientLoadError(ClientLoadErrorReason reason,
+                         std::optional<net::Error> net_error = std::nullopt);
 
   // Called when the client is ready to show.
   void OnClientReady();
@@ -488,10 +491,11 @@ class GlicInstanceMetrics : public GlicInstanceMetricsBackwardsCompatibility {
   void MaybeRecordOptInImpression();
 
   // An FRE attempt: one open of this instance while the profile has not
-  // consented, keyed by the invocation that opened it. It is the unit the
-  // FreImpression and FreDecision structured events describe, and it is
-  // instance scoped so that several unconsented instances (or a warm-pool
-  // instance that is never shown) cannot be mistaken for one another.
+  // consented, keyed by the invocation that opened it. It drives both the
+  // FreImpression/FreDecision structured events and the per-instance
+  // Fre.{Shown,Dismissed,Accept}* UMA/actions, and is instance-scoped so
+  // concurrent unconsented instances (or a warm-pool instance that is never
+  // shown) cannot interfere with one another.
   struct FreAttempt {
     // The invocation in flight when the attempt started, if any. Kept after
     // the invocation terminates, since a toggle invocation completes as soon
@@ -502,7 +506,8 @@ class GlicInstanceMetrics : public GlicInstanceMetricsBackwardsCompatibility {
     bool impression_recorded = false;
   };
 
-  // Starts an FRE attempt on open while unconsented.
+  // Starts an FRE attempt and records Fre.Shown* UMA/actions on open while
+  // unconsented.
   void MaybeStartFreAttempt();
   // Records the FreImpression event for the attempt in flight once the guest
   // has reported the opt-in impression and the panel is visible with the
@@ -512,10 +517,12 @@ class GlicInstanceMetrics : public GlicInstanceMetricsBackwardsCompatibility {
   // Records the FreImpression event for the attempt in flight, once. Called
   // directly when the native FRE card is shown, which needs no web client.
   void RecordFreImpression();
-  // Records a FreDecision event and ends the attempt. Decisions the user
-  // made (kAccepted, kNoThanks) are recorded even without an attempt in
-  // flight; the others only end one, and become kAcceptedElsewhere if the
-  // profile has consented through another instance or surface by then.
+  // Records a FreDecision structured event and the corresponding
+  // Fre.{Accept,Dismissed}* UMA/actions, then ends the attempt. Decisions the
+  // user made (kAccepted, kNoThanks) are recorded as structured events even
+  // without an attempt in flight; the others only end one, and become
+  // kAcceptedElsewhere if the profile has consented through another instance or
+  // surface by then.
   void RecordFreDecision(FreDecision decision);
 
   // Records the duration and prompt count for the first time the side panel is
@@ -718,7 +725,19 @@ class GlicInstanceMetrics : public GlicInstanceMetricsBackwardsCompatibility {
 
   base::flat_set<SafeEmbedderKey> seen_embedders_;
 
-  std::vector<std::unique_ptr<GlicCuiTracker>> cui_trackers_;
+  // Fixed slots for pending CUI trackers (at most one per type). Replacing an
+  // active slot destroys the previous tracker and resolves it as
+  // kUnknownCancel via ~GlicCuiTracker().
+  enum class CuiTrackerSlot : size_t {
+    kFreImpression = 0,
+    kSubmitQuery = 1,
+    kResponseCompletion = 2,
+    kMaxValue = kResponseCompletion,
+  };
+  static constexpr size_t kCuiTrackerSlotCount =
+      static_cast<size_t>(CuiTrackerSlot::kMaxValue) + 1;
+  std::array<std::unique_ptr<GlicCuiTracker>, kCuiTrackerSlotCount>
+      cui_trackers_;
 
   // Number of user prompts submitted while the instance is in side panel mode.
   // Incremented on user input when current_ui_mode_ is kSidePanel, and logged

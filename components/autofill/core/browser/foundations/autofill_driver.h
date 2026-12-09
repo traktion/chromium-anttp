@@ -250,7 +250,9 @@ class AutofillDriver {
   // Triggers a form_extraction on all frames of the same frame tree. Calls
   // `form_extraction_finished_callback` when all frames reported back
   // being done. `success == false` indicates that in some frame, a
-  // form_extraction was triggered while another form_extraction was ongoing.
+  // form_extraction was triggered while another form_extraction was ongoing or
+  // form extraction was aborted (e.g., due to frame navigation, detachment, or
+  // renderer process exit).
   //
   // If `force` is true, the form cache in all frames is cleared before
   // extracting forms so that all forms are re-extracted.
@@ -406,11 +408,11 @@ class AutofillDriver {
   virtual void ScrollFieldIntoView(FieldGlobalId field_id) = 0;
 
   // Loads `script` in this driver's frame's current document to detect, read
-  // and fill custom form controls. `callback` is run with whether the script
-  // was loaded successfully.
+  // and fill custom form controls. `callback` is run with the result.
   virtual void LoadCustomFormControlScript(
       const std::string& script,
-      base::OnceCallback<void(bool success)> callback) = 0;
+      base::OnceCallback<void(mojom::CustomFormControlOperationResult)>
+          callback) = 0;
 
   // Returns whether a value of type `filled_type` can be filled into `field`
   // from a fill operation triggered on `trigger_origin`, according to the

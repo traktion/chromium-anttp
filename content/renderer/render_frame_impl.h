@@ -83,7 +83,6 @@
 #include "third_party/blink/public/common/renderer_preferences/renderer_preferences.h"
 #include "third_party/blink/public/common/subresource_load_metrics.h"
 #include "third_party/blink/public/common/tokens/tokens.h"
-#include "third_party/blink/public/common/unique_name/unique_name_helper.h"
 #include "third_party/blink/public/mojom/browser_interface_broker.mojom.h"
 #include "third_party/blink/public/mojom/choosers/file_chooser.mojom.h"
 #include "third_party/blink/public/mojom/commit_result/commit_result.mojom.h"
@@ -297,9 +296,6 @@ class CONTENT_EXPORT RenderFrameImpl
 
   ~RenderFrameImpl() override;
 
-  // Returns the unique name of the RenderFrame.
-  const std::string& unique_name() const { return unique_name_helper_.value(); }
-
   // Returns the blink::WebFrameWidget attached to the local root of this
   // frame.
   blink::WebFrameWidget* GetLocalRootWebFrameWidget();
@@ -501,7 +497,8 @@ class CONTENT_EXPORT RenderFrameImpl
   blink::WebLocalFrame* CreateChildFrame(
       blink::mojom::TreeScopeType scope,
       const blink::WebString& name,
-      const blink::WebString& fallback_name,
+      const blink::WebString& unique_name,
+      bool is_created_by_script,
       const blink::FramePolicy& frame_policy,
       const blink::WebFrameOwnerProperties& frame_owner_properties,
       blink::FrameOwnerElementType frame_owner_element_type,
@@ -511,7 +508,6 @@ class CONTENT_EXPORT RenderFrameImpl
   blink::WebFrame* FindFrame(const blink::WebString& name) override;
   void WillDetach(blink::DetachReason detach_reason) override;
   void FrameDetached(blink::DetachReason detach_reason) override;
-  void DidChangeName(const blink::WebString& name) override;
   void BeginNavigation(std::unique_ptr<blink::WebNavigationInfo> info) override;
   void DidCreateDocumentLoader(
       blink::WebDocumentLoader* document_loader) override;
@@ -549,7 +545,6 @@ class CONTENT_EXPORT RenderFrameImpl
   void AbortClientNavigation(bool for_new_navigation) override;
   void DidChangeSelection(bool is_empty_selection,
                           blink::SyncCondition force_sync) override;
-  void DidFinishHandlingInputEvent() override;
   void FocusedElementChanged(const blink::WebElement& element) override;
   void FinalizeRequest(blink::WebURLRequest& request) override;
   std::optional<blink::WebURL> WillSendRequest(
@@ -605,8 +600,6 @@ class CONTENT_EXPORT RenderFrameImpl
   // when the browser selection may be out of sync with the renderer due to
   // incorrect prediction.
   void SyncSelectionIfRequired(blink::SyncCondition force_sync) override;
-  // Sends the text input state and the selection to the browser.
-  void SendSelectionUpdate(blink::SyncCondition force_sync);
   void CreateAudioInputStream(
       blink::CrossVariantMojoRemote<
           blink::mojom::RendererAudioInputStreamFactoryClientInterfaceBase>
@@ -1118,29 +1111,6 @@ class CONTENT_EXPORT RenderFrameImpl
   // |frame_| has been invalidated.
   bool is_main_frame_;
 
-  class UniqueNameFrameAdapter : public blink::UniqueNameHelper::FrameAdapter {
-   public:
-    explicit UniqueNameFrameAdapter(RenderFrameImpl* render_frame);
-    ~UniqueNameFrameAdapter() override;
-
-    // FrameAdapter overrides:
-    bool IsMainFrame() const override;
-    bool IsCandidateUnique(std::string_view name) const override;
-    int GetSiblingCount() const override;
-    int GetChildCount() const override;
-    std::vector<std::string> CollectAncestorNames(
-        BeginPoint begin_point,
-        bool (*should_stop)(std::string_view)) const override;
-    std::vector<int> GetFramePosition(BeginPoint begin_point) const override;
-
-   private:
-    blink::WebLocalFrame* GetWebFrame() const;
-
-    raw_ptr<RenderFrameImpl> render_frame_;
-  };
-  UniqueNameFrameAdapter unique_name_frame_adapter_;
-  blink::UniqueNameHelper unique_name_helper_;
-
   // Indicates whether the frame has been inserted into the frame tree yet or
   // not.
   //
@@ -1186,10 +1156,6 @@ class CONTENT_EXPORT RenderFrameImpl
   DidStartResponseCallback did_start_response_callback_;
   DidCompleteResponseCallback did_complete_response_callback_;
   DidCancelResponseCallback did_cancel_response_callback_;
-
-  // Set when a selection change made while handling an input event has not
-  // been sent to the browser yet.
-  std::optional<blink::SyncCondition> deferred_selection_update_;
 
   // The text selection the last time DidChangeSelection got called. May contain
   // additional characters before and after the selected text, for IMEs. The

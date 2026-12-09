@@ -12,6 +12,15 @@ namespace {
 // Bounds of a view filling a folded iPhone Duo's screen in portrait.
 constexpr CGRect kFoldedViewBounds = {{0, 0}, {466, 678}};
 
+// Width of the vertical bar column on a folded iPhone Duo.
+constexpr CGFloat kColumnWidth = 84;
+
+// Frames of the vertical bar column on the right and left edges of
+// `kFoldedViewBounds`.
+constexpr CGRect kRightColumnFrame = {{466 - kColumnWidth, 0},
+                                      {kColumnWidth, 678}};
+constexpr CGRect kLeftColumnFrame = {{0, 0}, {kColumnWidth, 678}};
+
 // Returns a trait collection with `size_class` as its horizontal size class.
 UITraitCollection* TraitsWithHorizontalSizeClass(
     UIUserInterfaceSizeClass size_class) {
@@ -122,7 +131,7 @@ TEST_F(VerticalBarUtilTest, FoldedLayoutFollowsHorizontalSizeClass) {
 
 // Tests that the bar is inactive when the system reports no bar edge, as for
 // standalone trait collections and non-Duo devices. The active case needs a
-// real Duo window and is covered by EarlGrey tests.
+// window where the system reserved the column, so it isn't covered here.
 TEST_F(VerticalBarUtilTest, InactiveWithoutSystemBarEdge) {
   EXPECT_FALSE(IsVerticalBarActive(
       TraitsWithHorizontalSizeClass(UIUserInterfaceSizeClassCompact)));
@@ -146,6 +155,20 @@ TEST_F(VerticalBarUtilTest, ColumnFrameForTesting) {
 TEST_F(VerticalBarUtilTest, NoColumnFrameWhenInactive) {
   UIView* view = [[UIView alloc] initWithFrame:kFoldedViewBounds];
   EXPECT_TRUE(CGRectIsNull(VerticalBarColumnFrame(view)));
+}
+
+// Tests that the column insets keep content out of a column on either edge,
+// and that there are none without a column.
+TEST_F(VerticalBarUtilTest, ColumnInsetsForFrame) {
+  EXPECT_TRUE(UIEdgeInsetsEqualToEdgeInsets(
+      UIEdgeInsetsMake(0, 0, 0, kColumnWidth),
+      VerticalBarColumnInsetsForFrame(kFoldedViewBounds, kRightColumnFrame)));
+  EXPECT_TRUE(UIEdgeInsetsEqualToEdgeInsets(
+      UIEdgeInsetsMake(0, kColumnWidth, 0, 0),
+      VerticalBarColumnInsetsForFrame(kFoldedViewBounds, kLeftColumnFrame)));
+  EXPECT_TRUE(UIEdgeInsetsEqualToEdgeInsets(
+      UIEdgeInsetsZero,
+      VerticalBarColumnInsetsForFrame(kFoldedViewBounds, CGRectNull)));
 }
 
 // Tests that the column is the full-height strip under the larger side inset,

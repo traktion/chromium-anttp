@@ -85,7 +85,8 @@ base::LazyInstance<base::TestDiscardableMemoryAllocator>::DestructorAtExit
 
 bool g_initialized_once = false;
 
-ExamplesExitCode ExamplesMainProc(bool under_test, ExampleVector examples) {
+ExamplesExitCode ExamplesMainProc(bool under_test,
+                                  ExampleDescriptorVector examples) {
   base::test::AllowCheckIsTestForTesting();
 
 #if BUILDFLAG(IS_WIN)
@@ -225,11 +226,11 @@ ExamplesExitCode ExamplesMainProc(bool under_test, ExampleVector examples) {
 #endif
 
     if (examples.empty()) {
-      views::examples::ShowExamplesWindow(run_loop.QuitClosure());
-    } else {
-      views::examples::ShowExamplesWindow(run_loop.QuitClosure(),
-                                          std::move(examples));
+      examples = CreateExampleDescriptors();
     }
+    views::examples::ShowExamplesWindow(run_loop.QuitClosure(),
+                                        std::move(examples),
+                                        gfx::NativeWindow(), under_test);
 
     run_loop.Run();
 

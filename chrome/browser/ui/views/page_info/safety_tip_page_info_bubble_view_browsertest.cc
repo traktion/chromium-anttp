@@ -413,8 +413,8 @@ class SafetyTipPageInfoBubbleViewBrowserTest : public InProcessBrowserTest {
   // at the index in the UKM data specified by |expected_idx|.
   void CheckHeuristicsUkmRecord(const HeuristicsTestCase& test_case,
                                 size_t expected_idx) {
-    std::vector<raw_ptr<const ukm::mojom::UkmEntry, DanglingUntriaged>>
-        entries = test_ukm_recorder_->GetEntriesByName(
+    std::vector<raw_ptr<const ukm::mojom::UkmEntry>> entries =
+        test_ukm_recorder_->GetEntriesByName(
             ukm::builders::Security_SafetyTip::kEntryName);
 
     EXPECT_LT(expected_idx, entries.size());
@@ -1371,6 +1371,37 @@ IN_PROC_BROWSER_TEST_F(SafetyTipPageInfoBubbleViewBrowserTest,
 
   test_helper()->CheckSafetyTipUkmCount(1);
   test_helper()->CheckInterstitialUkmCount(0);
+}
+
+// Tests that crashing the primary main frame closes the Safety Tip without
+// recording kCloseTab, and switching back to the crashed tab does not re-show
+// the bubble while the frame is not live.
+IN_PROC_BROWSER_TEST_F(SafetyTipPageInfoBubbleViewBrowserTest,
+                       CloseOnPrimaryMainFrameCrash) {
+  base::HistogramTester histogram_tester;
+
+  const GURL kNavigatedUrl = GetURL("accounts-google.com");
+  SetEngagementScore(browser(), kNavigatedUrl, kLowEngagement);
+  NavigateToURL(browser(), kNavigatedUrl,
+                ui::mojom::WindowOpenDisposition::kCurrentTab);
+  ASSERT_TRUE(IsUIShowing());
+
+  views::test::WidgetDestroyedWaiter waiter(
+      PageInfoBubbleViewBase::GetPageInfoBubbleForTesting(web_contents())
+          ->GetWidget());
+  content::CrashTab(web_contents());
+  waiter.Wait();
+
+  EXPECT_FALSE(IsUIShowing());
+  histogram_tester.ExpectUniqueSample(
+      GetInteractionHistogram("SafetyTip_Lookalike"),
+      SafetyTipInteraction::kNoAction, 1);
+
+  NavigateToURL(browser(), GURL("about:blank"),
+                ui::mojom::WindowOpenDisposition::kNewForegroundTab);
+  browser()->GetTabStripModel()->ActivateTabAt(0);
+  base::RunLoop().RunUntilIdle();
+  EXPECT_FALSE(IsUIShowing());
 }
 
 // Ensure that a metrics-only heuristic doesn't show up in PageInfo. Also

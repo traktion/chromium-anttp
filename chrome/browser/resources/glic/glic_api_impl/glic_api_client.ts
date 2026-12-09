@@ -54,6 +54,7 @@ import type {                                  //
              ChromeVersion,                    //
              ClientErrorDialogType,            //
              ConversationInfo,                 //
+             ConversationStatus,               //
              CounterAbuseVerdict,              //
              CreateTabOptions,                 //
              DataTransferActionsBlockedNotice, //
@@ -88,6 +89,7 @@ import type {                                  //
              ResizeWindowOptions,              //
              ScriptToolRejection,              //
              SendTabToSelfDevice,              //
+             SendTabToSelfRequest,             //
              SwitchAssistantOptions,           //
              SwitchAssistantResponse,          //
              TabContextOptions,                //
@@ -110,6 +112,7 @@ import {                                     //
   bitmapN32ToRGBAImage,                      //
   captureRegionResultToClient,               //
   conversationInfoFromClient,                //
+  conversationStatusToMojo,                  //
   conversionSettings,                        //
   counterAbuseVerdictFromClient,             //
   createTabOptionsFromClient,                //
@@ -132,7 +135,9 @@ import {                                     //
   pinCandidateToClient,                      //
   pinTabsOptionsToMojo,                      //
   replaceProperties,                         //
+  scriptToolRejectionsFromClient,            //
   sendTabToSelfDeviceToClient,               //
+  sendTabToSelfRequestFromClient,            //
   tabContextOptionsFromClient,               //
   tabContextToClient,                        //
   tabDataToClient,                           //
@@ -286,7 +291,7 @@ export class GlicBrowserHostImpl implements GlicBrowserHost,
         new WebClientHandlerRemote(),
         {prefix: 'WebClientHandler', hangOnDisconnect: true});
     this.handler.onConnectionError.addListener(() => {
-      console.warn(`Mojo connection error in glic host`);
+      console.warn('Mojo connection error in glic host');
     });
     const receiver = this.handler.$.bindNewPipeAndPassReceiver();
     receiver.bindInBrowser();
@@ -479,6 +484,8 @@ export class GlicBrowserHostImpl implements GlicBrowserHost,
     if (!this.hostCapabilities.has(HostCapability.SEND_TAB_TO_SELF)) {
       // MOJO_RUNTIME_FEATURE_GATED GetSendTabToSelfDevices
       this.getSendTabToSelfDevices = undefined;
+      // MOJO_RUNTIME_FEATURE_GATED SendTabToSelf
+      this.sendTabToSelf = undefined;
     }
 
     if (!this.hostCapabilities.has(HostCapability.DRIVE_PICKER)) {
@@ -762,8 +769,15 @@ export class GlicBrowserHostImpl implements GlicBrowserHost,
     this.handler.processCounterAbuseVerdict(idFromClient(tabId), mojoVerdict);
   }
 
-  reportScriptToolRejections(_rejections: ScriptToolRejection[]): void {
-    // TODO(b/567266220): Forward rejections to WebClientHandler.
+  reportScriptToolRejections(rejections: ScriptToolRejection[]): void {
+    if (!Array.isArray(rejections)) {
+      return;
+    }
+    const converted = scriptToolRejectionsFromClient(rejections);
+    if (converted.length === 0) {
+      return;
+    }
+    this.handler.reportScriptToolRejections(converted);
   }
 
   async closePanel(): Promise<void> {
@@ -801,6 +815,14 @@ export class GlicBrowserHostImpl implements GlicBrowserHost,
     return devices.map(sendTabToSelfDeviceToClient);
   }
 
+  async sendTabToSelf?(request: SendTabToSelfRequest): Promise<void> {
+    const {errorReason} = await this.handler.sendTabToSelf(
+        sendTabToSelfRequestFromClient(request));
+    if (errorReason !== null) {
+      throw new ErrorWithReasonImpl('sendTabToSelf', errorReason.valueOf());
+    }
+  }
+
   async getModelQualityClientId?(): Promise<string> {
     const {modelQualityClientId} = await this.handler.getModelQualityClientId();
     return modelQualityClientId;
@@ -833,6 +855,10 @@ export class GlicBrowserHostImpl implements GlicBrowserHost,
       throw new ErrorWithReasonImpl(
           'registerConversation', errorReason.valueOf());
     }
+  }
+
+  updateConversationStatus(status: ConversationStatus): void {
+    this.handler.updateConversationStatus(conversationStatusToMojo(status));
   }
 
   async getContextFromFocusedTab(options: TabContextOptions):
@@ -1550,7 +1576,7 @@ class PinCandidatesObservable extends ObservableValueImpl<PinCandidate[]>
   override activeSubscriptionChanged(hasActiveSubscription: boolean): void {
     super.activeSubscriptionChanged(hasActiveSubscription);
     if (this.isObsolete) {
-      console.warn(`getPinCandidates() observable is in use while obsolete.`);
+      console.warn('getPinCandidates() observable is in use while obsolete.');
       return;
     }
     if (hasActiveSubscription) {
@@ -1592,7 +1618,7 @@ class PinCandidatesObservable extends ObservableValueImpl<PinCandidate[]>
   setObsolete() {
     if (this.hasActiveSubscription()) {
       console.warn(
-          `getPinCandidates() observable was made obsolete with subscribers.`);
+          'getPinCandidates() observable was made obsolete with subscribers.');
     }
     this.isObsolete = true;
     this.disconnectFromSource();

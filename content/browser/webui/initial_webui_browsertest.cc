@@ -2,16 +2,27 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
 #include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
 #include "base/memory/ref_counted_memory.h"
 #include "base/test/bind.h"
 #include "base/test/scoped_feature_list.h"
+#include "base/values.h"
 #include "content/browser/renderer_host/navigation_controller_impl.h"
 #include "content/browser/renderer_host/render_frame_host_impl.h"
 #include "content/browser/web_contents/web_contents_impl.h"
 #include "content/browser/webui/web_ui_data_source_impl.h"
 #include "content/common/features.h"
+#include "content/public/browser/devtools_agent_host.h"
 #include "content/public/browser/navigation_handle.h"
+#include "content/public/browser/reload_type.h"
+#include "content/public/browser/web_contents_observer.h"
 #include "content/public/browser/webui_config.h"
 #include "content/public/browser/webui_config_map.h"
 #include "content/public/common/content_client.h"
@@ -22,12 +33,15 @@
 #include "content/public/test/content_browser_test.h"
 #include "content/public/test/content_browser_test_content_browser_client.h"
 #include "content/public/test/content_browser_test_utils.h"
+#include "content/public/test/test_devtools_protocol_client.h"
 #include "content/public/test/test_navigation_observer.h"
 #include "content/public/test/test_utils.h"
 #include "content/public/test/web_ui_browsertest_util.h"
 #include "content/shell/browser/shell.h"
 #include "content/test/content_browser_test_utils_internal.h"
 #include "services/network/public/mojom/content_security_policy.mojom.h"
+#include "testing/gmock/include/gmock/gmock.h"
+#include "url/gurl.h"
 #include "url/url_constants.h"
 
 namespace content {
@@ -41,6 +55,13 @@ class TestWebUIV2EnabledConfig : public DefaultWebUIConfig<WebUIController> {
   bool SupportsInProcessResourceLoadingV2() const override { return true; }
 };
 
+class TestInitialWebUIConfig : public TestWebUIV2EnabledConfig {
+ public:
+  explicit TestInitialWebUIConfig(std::string_view host)
+      : TestWebUIV2EnabledConfig(host) {}
+  bool IsInitialWebUI() const override { return true; }
+};
+
 class TestWebUIV2DisabledConfig : public DefaultWebUIConfig<WebUIController> {
  public:
   explicit TestWebUIV2DisabledConfig(std::string_view host)
@@ -48,27 +69,36 @@ class TestWebUIV2DisabledConfig : public DefaultWebUIConfig<WebUIController> {
   bool SupportsInProcessResourceLoadingV2() const override { return false; }
 };
 
-class InitialWebUIOverrideContentBrowserClient
-    : public ContentBrowserTestContentBrowserClient {
+class InitialWebUINavigationRecorder : public WebContentsObserver {
  public:
-  explicit InitialWebUIOverrideContentBrowserClient(
-      const GURL& initial_webui_url)
-      : initial_webui_url_(initial_webui_url) {}
+  explicit InitialWebUINavigationRecorder(WebContents* web_contents)
+      : WebContentsObserver(web_contents) {}
 
-  InitialWebUIOverrideContentBrowserClient(
-      const InitialWebUIOverrideContentBrowserClient&) = delete;
-  InitialWebUIOverrideContentBrowserClient& operator=(
-      const InitialWebUIOverrideContentBrowserClient&) = delete;
-
-  bool IsInitialWebUIURL(const GURL& url) override {
-    return initial_webui_url_ == url;
+  void DidStartNavigation(NavigationHandle* navigation_handle) override {
+    last_is_initial_webui_ = navigation_handle->IsInitialWebUINavigation();
   }
-  bool IsTopChromeWebUIURL(const GURL& url) override {
-    return url.SchemeIs("chrome") && url.DomainIs("top-chrome");
+
+  std::optional<bool> last_is_initial_webui() const {
+    return last_is_initial_webui_;
   }
 
  private:
-  GURL initial_webui_url_;
+  std::optional<bool> last_is_initial_webui_;
+};
+
+class TopChromeWebUIContentBrowserClient
+    : public ContentBrowserTestContentBrowserClient {
+ public:
+  TopChromeWebUIContentBrowserClient() = default;
+
+  TopChromeWebUIContentBrowserClient(
+      const TopChromeWebUIContentBrowserClient&) = delete;
+  TopChromeWebUIContentBrowserClient& operator=(
+      const TopChromeWebUIContentBrowserClient&) = delete;
+
+  bool IsTopChromeWebUIURL(const GURL& url) override {
+    return url.SchemeIs("chrome") && url.DomainIs("top-chrome");
+  }
 };
 
 class WebUITestWebUIControllerFactory : public WebUIControllerFactory {
@@ -96,7 +126,8 @@ class InitialWebUINavigationBrowserTest : public ContentBrowserTest {
   InitialWebUINavigationBrowserTest() {
     WebUIControllerFactory::RegisterFactory(&factory_);
     scoped_feature_list_.InitWithFeatures(
-        {features::kWebUIInProcessResourceLoadingV2}, {});
+        {features::kInitialWebUI, features::kWebUIInProcessResourceLoadingV2},
+        {});
   }
 
  protected:
@@ -114,13 +145,13 @@ IN_PROC_BROWSER_TEST_F(InitialWebUINavigationBrowserTest, CommitInitialWebUI) {
 
   auto& config_map = WebUIConfigMap::GetInstance();
   config_map.AddWebUIConfig(
-      std::make_unique<TestWebUIV2EnabledConfig>("foo.top-chrome"));
+      std::make_unique<TestInitialWebUIConfig>("foo.top-chrome"));
   base::ScopedClosureRunner cleanup_configs(base::BindLambdaForTesting([&]() {
     WebUIConfigMap::GetInstance().RemoveConfig(GURL("chrome://foo.top-chrome"));
   }));
 
-  // Make `url` an initial WebUI URL.
-  InitialWebUIOverrideContentBrowserClient content_browser_client(url);
+  // Make `url` a Top Chrome WebUI URL.
+  TopChromeWebUIContentBrowserClient content_browser_client;
 
   // Create a new WebContents, since initial WebUI navigations are only allowed
   // to happen as the first navigation in a new WebContents.
@@ -205,13 +236,13 @@ IN_PROC_BROWSER_TEST_F(InitialWebUINavigationBrowserTest,
 
   auto& config_map = WebUIConfigMap::GetInstance();
   config_map.AddWebUIConfig(
-      std::make_unique<TestWebUIV2EnabledConfig>("foo.top-chrome"));
+      std::make_unique<TestInitialWebUIConfig>("foo.top-chrome"));
   base::ScopedClosureRunner cleanup_configs(base::BindLambdaForTesting([&]() {
     WebUIConfigMap::GetInstance().RemoveConfig(GURL("chrome://foo.top-chrome"));
   }));
 
-  // Make `url` an initial WebUI URL.
-  InitialWebUIOverrideContentBrowserClient content_browser_client(url);
+  // Make `url` a Top Chrome WebUI URL.
+  TopChromeWebUIContentBrowserClient content_browser_client;
 
   // Use `SetRequestFilter()` to serve the main HTML from the browser process,
   // since a regular navigation does not load the response body within the
@@ -376,6 +407,75 @@ IN_PROC_BROWSER_TEST_F(InitialWebUINavigationBrowserTest,
   }
 }
 
+// Tests that `Target.getTargets` hides a WebContents created for the initial
+// WebUI, while still returning a regular WebContents (e.g. a tab) navigated to
+// the same initial WebUI URL.
+IN_PROC_BROWSER_TEST_F(InitialWebUINavigationBrowserTest,
+                       DevToolsGetTargetsKeepsOtherWebContentsVisible) {
+  GURL url("chrome://foo.top-chrome/");
+
+  auto& config_map = WebUIConfigMap::GetInstance();
+  config_map.AddWebUIConfig(
+      std::make_unique<TestInitialWebUIConfig>("foo.top-chrome"));
+  base::ScopedClosureRunner cleanup_configs(base::BindLambdaForTesting(
+      [&]() { WebUIConfigMap::GetInstance().RemoveConfig(url); }));
+
+  TopChromeWebUIContentBrowserClient content_browser_client;
+
+  // Serve the main HTML both in-process (for the initial WebUI navigation) and
+  // from the browser process (for the regular navigation in `shell()`).
+  WebUIDataSource* source = WebUIDataSource::CreateAndAdd(
+      contents()->GetBrowserContext(), "foo.top-chrome");
+  source->SetResourcePathToResponse("", "<!doctype html><body>bar</body>");
+  source->SetRequestFilter(
+      base::BindRepeating([](const std::string& path) { return path == ""; }),
+      base::BindRepeating([](const std::string& path,
+                             URLDataSource::GotDataCallback callback) {
+        std::move(callback).Run(base::MakeRefCounted<base::RefCountedString>(
+            "<!doctype html><body>bar</body>"));
+      }));
+
+  // Commit an initial WebUI navigation in a WebContents created for the initial
+  // WebUI.
+  WebContents::CreateParams initial_params(
+      contents()->GetBrowserContext(),
+      SiteInstance::CreateForURL(contents()->GetBrowserContext(), url));
+  initial_params.is_for_initial_webui = true;
+  std::unique_ptr<WebContents> initial_web_contents =
+      WebContents::Create(initial_params);
+  TestNavigationObserver initial_observer(initial_web_contents.get());
+  initial_web_contents->GetController().LoadURLWithParams(
+      NavigationController::LoadURLParams(url));
+  initial_observer.Wait();
+  ASSERT_TRUE(initial_observer.last_navigation_succeeded());
+
+  // Navigate the shell's regular WebContents to the same URL.
+  ASSERT_TRUE(NavigateToURL(shell(), url));
+
+  const std::string initial_id =
+      DevToolsAgentHost::GetOrCreateFor(initial_web_contents.get())->GetId();
+  const std::string regular_id =
+      DevToolsAgentHost::GetOrCreateFor(contents())->GetId();
+
+  TestDevToolsProtocolClient devtools_client;
+  devtools_client.AttachToBrowserTarget();
+  const base::DictValue* result =
+      devtools_client.SendCommandSync("Target.getTargets");
+  devtools_client.DetachProtocolClient();
+  ASSERT_TRUE(result);
+  const base::ListValue* target_infos = result->FindList("targetInfos");
+  ASSERT_TRUE(target_infos);
+
+  std::vector<std::string_view> target_ids;
+  for (const base::Value& entry : *target_infos) {
+    std::optional<std::string_view> id = entry.GetDict().FindStr("targetId");
+    ASSERT_TRUE(id.has_value());
+    target_ids.push_back(*id);
+  }
+  EXPECT_THAT(target_ids, testing::Not(testing::Contains(initial_id)));
+  EXPECT_THAT(target_ids, testing::Contains(regular_id));
+}
+
 class InitialWebUINavigationFeatureEnabledBrowserTest
     : public InitialWebUINavigationBrowserTest,
       public testing::WithParamInterface<bool> {
@@ -399,6 +499,102 @@ INSTANTIATE_TEST_SUITE_P(All,
                          InitialWebUINavigationFeatureEnabledBrowserTest,
                          testing::Bool());
 
+// Tests that a WebContents created for one initial WebUI only treats loads and
+// reloads of that WebUI as initial WebUI navigations, and does not treat a
+// different WebUI (whether a non-initial V2 WebUI or another initial WebUI) as
+// an initial WebUI navigation.
+IN_PROC_BROWSER_TEST_F(InitialWebUINavigationBrowserTest,
+                       OnlyTreatsOwnInitialWebUIAsInitialNavigation) {
+  GURL foo_url("chrome://foo.top-chrome/");
+  GURL bar_url("chrome://bar.top-chrome/");
+  GURL v2_only_url("chrome://v2-only/");
+
+  auto& config_map = WebUIConfigMap::GetInstance();
+  config_map.AddWebUIConfig(
+      std::make_unique<TestInitialWebUIConfig>("foo.top-chrome"));
+  config_map.AddWebUIConfig(
+      std::make_unique<TestInitialWebUIConfig>("bar.top-chrome"));
+  config_map.AddWebUIConfig(
+      std::make_unique<TestWebUIV2EnabledConfig>("v2-only"));
+  base::ScopedClosureRunner cleanup_configs(base::BindLambdaForTesting([&]() {
+    WebUIConfigMap::GetInstance().RemoveConfig(foo_url);
+    WebUIConfigMap::GetInstance().RemoveConfig(bar_url);
+    WebUIConfigMap::GetInstance().RemoveConfig(v2_only_url);
+  }));
+
+  TopChromeWebUIContentBrowserClient content_browser_client;
+
+  WebUIDataSource::CreateAndAdd(contents()->GetBrowserContext(),
+                                "foo.top-chrome")
+      ->SetResourcePathToResponse("", "<!doctype html><body>foo</body>");
+  WebUIDataSource::CreateAndAdd(contents()->GetBrowserContext(),
+                                "bar.top-chrome")
+      ->SetResourcePathToResponse("", "<!doctype html><body>bar</body>");
+  WebUIDataSource::CreateAndAdd(contents()->GetBrowserContext(), "v2-only")
+      ->SetResourcePathToResponse("", "<!doctype html><body>v2-only</body>");
+
+  auto create_foo_web_contents = [&]() {
+    WebContents::CreateParams params(
+        contents()->GetBrowserContext(),
+        SiteInstance::CreateForURL(contents()->GetBrowserContext(), foo_url));
+    params.is_for_initial_webui = true;
+    return WebContents::Create(params);
+  };
+
+  // A WebContents created for `foo_url` does not treat a non-initial V2 WebUI
+  // as an initial WebUI navigation, even on its first navigation.
+  {
+    std::unique_ptr<WebContents> web_contents = create_foo_web_contents();
+    InitialWebUINavigationRecorder recorder(web_contents.get());
+    TestNavigationObserver observer(web_contents.get(), 1);
+    web_contents->GetController().LoadURLWithParams(
+        NavigationController::LoadURLParams(v2_only_url));
+    observer.Wait();
+    EXPECT_EQ(false, recorder.last_is_initial_webui());
+    EXPECT_FALSE(observer.last_navigation_succeeded());
+  }
+
+  // A WebContents created for `foo_url` does not treat a different initial
+  // WebUI (`bar_url`) as an initial WebUI navigation, even on its first
+  // navigation.
+  {
+    std::unique_ptr<WebContents> web_contents = create_foo_web_contents();
+    InitialWebUINavigationRecorder recorder(web_contents.get());
+    TestNavigationObserver observer(web_contents.get(), 1);
+    web_contents->GetController().LoadURLWithParams(
+        NavigationController::LoadURLParams(bar_url));
+    observer.Wait();
+    EXPECT_EQ(false, recorder.last_is_initial_webui());
+    EXPECT_FALSE(observer.last_navigation_succeeded());
+  }
+
+  // Loads and reloads of `foo_url` in that WebContents are initial WebUI
+  // navigations, while navigating away to `bar_url` after commit is not and is
+  // blocked.
+  {
+    std::unique_ptr<WebContents> web_contents = create_foo_web_contents();
+    InitialWebUINavigationRecorder recorder(web_contents.get());
+    {
+      TestNavigationObserver observer(web_contents.get(), 1);
+      web_contents->GetController().LoadURLWithParams(
+          NavigationController::LoadURLParams(foo_url));
+      observer.Wait();
+      EXPECT_EQ(true, recorder.last_is_initial_webui());
+      ASSERT_TRUE(observer.last_navigation_succeeded());
+    }
+    {
+      TestNavigationObserver observer(web_contents.get(), 1);
+      web_contents->GetController().Reload(ReloadType::NORMAL, false);
+      observer.Wait();
+      EXPECT_EQ(true, recorder.last_is_initial_webui());
+      EXPECT_TRUE(observer.last_navigation_succeeded());
+    }
+    EXPECT_FALSE(NavigateToURL(web_contents.get(), bar_url));
+    EXPECT_EQ(false, recorder.last_is_initial_webui());
+    EXPECT_EQ(foo_url, web_contents->GetLastCommittedURL());
+  }
+}
+
 // Test that we can navigate away from the initial web UI if and only if
 // debugging is enabled.
 IN_PROC_BROWSER_TEST_P(InitialWebUINavigationFeatureEnabledBrowserTest,
@@ -407,13 +603,12 @@ IN_PROC_BROWSER_TEST_P(InitialWebUINavigationFeatureEnabledBrowserTest,
 
   auto& config_map = WebUIConfigMap::GetInstance();
   config_map.AddWebUIConfig(
-      std::make_unique<TestWebUIV2EnabledConfig>("foo.top-chrome"));
+      std::make_unique<TestInitialWebUIConfig>("foo.top-chrome"));
   base::ScopedClosureRunner cleanup_configs(base::BindLambdaForTesting([&]() {
     WebUIConfigMap::GetInstance().RemoveConfig(GURL("chrome://foo.top-chrome"));
   }));
 
-  InitialWebUIOverrideContentBrowserClient content_browser_client(
-      initial_webui_url);
+  TopChromeWebUIContentBrowserClient content_browser_client;
 
   // Setup data source for the WebUI.
   WebUIDataSource* source = WebUIDataSource::CreateAndAdd(
@@ -431,19 +626,35 @@ IN_PROC_BROWSER_TEST_P(InitialWebUINavigationFeatureEnabledBrowserTest,
   NavigationControllerImpl& controller =
       static_cast<NavigationControllerImpl&>(new_web_contents->GetController());
 
+  InitialWebUINavigationRecorder recorder(new_web_contents.get());
+
   // Navigate to initial WebUI.
   {
     TestNavigationObserver navigation_observer(new_web_contents.get(), 1);
     controller.LoadURLWithParams(
         NavigationController::LoadURLParams(initial_webui_url));
     navigation_observer.Wait();
+    EXPECT_EQ(true, recorder.last_is_initial_webui());
     EXPECT_TRUE(navigation_observer.last_navigation_succeeded());
   }
 
-  // Now try to navigate away to about:blank
-  // With feature flag enabled, this should succeed.
+  // Now try to navigate away to `about:blank`. With `kDebugTopChromeWebUI`
+  // enabled, this should succeed as a regular navigation.
   ASSERT_EQ(NavigateToURL(new_web_contents.get(), GURL(url::kAboutBlankURL)),
             ShouldAllowDebug());
+  EXPECT_EQ(false, recorder.last_is_initial_webui());
+
+  if (ShouldAllowDebug()) {
+    // Navigating back to the initial WebUI after `about:blank` should still be
+    // treated as an initial WebUI navigation.
+    TestNavigationObserver navigation_observer(new_web_contents.get(), 1);
+    controller.LoadURLWithParams(
+        NavigationController::LoadURLParams(initial_webui_url));
+    navigation_observer.Wait();
+    EXPECT_EQ(true, recorder.last_is_initial_webui());
+    EXPECT_TRUE(navigation_observer.last_navigation_succeeded());
+    EXPECT_EQ(initial_webui_url, new_web_contents->GetLastCommittedURL());
+  }
 }
 
 }  // namespace content

@@ -9,6 +9,7 @@
 #include "third_party/blink/renderer/core/editing/position_with_affinity.h"
 #include "third_party/blink/renderer/core/layout/block_node.h"
 #include "third_party/blink/renderer/core/layout/constraint_space_builder.h"
+#include "third_party/blink/renderer/core/layout/hit_test_result.h"
 #include "third_party/blink/renderer/core/layout/inline/fragment_item.h"
 #include "third_party/blink/renderer/core/layout/layout_view.h"
 #include "third_party/blink/renderer/core/layout/physical_box_fragment.h"
@@ -94,7 +95,7 @@ bool LayoutSVGText::IsChildAllowed(LayoutObject* child,
                                    const ComputedStyle&) const {
   NOT_DESTROYED();
   return child->IsSVGInline() ||
-         (child->IsText() && SVGLayoutSupport::IsLayoutableTextNode(child));
+         (child->IsText() && svg_layout_support::IsLayoutableTextNode(*child));
 }
 
 void LayoutSVGText::AddChild(LayoutObject* child, LayoutObject* before_child) {
@@ -299,7 +300,7 @@ gfx::RectF LayoutSVGText::StrokeBoundingBox() const {
   if (box.IsEmpty()) {
     return gfx::RectF();
   }
-  return SVGLayoutSupport::ExtendTextBBoxWithStroke(*this, box);
+  return svg_layout_support::ExtendTextBBoxWithStroke(*this, box);
 }
 
 gfx::RectF LayoutSVGText::DecoratedBoundingBox() const {
@@ -314,7 +315,7 @@ gfx::RectF LayoutSVGText::VisualRectInLocalSVGCoordinates() const {
   if (box.IsEmpty()) {
     return gfx::RectF();
   }
-  return SVGLayoutSupport::ComputeVisualRectForText(*this, box);
+  return svg_layout_support::ComputeVisualRectForText(*this, box);
 }
 
 void LayoutSVGText::QuadsInAncestorInternal(
@@ -343,7 +344,12 @@ bool LayoutSVGText::NodeAtPoint(HitTestResult& result,
     return false;
   }
 
-  if (HasClipPath() && !ClipPathClipper::HitTest(*this, *local_location)) {
+  // Like PaintLayer::HitTestLayer, occlusion tests skip the exact clip-path
+  // test, which can miss painted area for rect-based locations. Unlike HTML,
+  // SVG children have no clip rect from the clip-path bounds, so the whole
+  // unclipped area occludes.
+  if (HasClipPath() && !result.GetHitTestRequest().IsHitTestVisualOverflow() &&
+      !ClipPathClipper::HitTest(*this, *local_location)) {
     return false;
   }
 

@@ -40,6 +40,7 @@ import type {OverflowMenuItem} from '/shared/toolbar_ui_api.mojom-webui.js';
 import {AppMenuIconType, AppMenuSeverity, AvatarToolbarButtonState, FocusRequestTarget, SplitTabActiveLocation} from '/shared/toolbar_ui_api_data_model.mojom-webui.js';
 import type {ToolbarState} from '/shared/toolbar_ui_api_data_model.mojom-webui.js';
 import {COLOR_PROVIDER_CHANGED, ColorChangeUpdater} from 'chrome://resources/cr_components/color_change_listener/colors_css_updater.js';
+import type {HelpBubbleOptions} from 'chrome://resources/cr_components/help_bubble/help_bubble_controller.js';
 import {HelpBubbleMixinLit} from 'chrome://resources/cr_components/help_bubble/help_bubble_mixin_lit.js';
 
 import {getCss} from './app.css.js';
@@ -102,25 +103,35 @@ const MARK_LOAD_TIME_DATA_READ = 'LoadTimeDataRead';
 const MARK_JS_COMPOSITION_COMPLETE = 'JsCompositionComplete';
 // LINT.ThenChange(//chrome/browser/page_load_metrics/observers/initial_webui_page_load_metrics_observer.cc:InitialWebUIRendererMilestones)
 
-const TRACKED_ELEMENTS: Array<{selector: string, id: string}> = [
-  {selector: '#back', id: 'kToolbarBackButtonElementId'},
-  {selector: '#forward', id: 'kToolbarForwardButtonElementId'},
-  {selector: '#reload', id: 'kReloadButtonElementId'},
-  {selector: '#split-tabs', id: 'kToolbarSplitTabsToolbarButtonElementId'},
-  {selector: '#location-bar', id: 'kLocationBarElementId'},
-  {selector: '#home', id: 'kToolbarHomeButtonElementId'},
-  {selector: '#overflow', id: 'kToolbarOverflowButtonElementId'},
-  {selector: '#battery-saver', id: 'kToolbarBatterySaverButtonElementId'},
-  {
-    selector: '#performance-intervention',
-    id: 'kToolbarPerformanceInterventionButtonElementId',
-  },
-  {selector: '#media', id: 'kToolbarMediaButtonElementId'},
-  {selector: '#glic-button', id: 'kGlicButtonElementId'},
-  {selector: '#glic-actor-task-icon', id: 'kGlicActorTaskIconElementId'},
-  {selector: '#avatar', id: 'kToolbarAvatarButtonElementId'},
-  {selector: '#app-menu', id: 'kToolbarAppMenuButtonElementId'},
-];
+const TRACKED_ELEMENTS:
+    Array<{selector: string, id: string, highlightable?: boolean}> = [
+      {selector: '#back', id: 'kToolbarBackButtonElementId'},
+      {selector: '#forward', id: 'kToolbarForwardButtonElementId'},
+      {selector: '#reload', id: 'kReloadButtonElementId'},
+      {selector: '#split-tabs', id: 'kToolbarSplitTabsToolbarButtonElementId'},
+      // `#location-bar` is a container rather than a button, matching native
+      // `LocationBarView` (which is not a `views::Button`). Omitting
+      // `onHighlightChanged` keeps `bubble_anchor_util::IsHighlightable()`
+      // false so bubbles anchored to the location bar highlight their page
+      // action icon.
+      {
+        selector: '#location-bar',
+        id: 'kLocationBarElementId',
+        highlightable: false,
+      },
+      {selector: '#home', id: 'kToolbarHomeButtonElementId'},
+      {selector: '#overflow', id: 'kToolbarOverflowButtonElementId'},
+      {selector: '#battery-saver', id: 'kToolbarBatterySaverButtonElementId'},
+      {
+        selector: '#performance-intervention',
+        id: 'kToolbarPerformanceInterventionButtonElementId',
+      },
+      {selector: '#media', id: 'kToolbarMediaButtonElementId'},
+      {selector: '#glic-button', id: 'kGlicButtonElementId'},
+      {selector: '#glic-actor-task-icon', id: 'kGlicActorTaskIconElementId'},
+      {selector: '#avatar', id: 'kToolbarAvatarButtonElementId'},
+      {selector: '#app-menu', id: 'kToolbarAppMenuButtonElementId'},
+    ];
 
 const AppElementBase = HelpBubbleMixinLit(CrLitElement);
 
@@ -269,6 +280,7 @@ export class ToolbarAppElement extends AppElementBase {
     avatarControlState: {
       state: AvatarToolbarButtonState.kNormal,
       icon: {handleId: 0n},
+      hoveredIcon: {handleId: 0n},
       text: '',
       tooltip: '',
       accessibilityName: '',
@@ -294,12 +306,14 @@ export class ToolbarAppElement extends AppElementBase {
       useCustomThemeFallback: false,
       nudgeLabel: null,
       isSplit: false,
+      isCollapsed: false,
     },
     glicActorTaskIconState: {
       shouldShow: false,
       nudgeLabel: null,
       tooltip: '',
       isPressed: false,
+      icon: {handleId: 0n},
     },
     layoutConstantsVersion: this.initialState_.getInteger(
         ToolbarStateKey.LAYOUT_CONSTANTS_VERSION),
@@ -349,6 +363,10 @@ export class ToolbarAppElement extends AppElementBase {
       () => void = () => this.layoutResponsiveControls();
 
   private isRtl_: boolean = loadTimeData.getString('textdirection') === 'rtl';
+
+  // Set to something other than -1 if we're in between
+  // onFocusRequest_(kFirstFocusable) and `focusFirst_()`.
+  private focusFirstRequest_: number = -1;
 
   get browserProxyForTesting(): BrowserProxy {
     return this.browserProxy_;
@@ -643,7 +661,7 @@ export class ToolbarAppElement extends AppElementBase {
       return;
     }
 
-    for (const {selector, id} of TRACKED_ELEMENTS) {
+    for (const {selector, id, highlightable = true} of TRACKED_ELEMENTS) {
       const el =
           this.shadowRoot.querySelector<HTMLElement>(selector) ?? undefined;
       const registeredEl = this.registeredTrackedElements_.get(id);
@@ -657,17 +675,20 @@ export class ToolbarAppElement extends AppElementBase {
       }
       if (el) {
         this.registeredTrackedElements_.set(id, el);
-        const tracker = (el as {highlightTracker?: unknown}).highlightTracker;
-        this.registerHelpBubble(id, el, {
-          onHighlightChanged: (highlighted: boolean) => {
+        const options: HelpBubbleOptions = {
+          onHelpBubbleShown: () => setHasHelpBubble(el, true),
+          onHelpBubbleHidden: () => setHasHelpBubble(el, false),
+        };
+        if (highlightable) {
+          const tracker = (el as {highlightTracker?: unknown}).highlightTracker;
+          options.onHighlightChanged = (highlighted: boolean) => {
             el.classList.toggle('anchor-highlight', highlighted);
             if (tracker instanceof HighlightTracker) {
               tracker.onHighlightChanged(highlighted);
             }
-          },
-          onHelpBubbleShown: () => setHasHelpBubble(el, true),
-          onHelpBubbleHidden: () => setHasHelpBubble(el, false),
-        });
+          };
+        }
+        this.registerHelpBubble(id, el, options);
       }
     }
   }
@@ -718,6 +739,8 @@ export class ToolbarAppElement extends AppElementBase {
    */
   override disconnectedCallback() {
     super.disconnectedCallback();
+
+    this.cancelAnyFocusFirstRequest_();
 
     delete window.__webuiToolbarApplyBoundProfile;
     clearBoundColorsCss();
@@ -839,8 +862,18 @@ export class ToolbarAppElement extends AppElementBase {
     // Build the array of targets.
     const focusableElements = this.getDeepFocusableElements(this.shadowRoot);
 
-    const currentIndex = focusableElements.indexOf(active);
-    assert(currentIndex !== -1);
+    let currentIndex = focusableElements.indexOf(active);
+    if (currentIndex === -1) {
+      // We ended up inside an element that's not normally focusable, likely
+      // due to elements being currently incorrectly mouse-focusable.
+      // Make arrows do something useful (which probably means focusing
+      // something in the location bar in practice, as it's the only thing
+      // that would be navigable when it's not the entire toolbar that is).
+      if (focusableElements.length === 0) {
+        return;
+      }
+      currentIndex = 0;
+    }
     let nextIndex: number = 0;
 
     const shouldAdvance =
@@ -877,18 +910,29 @@ export class ToolbarAppElement extends AppElementBase {
     }
 
     event.preventDefault();
+    this.cancelAnyFocusFirstRequest_();
     focusableElements[nextIndex]!.focus();
   }
 
+  private cancelAnyFocusFirstRequest_() {
+    if (this.focusFirstRequest_ !== -1) {
+      cancelAnimationFrame(this.focusFirstRequest_);
+      this.focusFirstRequest_ = -1;
+    }
+  }
+
   private onFocusRequest_(target: FocusRequestTarget) {
+    this.cancelAnyFocusFirstRequest_();
+
     if (target === FocusRequestTarget.kFirstFocusable) {
       // updateComplete won't catch the update of tabIndex of
       // location bar chips.
-      requestAnimationFrame(() => this.focusFirst_());
+      this.focusFirstRequest_ = requestAnimationFrame(() => this.focusFirst_());
     }
   }
 
   private focusFirst_() {
+    this.focusFirstRequest_ = -1;
     const focusableElements = this.getDeepFocusableElements(this.shadowRoot);
     if (focusableElements.length) {
       focusableElements[0]!.focus({focusVisible: true});
@@ -1128,6 +1172,21 @@ export class ToolbarAppElement extends AppElementBase {
   }
 
   /**
+   * Returns element identifiers of overflowed controls that should be tracked
+   * on the overflow button while they are hidden due to overflow.
+   */
+  private getOverflowedElementIds_(responsiveControls: ResponsiveControl[]):
+      string[] {
+    const elementIds: string[] = [];
+    for (const control of responsiveControls) {
+      if (control.getOverflowedElementIds) {
+        elementIds.push(...control.getOverflowedElementIds());
+      }
+    }
+    return elementIds;
+  }
+
+  /**
    * Resizes / shows / hides responsive controls based on available space in the
    * toolbar.
    *
@@ -1192,6 +1251,13 @@ export class ToolbarAppElement extends AppElementBase {
       this.runLayoutPass(
           responsiveControls, locationBar, /*failOnOverflow=*/ false);
     }
+    // Passing `[]` when the overflow button is hidden is solely an
+    // optimization: no controls overflowed, so `getOverflowedElementIds_()`
+    // would return `[]` anyway.
+    overflowButton.setOverflowedElementIds(
+        overflowButton.hasAttribute('hidden') ?
+            [] :
+            this.getOverflowedElementIds_(responsiveControls));
   }
 
   private onDragOver_(e: DragEvent) {

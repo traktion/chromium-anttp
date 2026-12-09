@@ -8,6 +8,8 @@
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
 
+#import "url/gurl.h"
+
 namespace gemini {
 
 // The different entrypoints from which Gemini was opened.
@@ -46,6 +48,10 @@ enum class EntryPoint {
   ContextualCueChip = 15,
   // Gemini was opened from the contextual cue infobar banner.
   ContextualCueInfobar = 16,
+  // Gemini was opened via "Edit prompt" in the contextual cue settings sheet.
+  ContextualCueEditPrompt = 17,
+  // Gemini was opened from the Magic Stack tip.
+  MagicStackTip = 18,
   // The entry point is unknown.
   Unknown = 100,
   kMaxValue = Unknown,
@@ -225,7 +231,10 @@ enum class InputType {
   kAppSwitcherSummarize = 27,
   // Live voice prompt input type.
   kLivePrompt = 28,
-  kMaxValue = kLivePrompt,
+  // Prompt suggested by a contextual cue (infobar banner or omnibox chip),
+  // submitted without being edited.
+  kContextualCue = 29,
+  kMaxValue = kContextualCue,
 };
 // LINT.ThenChange(
 //   /ios/chrome/browser/intelligence/bwg/metrics/gemini_metrics.h:IOSGeminiFirstPromptSubmissionMethod,
@@ -267,6 +276,10 @@ enum class GeminiFirstRunType {
 // account.
 @property(nonatomic, assign) BOOL isMismatchedAccount;
 
+// An optional HTTPS target URL to open in a new tab once account eligibility
+// passes. Empty by default so existing entry points act on the active tab.
+@property(nonatomic, assign) GURL targetURL;
+
 // Initializes with the given entry point.
 - (instancetype)initWithEntryPoint:(gemini::EntryPoint)entryPoint;
 
@@ -278,28 +291,11 @@ extern NSString* const kGeminiPromoConsentFullDetentIdentifier;
 // Gemini UI Lottie Animation name for First Run Banner.
 extern NSString* const kLottieAnimationFirstRunBannerName;
 
-// Lottie animation names for Gemini Visual Rich First Run carousel slides.
-extern NSString* const kLottieAnimationFRESummarizeSlideName;
-extern NSString* const kLottieAnimationFRESummarizeSlideRTLName;
-
-extern NSString* const kLottieAnimationFREShoppingSlideName;
-extern NSString* const kLottieAnimationFREShoppingSlideDarkName;
-extern NSString* const kLottieAnimationFREShoppingSlideRTLName;
-extern NSString* const kLottieAnimationFREShoppingSlideDarkRTLName;
-
-extern NSString* const kLottieAnimationFREPlanningSlideName;
-extern NSString* const kLottieAnimationFREPlanningSlideDarkName;
-extern NSString* const kLottieAnimationFREPlanningSlideRTLName;
-extern NSString* const kLottieAnimationFREPlanningSlideDarkRTLName;
-
 // Returns the color provider dictionary for the Summarize slide in light mode.
 NSDictionary<NSString*, UIColor*>* SummarizeSlideLightModeColorProvider();
 
 // Returns the color provider dictionary for the Summarize slide in dark mode.
 NSDictionary<NSString*, UIColor*>* SummarizeSlideDarkModeColorProvider();
-
-// Accessibility identifier for the Gemini Visual Rich FRE carousel scroll view.
-extern NSString* const kGeminiFRECarouselScrollViewAccessibilityIdentifier;
 
 // Session map dictionary key for the last interaction timestamp.
 extern const char kLastInteractionTimestampDictKey[];

@@ -18,6 +18,13 @@ load("//lib/gardener_rotations.star", "gardener_rotations")
 load("//lib/gpu.star", "gpu")
 load("//lib/siso.star", "siso")
 
+# The following throttling rules apply to these builders in order to reduce
+# load on the hardware fleets (crbug.com/593522827):
+#
+# * CI builders are throttled on release branches. CLs merged back to release
+#   branches must bake on the main branch for at least 24 hours and make it
+#   through the branch CQ, so branch-only CI failures are unlikely to occur.
+
 ci.defaults.set(
     executable = ci_constants.DEFAULT_EXECUTABLE,
     builder_group = "chromium.gpu.fyi",
@@ -1017,11 +1024,15 @@ shared_gpu.ci.linux_builder(
                     },
                 ),
             ),
-            "webgl2_conformance_gles_passthrough_tests": targets.mixin(
-                swarming = targets.swarming(
-                    shards = 30,
+            "webgl2_conformance_gles_passthrough_tests": [
+                targets.mixin(
+                    swarming = targets.swarming(
+                        shards = 30,
+                    ),
                 ),
-            ),
+                # Runs out of disk space on e4 bots with limited SSDs
+                "no_ssd",
+            ],
         },
     ),
     targets_settings = targets.settings(
@@ -1037,6 +1048,7 @@ shared_gpu.ci.linux_builder(
     # timeout.
     execution_timeout = 8 * time.hour,
     siso_remote_jobs = siso.remote_jobs.HIGH_JOBS_FOR_CI,
+    **gpu.ci.parent_builder_branch_only_throttle_args
 )
 
 shared_gpu.ci.linux_builder(
@@ -1081,6 +1093,7 @@ shared_gpu.ci.linux_builder(
         short_name = "arm",
     ),
     siso_remote_jobs = siso.remote_jobs.HIGH_JOBS_FOR_CI,
+    **gpu.ci.parent_builder_branch_only_throttle_args
 )
 
 shared_gpu.ci.linux_builder(
@@ -1128,6 +1141,7 @@ shared_gpu.ci.linux_builder(
         short_name = "arm64",
     ),
     siso_remote_jobs = siso.remote_jobs.HIGH_JOBS_FOR_CI,
+    **gpu.ci.parent_builder_branch_only_throttle_args
 )
 
 shared_gpu.ci.linux_builder(
@@ -1164,6 +1178,7 @@ shared_gpu.ci.linux_builder(
         short_name = "rel",
     ),
     siso_remote_jobs = siso.remote_jobs.HIGH_JOBS_FOR_CI,
+    **gpu.ci.parent_builder_branch_only_throttle_args
 )
 
 shared_gpu.ci.linux_builder(
@@ -1203,6 +1218,7 @@ shared_gpu.ci.linux_builder(
         short_name = "rel",
     ),
     siso_remote_jobs = siso.remote_jobs.HIGH_JOBS_FOR_CI,
+    **gpu.ci.parent_builder_branch_only_throttle_args
 )
 
 shared_gpu.ci.linux_builder(
@@ -1237,6 +1253,7 @@ shared_gpu.ci.linux_builder(
         short_name = "dbg",
     ),
     siso_remote_jobs = siso.remote_jobs.HIGH_JOBS_FOR_CI,
+    **gpu.ci.parent_builder_branch_only_throttle_args
 )
 
 shared_gpu.ci.linux_builder(
@@ -1293,6 +1310,7 @@ shared_gpu.ci.linux_builder(
         category = "Linux",
         short_name = "tsn",
     ),
+    **gpu.ci.parent_builder_branch_only_throttle_args
 )
 
 shared_gpu.ci.mac_builder(
@@ -1329,6 +1347,7 @@ shared_gpu.ci.mac_builder(
         category = "Mac|Builder|x64",
         short_name = "rel",
     ),
+    **gpu.ci.parent_builder_branch_only_throttle_args
 )
 
 shared_gpu.ci.mac_builder(
@@ -1363,6 +1382,7 @@ shared_gpu.ci.mac_builder(
         category = "Mac|Builder|x64",
         short_name = "dbg",
     ),
+    **gpu.ci.parent_builder_branch_only_throttle_args
 )
 
 shared_gpu.ci.mac_builder(
@@ -1399,6 +1419,7 @@ shared_gpu.ci.mac_builder(
         category = "Mac|Builder|arm64",
         short_name = "rel",
     ),
+    **gpu.ci.parent_builder_branch_only_throttle_args
 )
 
 shared_gpu.ci.mac_builder(
@@ -1440,6 +1461,7 @@ shared_gpu.ci.mac_builder(
         category = "Mac|Builder|arm64",
         short_name = "asn",
     ),
+    **gpu.ci.parent_builder_branch_only_throttle_args
 )
 
 ci.thin_tester(
@@ -3888,6 +3910,7 @@ gpu_fyi_windows_builder(
         short_name = "a64",
     ),
     siso_remote_jobs = siso.remote_jobs.HIGH_JOBS_FOR_CI,
+    **gpu.ci.parent_builder_branch_only_throttle_args
 )
 
 gpu_fyi_windows_builder(
@@ -3923,6 +3946,7 @@ gpu_fyi_windows_builder(
         category = "Windows|Builder|Release",
         short_name = "x86",
     ),
+    **gpu.ci.parent_builder_branch_only_throttle_args
 )
 
 gpu_fyi_windows_builder(
@@ -3961,6 +3985,7 @@ gpu_fyi_windows_builder(
         category = "Windows|Builder|Release",
         short_name = "x64",
     ),
+    **gpu.ci.parent_builder_branch_only_throttle_args
 )
 
 gpu_fyi_windows_builder(
@@ -3994,6 +4019,7 @@ gpu_fyi_windows_builder(
         category = "Windows|Builder|Debug",
         short_name = "x64",
     ),
+    **gpu.ci.parent_builder_branch_only_throttle_args
 )
 
 gpu_fyi_windows_builder(
@@ -4030,6 +4056,7 @@ gpu_fyi_windows_builder(
         category = "Windows|Builder|dx12vk",
         short_name = "rel",
     ),
+    **gpu.ci.parent_builder_branch_only_throttle_args
 )
 
 gpu_fyi_windows_builder(
@@ -4064,6 +4091,7 @@ gpu_fyi_windows_builder(
         category = "Windows|Builder|dx12vk",
         short_name = "dbg",
     ),
+    **gpu.ci.parent_builder_branch_only_throttle_args
 )
 
 gpu_fyi_windows_builder(
@@ -4105,4 +4133,5 @@ gpu_fyi_windows_builder(
         category = "Windows|Builder|XR",
         short_name = "x64",
     ),
+    **gpu.ci.parent_builder_branch_only_throttle_args
 )

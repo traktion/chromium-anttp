@@ -22,6 +22,7 @@
 #include "chrome/browser/autocomplete/aim_eligibility_service_factory.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/new_tab_page/new_tab_page_util.h"
+#include "chrome/browser/new_tab_page/prefs/ntp_pref_names.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/search/background/ntp_custom_background_service.h"
 #include "chrome/browser/search/background/ntp_custom_background_service_factory.h"
@@ -53,6 +54,9 @@
 #include "components/prefs/pref_service.h"
 #include "components/search/ntp_features.h"
 #include "components/search_engines/template_url_service.h"
+#include "components/signin/public/base/consent_level.h"
+#include "components/signin/public/identity_manager/account_info.h"
+#include "components/signin/public/identity_manager/identity_manager.h"
 #include "components/strings/grit/components_strings.h"
 #include "components/themes/ntp_background_data.h"
 #include "components/user_education/common/user_education_features.h"
@@ -72,6 +76,7 @@
 #include "url/url_util.h"
 
 #if !BUILDFLAG(IS_ANDROID)
+#include "chrome/browser/launchpad/launchpad_service.h"  // nogncheck
 #include "chrome/browser/ui/views/side_panel/customize_chrome/customize_chrome_utils.h"
 #endif  // !BUILDFLAG(IS_ANDROID)
 
@@ -115,6 +120,22 @@ bool IsThreadsRailEnabled(bool aim_eligible, bool has_lhs_rail_config) {
 #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING)
 }
 
+std::string GetUserGivenName(Profile* profile) {
+  const signin::IdentityManager* identity_manager =
+      IdentityManagerFactory::GetForProfile(profile);
+  if (!identity_manager) {
+    return std::string();
+  }
+  const CoreAccountInfo primary_account =
+      identity_manager->GetPrimaryAccountInfo(signin::ConsentLevel::kSignin);
+  if (primary_account.IsEmpty()) {
+    return std::string();
+  }
+  const AccountInfo account_info =
+      identity_manager->FindExtendedAccountInfo(primary_account);
+  return std::string(account_info.GetGivenName().value_or(""));
+}
+
 }  // namespace
 
 void AddDataSources(Profile* profile) {
@@ -144,12 +165,6 @@ void AddThirdPartyCookieGrants(Profile* profile) {
           ContentSettingsPattern::FromURL(GURL("https://corp.google.com")),
       });
 #endif  // !BUILDFLAG(IS_CHROMEOS)
-}
-
-bool AreActionChipsEnabled(Profile* profile) {
-  return action_chips::AreActionChipsEligible(profile) &&
-         (!ntp_features::kNtpNextDisablementParam.Get() ||
-          profile->GetPrefs()->GetBoolean(prefs::kNtpToolChipsVisible));
 }
 
 base::DictValue BuildLoadTimeData(Profile* profile,
@@ -222,10 +237,6 @@ base::DictValue BuildLoadTimeData(Profile* profile,
       ntp_realbox::IsNtpRealboxNextEnabled(profile) &&
       base::FeatureList::IsEnabled(ntp_features::kNtpNextFeatures);
   dict.Set("ntpNextFeaturesEnabled", ntp_next_features_enabled);
-  dict.Set("ntpNextShowDismissalUIEnabled",
-           ntp_features::kNtpNextShowDismissalUIParam.Get());
-  dict.Set("ntpNextDisablementContextMenuEnabled",
-           ntp_features::kNtpNextDisablementContextMenuParam.Get());
   dict.Set("oneGoogleBarEnabled",
            base::FeatureList::IsEnabled(ntp_features::kNtpOneGoogleBar));
   dict.Set("shortcutsEnabled",
@@ -240,6 +251,8 @@ base::DictValue BuildLoadTimeData(Profile* profile,
       "modulesLoadTimeout",
       static_cast<int>(ntp_features::GetModulesLoadTimeout().InMilliseconds()));
   dict.Set("modulesMaxColumnCount", ntp_features::GetModulesMaxColumnCount());
+  dict.Set("widgetPlatformEnabled",
+           base::FeatureList::IsEnabled(ntp_features::kNtpWidgetPlatform));
   dict.Set("multipleLoadedModulesMaxModuleInstanceCount",
            ntp_features::GetMultipleLoadedModulesMaxModuleInstanceCount());
   dict.Set("mostRelevantTabResumptionAllowFaviconServerFallback",
@@ -300,9 +313,6 @@ base::DictValue BuildLoadTimeData(Profile* profile,
       {"title", IDS_NEW_TAB_TITLE},
       {"undo", IDS_NEW_TAB_UNDO_THUMBNAIL_REMOVE},
       {"controlledSettingPolicy", IDS_CONTROLLED_SETTING_POLICY},
-      {"disableSuggestion", IDS_NTP_ACTION_CHIP_DISABLE_TEXT},
-      {"actionChipsUndoDisablementToastMessage",
-       IDS_NTP_ACTION_CHIPS_UNDO_DISABLEMENT_TOAST_MESSAGE},
 
       {"moduleInactivityRemovalMsg", IDS_NTP_MODULE_INACTIVITY_REMOVAL},
       {"modulesInactivityRemovalMsg", IDS_NTP_MODULES_INACTIVITY_REMOVAL},
@@ -415,6 +425,8 @@ base::DictValue BuildLoadTimeData(Profile* profile,
       {"modulesDriveInfo", IDS_NTP_MODULES_DRIVE_INFO},
       {"modulesDriveSeeMore", IDS_NTP_MODULES_DRIVE_SEE_MORE},
       {"modulesDriveSeeMoreAcc", IDS_NTP_MODULES_DRIVE_SEE_MORE_ACCNAME},
+      {"modulesFilesZeroStateTitle", IDS_NTP_MODULES_FILES_ZERO_STATE_TITLE},
+      {"modulesFilesZeroStateText", IDS_NTP_MODULES_FILES_ZERO_STATE_TEXT},
       {"modulesMicrosoftFilesInfo", IDS_NTP_MODULES_MICROSOFT_FILES_INFO},
       {"modulesMicrosoftFilesName", IDS_NTP_MODULES_MICROSOFT_FILES_NAME},
       {"modulesMicrosoftFilesDisableButtonText",
@@ -536,6 +548,24 @@ base::DictValue BuildLoadTimeData(Profile* profile,
       {"modulesLaunchpadZeroStateGreeting",
        IDS_NTP_MODULES_LAUNCHPAD_ZERO_STATE_GREETING},
 
+      // Widget platform onboarding.
+      {"widgetPlatformOnboardingCurrentPreset",
+       IDS_NTP_WIDGET_PLATFORM_ONBOARDING_CURRENT_PRESET},
+      {"widgetPlatformOnboardingDescription",
+       IDS_NTP_WIDGET_PLATFORM_ONBOARDING_DESCRIPTION},
+      {"widgetPlatformOnboardingDisableButton",
+       IDS_NTP_WIDGET_PLATFORM_ONBOARDING_DISABLE_BUTTON},
+      {"widgetPlatformOnboardingEyebrow",
+       IDS_NTP_WIDGET_PLATFORM_ONBOARDING_EYEBROW},
+      {"widgetPlatformOnboardingKeepPresetButton",
+       IDS_NTP_WIDGET_PLATFORM_ONBOARDING_KEEP_PRESET_BUTTON},
+      {"widgetPlatformOnboardingSwitchBackButton",
+       IDS_NTP_WIDGET_PLATFORM_ONBOARDING_SWITCH_BACK_BUTTON},
+      {"widgetPlatformOnboardingTitle",
+       IDS_NTP_WIDGET_PLATFORM_ONBOARDING_TITLE},
+      {"widgetPlatformOnboardingTryPresetButton",
+       IDS_NTP_WIDGET_PLATFORM_ONBOARDING_TRY_PRESET_BUTTON},
+
       {"mobilePromoDescription", IDS_NTP_MOBILE_PROMO_DESCRIPTION},
       {"mobilePromoHeader", IDS_NTP_MOBILE_PROMO_HEADER},
       {"mobilePromoQrCode", IDS_NTP_MOBILE_PROMO_QR_CODE_LABEL},
@@ -587,6 +617,12 @@ base::DictValue BuildLoadTimeData(Profile* profile,
   dict.Set("lensBypassCompressionForC2pa",
            base::FeatureList::IsEnabled(
                lens::features::kLensBypassCompressionForC2pa));
+  dict.Set("lensDesktopImageUploadParamsEnabled",
+           lens::features::IsLensDesktopImageUploadParamsEnabled());
+  dict.Set("lensDesktopImageUploadJpegQuality",
+           lens::features::GetLensDesktopImageUploadJpegQuality());
+  dict.Set("lensDesktopNtpImageUploadMaxArea",
+           lens::features::GetLensDesktopNtpImageUploadMaxArea());
   const std::string attachment_mime_types =
       composebox_config.attachment_upload().mime_types_allowed();
   dict.Set("composeboxAttachmentFileTypes", attachment_mime_types);
@@ -719,7 +755,7 @@ base::DictValue BuildLoadTimeData(Profile* profile,
       ntp_features::kAddTabUploadDelayOnActionChipClick.Get();
   dict.Set("addTabUploadDelayOnActionChipClick",
            add_tab_upload_delay_on_action_chip_click);
-  dict.Set("actionChipsEnabled", AreActionChipsEnabled(profile));
+  dict.Set("actionChipsEnabled", action_chips::AreActionChipsEligible(profile));
   dict.Set(
       "ntpSmallActionChipsEnabled",
       base::FeatureList::IsEnabled(ntp_features::kNtpScaledActionChipsSmall));
@@ -809,10 +845,22 @@ base::DictValue BuildNavigationLoadTimeData(
   update.Set("modulesEnabled",
              HasModulesEnabled(module_id_details,
                                IdentityManagerFactory::GetForProfile(profile)));
+  update.Set(
+      "focusModeEnabled",
+      base::FeatureList::IsEnabled(ntp_features::kNtpWidgetPlatform) &&
+          profile->GetPrefs()->GetBoolean(ntp_prefs::kNtpFocusModeEnabled));
 
   // Used to split NTP request timing metrics by startup and non-startup loads.
   update.Set("ntpLoadDuringStartup",
              !AfterStartupTaskUtils::IsBrowserStartupComplete());
+
+#if !BUILDFLAG(IS_ANDROID)
+  update.Set("launchpadCanActOnWeb",
+             launchpad::LaunchpadService::CanActOnWeb(profile));
+#else
+  update.Set("launchpadCanActOnWeb", false);
+#endif  // !BUILDFLAG(IS_ANDROID)
+  update.Set("userGivenName", GetUserGivenName(profile));
 
   return update;
 }

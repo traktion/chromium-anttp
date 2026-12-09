@@ -26,6 +26,7 @@ import static org.chromium.chrome.browser.ntp_customization.NtpCustomizationUtil
 
 import android.content.Context;
 import android.graphics.Bitmap;
+import android.graphics.Color;
 
 import org.junit.After;
 import org.junit.Before;
@@ -48,10 +49,12 @@ import org.chromium.chrome.browser.ntp_customization.NtpCustomizationConfigManag
 import org.chromium.chrome.browser.ntp_customization.NtpCustomizationUtils;
 import org.chromium.chrome.browser.ntp_customization.policy.NtpCustomizationPolicyManager;
 import org.chromium.chrome.browser.ntp_customization.theme.NtpSyncedThemeBridge.SyncedBackgroundInfo;
+import org.chromium.chrome.browser.ntp_customization.theme.chrome_colors.NtpThemeColorFromHexInfo;
 import org.chromium.chrome.browser.ntp_customization.theme.chrome_colors.NtpThemeColorInfo.NtpThemeColorId;
 import org.chromium.chrome.browser.ntp_customization.theme.theme_collections.CustomBackgroundInfo;
 import org.chromium.chrome.browser.ntp_customization.theme_sync.CrossDeviceThemeTracker;
 import org.chromium.chrome.browser.ntp_customization.theme_sync.data.NtpBackgroundDataColor;
+import org.chromium.chrome.browser.ntp_customization.theme_sync.data.NtpBackgroundDataCustomizedColor;
 import org.chromium.chrome.browser.ntp_customization.theme_sync.data.NtpBackgroundDataThemeCollection;
 import org.chromium.chrome.browser.ntp_customization.theme_sync.data.NtpBackgroundDataUploadImage;
 import org.chromium.chrome.browser.ntp_customization.theme_sync.data.PlatformType;
@@ -88,7 +91,7 @@ public class NtpSyncedThemeManagerUnitTest {
     public void setUp() {
         // The manager uses ContextUtils.getApplicationContext(), which Robolectric wraps.
         mContext = ContextUtils.getApplicationContext();
-        NtpCustomizationUtils.setImageFetcherForTesting(mImageFetcher);
+        NtpCustomizationUtils.setNetworkImageFetcherForTesting(mImageFetcher);
         NtpSyncedThemeBridgeJni.setInstanceForTesting(mNatives);
         CrossDeviceThemeTracker.setInstanceForTesting(mCrossDeviceThemeTrackerNatives);
         mBridge = NtpSyncedThemeBridge.create(mProfile);
@@ -281,6 +284,21 @@ public class NtpSyncedThemeManagerUnitTest {
         verify(mNatives).getForProfile(mProfile);
         verify(mNatives).getStoredContinuousThemeAndNotify(mProfile);
         verify(mImageFetcher, never()).destroy();
+    }
+
+    @Test
+    public void testOnFinishNativeInitialization_policyThemeColorSet_doesNotAttach() {
+        NtpCustomizationPolicyManager policyManager = mock(NtpCustomizationPolicyManager.class);
+        NtpCustomizationPolicyManager.setInstanceForTesting(policyManager);
+        when(policyManager.isNtpCustomBackgroundEnabled()).thenReturn(true);
+        when(policyManager.getPolicyThemeColor()).thenReturn(0xFF1A73E8);
+
+        mNtpSyncedThemeManager =
+                new NtpSyncedThemeManager(NtpCustomizationConfigManager.getInstance());
+        mNtpSyncedThemeManager.onFinishNativeInitialization(mProfile);
+
+        verify(mNatives, never()).getForProfile(any());
+        verify(mNatives, never()).getStoredContinuousThemeAndNotify(any());
     }
 
     @Test
@@ -628,7 +646,18 @@ public class NtpSyncedThemeManagerUnitTest {
                         /* primaryColor= */ null,
                         /* fileIdHash= */ null);
         mNtpSyncedThemeManager.onThemeCommitted(uploadData);
-        verify(mNatives).selectLocalBackgroundImage(any());
+        verify(mNatives).selectLocalTheme(any());
+    }
+
+    @Test
+    public void testOnThemeCommitted_customizedColorData_marksThemeLocalToDevice() {
+        mNtpSyncedThemeManager = createInitializedManager();
+        NtpBackgroundDataCustomizedColor customizedColorData =
+                new NtpBackgroundDataCustomizedColor(
+                        PlatformType.ANDROID,
+                        new NtpThemeColorFromHexInfo(mContext, Color.YELLOW, Color.GREEN));
+        mNtpSyncedThemeManager.onThemeCommitted(customizedColorData);
+        verify(mNatives).selectLocalTheme(any());
     }
 
     @Test

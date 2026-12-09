@@ -5,6 +5,7 @@
 #ifndef CHROME_BROWSER_LAUNCHPAD_LAUNCHPAD_TASK_H_
 #define CHROME_BROWSER_LAUNCHPAD_LAUNCHPAD_TASK_H_
 
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <variant>
@@ -31,6 +32,60 @@ struct ChromeHistoryEntry {
 // Source reference from which a `LaunchpadTask` was generated.
 using SourceReference = std::variant<GmailReference, ChromeHistoryEntry>;
 
+// Next-step browser action opened directly by the user.
+struct HumanAction {
+  GURL target_url;
+};
+
+// Next-step browser action that opens cited source references together (e.g.,
+// in a tab group).
+struct ViewReferencesAction {
+  std::vector<SourceReference> references;
+};
+
+// Next-step agentic browser action.
+struct BrowserTaskAction {
+  GURL target_url;
+  std::string action_prompt;
+};
+
+// Actionable next step associated with a `LaunchpadTask`.
+struct LaunchpadAction {
+  using Payload =
+      std::variant<HumanAction, ViewReferencesAction, BrowserTaskAction>;
+
+  // Concise user-facing CTA button label; may be empty (UI falls back to a
+  // default label).
+  std::string label;
+  Payload payload;
+};
+
+// Timezone-independent calendar date (YYYY-MM-DD) for a task deadline.
+struct DeadlineDate {
+  int32_t year = 0;
+  int32_t month = 0;
+  int32_t day = 0;
+
+  bool operator==(const DeadlineDate&) const = default;
+};
+
+// Returns true if `date` is a valid proleptic Gregorian calendar date in
+// 0001-01-01..9999-12-31.
+bool IsValidDeadlineDate(const DeadlineDate& date);
+
+// Returns true if `time` is a valid non-null, non-max timestamp after the
+// Windows epoch.
+bool IsValidTimestamp(base::Time time);
+
+// Deadline after which a `LaunchpadTask` is past due or no longer relevant.
+using TaskDeadline = std::variant<DeadlineDate, base::Time>;
+
+// Returns true if `deadline` has expired as of `now` (in the local timezone for
+// `DeadlineDate`, or UTC comparison for `base::Time`). Returns false for
+// invalid deadlines.
+bool IsTaskDeadlineExpired(const TaskDeadline& deadline,
+                           base::Time now = base::Time::Now());
+
 // Structure representing a Launchpad task stored in `TasksStore`.
 struct LaunchpadTask {
   enum class Status {
@@ -55,16 +110,18 @@ struct LaunchpadTask {
   // Source references from which the task was generated.
   std::vector<SourceReference> source_references;
 
-  // Actionable URL where the user can complete the task. `std::nullopt` if
-  // using source references instead.
-  std::optional<GURL> actionable_url;
+  // Structured next-step actions for completing or continuing this task.
+  std::vector<LaunchpadAction> actions;
+
+  // Optional deadline after which this task is past due or no longer relevant.
+  std::optional<TaskDeadline> deadline;
 };
 
 // Generation state and status metadata tracked by `LaunchpadService`.
 struct TasksGenerationMetadata {
   bool is_generating = false;
-  // TODO(crbug.com/590316128): Populate this from a server-side value instead
-  // of tracking the generation time client-side.
+  // Server-reported timestamp of when the returned tasks were last freshly
+  // generated, or `std::nullopt` if unavailable.
   std::optional<base::Time> last_generation_time;
   bool has_error = false;
 };

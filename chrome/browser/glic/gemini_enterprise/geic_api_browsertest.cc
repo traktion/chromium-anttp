@@ -19,7 +19,6 @@
 #include "chrome/browser/glic/gemini_enterprise/geic_enabling.h"
 #include "chrome/browser/glic/gemini_enterprise/geic_fre.h"
 #include "chrome/browser/glic/gemini_enterprise/geic_pref_names.h"
-#include "chrome/browser/glic/glic_metrics.h"
 #include "chrome/browser/glic/glic_pref_names.h"
 #include "chrome/browser/glic/host/glic.mojom.h"
 #include "chrome/browser/glic/host/host.h"
@@ -28,6 +27,7 @@
 #include "chrome/browser/glic/public/glic_provider.h"
 #include "chrome/browser/glic/public/glic_provider_latch.h"
 #include "chrome/browser/glic/service/glic_instance_impl.h"
+#include "chrome/browser/glic/service/metrics/metrics_types.h"
 #include "chrome/browser/glic/test_support/glic_api_test.h"
 #include "chrome/browser/glic/test_support/glic_browser_test.h"
 #include "chrome/browser/profiles/profile.h"
@@ -366,6 +366,54 @@ IN_PROC_BROWSER_TEST_F(GlicGeicFreApiBrowserTest,
                                       mojom::InvocationSource::kTopChromeButton,
                                       1);
 }
+
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || \
+    BUILDFLAG(IS_CHROMEOS)
+// Verifies the `enterprise.gemini.google.com` hostname works end-to-end
+// through the GEiC URL allowlist without `--geic-allow-any-guest-url` and
+// completes `geic.completed_fre`.
+class GlicGeicEnterpriseGeminiFreApiBrowserTest
+    : public GlicGeicFreApiBrowserTest {
+ public:
+  GlicGeicEnterpriseGeminiFreApiBrowserTest() {
+    embedded_https_test_server().SetCertHostnames(
+        {"enterprise.gemini.google.com", "127.0.0.1"});
+  }
+
+  void SetUpCommandLine(base::CommandLine* command_line) override {
+    GlicApiBrowserTest::SetUpCommandLine(command_line);
+    GURL::Replacements replacements;
+    replacements.SetHostStr("enterprise.gemini.google.com");
+    command_line->AppendSwitchASCII(
+        geic::kGeicGuestURLSwitch,
+        GetGuestURL().ReplaceComponents(replacements).spec());
+  }
+
+  void SetUpOnMainThread() override {
+    GlicGeicFreApiBrowserTest::SetUpOnMainThread();
+    host_resolver()->AddRule("enterprise.gemini.google.com", "127.0.0.1");
+  }
+};
+
+IN_PROC_BROWSER_TEST_F(GlicGeicEnterpriseGeminiFreApiBrowserTest,
+                       testGeicSetOnboardingCompleted) {
+  ASSERT_EQ(GlicProviderLatch::GetProviderForTesting(*GetProfile()),
+            GlicProvider::kGeminiEnterprise);
+  ASSERT_OK(OpenGlicForActiveTab());
+  ExecuteJsTest();
+
+  ASSERT_FALSE(GlicEnabling::HasConsentedForProfile(GetProfile()));
+
+  ContinueJsTest();
+
+  EXPECT_TRUE(GlicEnabling::HasConsentedForProfile(GetProfile()));
+  EXPECT_EQ(geic::GetFreStatus(GetProfile()),
+            geic::prefs::GeicFreStatus::kCompleted);
+  EXPECT_EQ(GetProfile()->GetPrefs()->GetInteger(prefs::kGlicCompletedFre),
+            std::to_underlying(prefs::FreStatus::kNotStarted));
+}
+#endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) ||
+        // BUILDFLAG(IS_CHROMEOS)
 
 IN_PROC_BROWSER_TEST_F(GlicGeicApiBrowserTest,
                        testGeicRolloutStagesSuppressedBySwitch) {

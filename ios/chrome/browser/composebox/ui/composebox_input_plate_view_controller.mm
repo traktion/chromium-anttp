@@ -48,10 +48,8 @@
 #import "ios/chrome/grit/ios_strings.h"
 #import "ios/public/provider/chrome/browser/glow_effect/glow_effect_api.h"
 #import "ios/web/public/web_state.h"
-#import "net/base/apple/url_conversions.h"
 #import "ui/base/device_form_factor.h"
 #import "ui/base/l10n/l10n_util.h"
-#import "url/gurl.h"
 
 namespace {
 
@@ -431,7 +429,7 @@ UIImage* SendButtonImage(BOOL highlighted,
   __weak __typeof(self) weakSelf = self;
   [UIView animateKeyframesWithDuration:kTabAttachmentAnimationDuration
       delay:0.0
-      options:0
+      options:UIViewKeyframeAnimationOptionAllowUserInteraction
       animations:^{
         // Fades out the favicons.
         [UIView addKeyframeWithRelativeStartTime:0.0
@@ -709,7 +707,8 @@ UIImage* SendButtonImage(BOOL highlighted,
 - (void)animateReveal:(void (^)(void))animations {
   [UIView animateWithDuration:0.6 * kCompactModeAnimationDuration
                         delay:0.4 * kCompactModeAnimationDuration
-                      options:UIViewAnimationCurveEaseInOut
+                      options:UIViewAnimationOptionCurveEaseInOut |
+                              UIViewAnimationOptionAllowUserInteraction
                    animations:animations
                    completion:nil];
 }
@@ -778,12 +777,16 @@ UIImage* SendButtonImage(BOOL highlighted,
   // Attachments can change without the tool changing, e.g. when an image is
   // attached in regular search.
   BOOL hasAttachmentsChanged = (_state.hasAttachments != state.hasAttachments);
+  // A tool's hint depends on where its query goes, which can change without
+  // the tool changing.
+  BOOL fulfillmentChanged = (_state.willFulfillInAIM != state.willFulfillInAIM);
   BOOL uiConfigChanged = (_state.uiConfig != state.uiConfig);
 
   _state = state;
 
   // Trigger updates conditionally
-  if (activeToolChanged || hasAttachmentsChanged || uiConfigChanged) {
+  if (activeToolChanged || hasAttachmentsChanged || fulfillmentChanged ||
+      uiConfigChanged) {
     [self updatePlaceholderText];
   }
 
@@ -1878,7 +1881,8 @@ UIImage* SendButtonImage(BOOL highlighted,
   __weak __typeof(self) weakSelf = self;
   [UIView animateWithDuration:kCompactModeAnimationDuration
       delay:0
-      options:UIViewAnimationCurveEaseInOut
+      options:UIViewAnimationOptionCurveEaseInOut |
+              UIViewAnimationOptionAllowUserInteraction
       animations:^{
         [weakSelf updateInputPlateStackViewLayout];
       }
@@ -2109,7 +2113,7 @@ UIImage* SendButtonImage(BOOL highlighted,
   config.attributedTitle =
       [[NSAttributedString alloc] initWithString:title
                                       attributes:@{NSFontAttributeName : font}];
-  config.image = [_state.uiConfig iconForTool:ComposeboxMode::kPTM];
+  config.image = [_state.uiConfig chipIconForTool:ComposeboxMode::kPTM];
   NSDirectionalEdgeInsets insets = kModeIndicatorButtonInsets;
   if (hasTitle) {
     insets.trailing += kXButtonWidthInButton;
@@ -2378,18 +2382,12 @@ UIImage* SendButtonImage(BOOL highlighted,
 
 /// Performs a drop for a dragged file from a given `itemProvider`.
 - (void)performDropForFile:(NSItemProvider*)itemProvider isPDF:(BOOL)isPDF {
+  CHECK(self.mutator);
   UTType* requiredType = isPDF ? UTTypePDF : UTTypeData;
   CHECK(
       [itemProvider hasItemConformingToTypeIdentifier:requiredType.identifier]);
 
-  __weak __typeof(self) weakSelf = self;
-  [itemProvider
-      loadFileRepresentationForTypeIdentifier:requiredType.identifier
-                            completionHandler:^(NSURL* url, NSError* error) {
-                              [weakSelf handleFileDrop:url
-                                                 isPDF:isPDF
-                                                 error:error];
-                            }];
+  [self.mutator processFileItemProvider:itemProvider isPDF:isPDF];
 }
 
 /// Helper for `-performDropForText`. handles a drop action for dragged text.
@@ -2403,41 +2401,6 @@ UIImage* SendButtonImage(BOOL highlighted,
   __weak __typeof(self) weakSelf = self;
   dispatch_async(dispatch_get_main_queue(), ^{
     [weakSelf.mutator processText:text];
-  });
-}
-
-/// Helper for `-performDropForFile:isPDF:`. Handles a drop action for a file.
-- (void)handleFileDrop:(NSURL*)url isPDF:(BOOL)isPDF error:(NSError*)error {
-  CHECK(self.mutator);
-
-  if (error || !url) {
-    return;
-  }
-
-  NSString* fileName = url.lastPathComponent;
-  NSURL* tempDirectory = [NSFileManager.defaultManager temporaryDirectory];
-  NSURL* destinationURL = [tempDirectory URLByAppendingPathComponent:fileName];
-  NSFileManager* fileManager = [NSFileManager defaultManager];
-
-  // Remove existing file at the destination if it exists, so we can overwrite
-  // it.
-  if ([fileManager fileExistsAtPath:destinationURL.path]) {
-    [fileManager removeItemAtURL:destinationURL error:nil];
-  }
-
-  if (![fileManager copyItemAtURL:url toURL:destinationURL error:nil]) {
-    return;
-  }
-
-  GURL fileURL = net::GURLWithNSURL(destinationURL);
-
-  if (!fileURL.is_valid()) {
-    return;
-  }
-
-  __weak __typeof(self) weakSelf = self;
-  dispatch_async(dispatch_get_main_queue(), ^{
-    [weakSelf.mutator processFileURL:fileURL isPDF:isPDF];
   });
 }
 

@@ -155,7 +155,8 @@ void ManifestSilentUpdateCommand::SetStage(
 void ManifestSilentUpdateCommand::OnManifestFetchedAcquireAppLock(
     std::optional<blink::Manifest> opt_manifest,
     bool valid_manifest_for_web_app,
-    webapps::InstallableStatusCode installable_status) {
+    webapps::InstallableStatusCode installable_status,
+    std::optional<blink::mojom::ManifestRequestResult>) {
   CHECK_EQ(stage_, ManifestSilentUpdateCommandStage::kFetchingNewManifestData);
 
   if (IsWebContentsDestroyed()) {
@@ -229,6 +230,13 @@ void ManifestSilentUpdateCommand::OnAppLockAcquired(blink::Manifest manifest) {
       app_lock_->registrar().AppMatches(app_id_, WebAppFilter::IsTrusted());
   options.previous_time_for_silent_icon_update =
       previous_time_for_silent_icon_update_;
+
+  // Hand off primary page observation to `ManifestUpdateJob` (which tracks
+  // `initiating_page_` through `OnIconsFetched`) and `WebAppIconDownloader`
+  // (which observes `PrimaryPageChanged` during downloads), so a navigation
+  // during finalization cannot destroy the job and release `AppLock` while disk
+  // writes and OS integration are in flight.
+  Observe(nullptr);
 
   manifest_update_job_ = ManifestUpdateJob::CreateAndStart(
       *Profile::FromBrowserContext(web_contents_->GetBrowserContext()),

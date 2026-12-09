@@ -27,11 +27,21 @@ BASE_FEATURE(kEnhancedSecurityEventFields,
              base::FEATURE_ENABLED_BY_DEFAULT);
 #endif
 
+BASE_FEATURE(kWaitForNetworkNameRefreshOnUpload,
+             base::FEATURE_ENABLED_BY_DEFAULT);
+BASE_FEATURE_PARAM(base::TimeDelta,
+                   kWaitForNetworkNameRefreshTimeout,
+                   &kWaitForNetworkNameRefreshOnUpload,
+                   base::Seconds(2));
+
 BASE_FEATURE(kUseCECFlagInPolicyData, base::FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE(kUserPolicyCacheSizeLimit, base::FEATURE_ENABLED_BY_DEFAULT);
 const base::FeatureParam<int> kUserPolicyCacheSizeLimitMb{
     &kUserPolicyCacheSizeLimit, "size_limit_mb", 20};
+
+BASE_FEATURE(kValidateRegistrationOnInitialPolicyFetch,
+             base::FEATURE_ENABLED_BY_DEFAULT);
 
 #if BUILDFLAG(IS_ANDROID)
 BASE_FEATURE(kInitializePoliciesForSignedInUserInNewEntryPoints,
@@ -113,6 +123,9 @@ BASE_FEATURE(kPolicyUserInfoFetcherUseOmitBugWorkaround,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kCbcmRequireErrorDetailForUnenrollment,
+             base::FEATURE_ENABLED_BY_DEFAULT);
+
+BASE_FEATURE(kRemoteCommandsRetryOnPolicyKeyChange,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
 }  // namespace policy::features

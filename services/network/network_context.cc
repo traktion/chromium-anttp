@@ -2167,7 +2167,8 @@ void NetworkContext::CloseIdleConnections(
 void NetworkContext::SetNetworkConditions(
     const base::UnguessableToken& throttling_profile_id,
     const base::UnguessableToken& throttling_client_id,
-    std::vector<mojom::MatchedNetworkConditionsPtr> conditions) {
+    std::vector<mojom::MatchedNetworkConditionsPtr> conditions,
+    bool block_p2p) {
   std::vector<MatchedNetworkConditions> network_conditions;
   for (auto& condition : conditions) {
     network_conditions.emplace_back(
@@ -2183,7 +2184,7 @@ void NetworkContext::SetNetworkConditions(
   }
   ThrottlingController::SetConditions(throttling_profile_id,
                                       throttling_client_id,
-                                      std::move(network_conditions));
+                                      std::move(network_conditions), block_p2p);
 
   // A WebTransport tears down synchronously but posts its removal from this
   // collection, so the iteration remains valid.
@@ -3195,6 +3196,7 @@ void NetworkContext::PreconnectSockets(
 #if BUILDFLAG(IS_P2P_ENABLED)
 void NetworkContext::CreateP2PSocketManager(
     const net::NetworkAnonymizationKey& network_anonymization_key,
+    const std::optional<base::UnguessableToken>& devtools_token,
     mojo::PendingRemote<mojom::P2PTrustedSocketManagerClient> client,
     mojo::PendingReceiver<mojom::P2PTrustedSocketManager>
         trusted_socket_manager,
@@ -3205,7 +3207,7 @@ void NetworkContext::CreateP2PSocketManager(
           std::move(trusted_socket_manager), std::move(socket_manager_receiver),
           base::BindRepeating(&NetworkContext::DestroySocketManager,
                               base::Unretained(this)),
-          url_request_context_);
+          url_request_context_, devtools_token);
   socket_managers_[socket_manager.get()] = std::move(socket_manager);
 }
 #endif  // BUILDFLAG(IS_P2P_ENABLED)

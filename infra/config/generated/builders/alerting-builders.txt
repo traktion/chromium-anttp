@@ -180,7 +180,6 @@ ci/Mac FYI Retina Release (Apple M3)
 ci/Mac FYI Retina Release ASAN (Apple M2)
 ci/Mac Release (Intel)
 ci/Mac Retina Debug (AMD)
-ci/Mac Retina Release (AMD)
 ci/Mac Retina Release (Apple M2)
 ci/Mac13 Tests
 ci/Network Service Linux
@@ -523,6 +522,7 @@ try/chromeos-js-coverage-rel
 try/chromeos-libfuzzer-asan-rel
 try/chromeos-x64-libfuzzer-asan-rel-tests
 try/compile-size
+try/crowbar-verifier-linux-amd64
 try/fuchsia-angle-try
 try/fuchsia-arm64-cast-receiver-rel
 try/fuchsia-binary-size

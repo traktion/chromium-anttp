@@ -68,8 +68,6 @@ should be able to be added at any place in this file.
       summary="Show bookmarks side panel action"/>
   <variant name=".kActionSidePanelShowContextualTasks"
       summary="Show contextual tasks side panel action"/>
-  <variant name=".kActionSidePanelShowHistory"
-      summary="Show history side panel action"/>
   <variant name=".kActionSidePanelShowHistoryCluster"
       summary="Show history cluster side panel action"/>
   <variant name=".kActionSidePanelShowLensOverlayResults"
@@ -164,7 +162,6 @@ should be able to be added at any place in this file.
 </variants>
 
 <variants name="ContextualSearchSource">
-  <variant name="ContextualCue" summary="Contextual cue"/>
   <variant name="ContextualTasks" summary="Contextual tasks"/>
   <variant name="Lens" summary="Lens"/>
   <variant name="NewTabPage" summary="New tab page"/>
@@ -581,6 +578,8 @@ should be able to be added at any place in this file.
   <variant name="_iOSAddressPromoDesktop"
       summary="For iOSAddressPromoDesktop feature"/>
   <variant name="_iOSAIHubNewBadge" summary="For AI Hub New Badge feature."/>
+  <variant name="_iOSBackendPromoFeature"
+      summary="For iOSBackendPromoFeature feature."/>
   <variant name="_iOSBackgroundNewBadge"
       summary="For iOSBackgroundNewBadge feature"/>
   <variant name="_iOSBottomOmniboxFeature"
@@ -602,6 +601,8 @@ should be able to be added at any place in this file.
       summary="For iOSDefaultBrowserSettingsBadge feature"/>
   <variant name="_iOSDefaultBrowserVideoPromoTrigger"
       summary="For iOSDefaultBrowserVideoPromoTrigger feature"/>
+  <variant name="_iOSDeferredFirstRunFeature"
+      summary="For iOSDeferredFirstRunFeature feature."/>
   <variant name="_iOSDockingPromoFeature"
       summary="For iOSDockingPromo feature"/>
   <variant name="_iOSDockingPromoRemindMeLaterFeature"
@@ -1065,6 +1066,7 @@ should be able to be added at any place in this file.
 
 <variants name="SidePanelEntry">
   <variant name="AboutThisSite" summary="about this site"/>
+  <variant name="ActorTask" summary="actor task"/>
   <variant name="Assistant" summary="assistant"/>
   <variant name="Bookmarks" summary="bookmarks"/>
   <variant name="Comments" summary="comments"/>
@@ -1075,7 +1077,6 @@ should be able to be added at any place in this file.
   <variant name="Feed" summary="feed"/>
   <variant name="Geic" summary="geic"/>
   <variant name="Glic" summary="glic"/>
-  <variant name="History" summary="history"/>
   <variant name="HistoryClusters" summary="history clusters"/>
   <variant name="Lens" summary="lens"/>
   <variant name="LensOverlayResults" summary="lens overlay results"/>
@@ -1126,6 +1127,8 @@ should be able to be added at any place in this file.
   <variant name=".IndigoDeleteError"
       summary="Indigo delete uploaded photo error"/>
   <variant name=".IndigoInvokeError" summary="Indigo invocation error"/>
+  <variant name=".IndigoWebAndAppActivityOff"
+      summary="Indigo Web &amp; App Activity off"/>
   <variant name=".MultistepFilterSuggestion" summary="Filter suggested"/>
   <variant name=".SendTabToSelfFailure"
       summary="Send Tab To Self failed to send"/>
@@ -1156,6 +1159,7 @@ should be able to be added at any place in this file.
   <variant name=".TtcInactivityTimeout" summary="TTC inactivity timeout"/>
   <variant name=".TtcMicrophoneMuted" summary="TTC microphone muted"/>
   <variant name=".TtcNoMicrophoneError" summary="TTC no microphone error"/>
+  <variant name=".TtcPageRestricted" summary="TTC page restricted"/>
   <variant name=".TtcPermissionDenied" summary="TTC permission denied"/>
   <variant name=".TtcSafetyBlockedError" summary="TTC safety blocked error"/>
   <variant name=".TtcSpeakerMuted" summary="TTC speaker muted"/>
@@ -3514,6 +3518,25 @@ should be able to be added at any place in this file.
   </description>
 </action>
 
+<action name="Android.AppHistoryPage.CriticalActionsGoToGeminiChat">
+  <owner>lukaszgniecki@google.com</owner>
+  <owner>polonium@google.com</owner>
+  <description>
+    User clicked the header of a visit's critical actions on the Android in-app
+    history page to open the visit's Gemini conversation.
+  </description>
+</action>
+
+<action name="Android.AppHistoryPage.CriticalActionsReviewGeminiActivity">
+  <owner>lukaszgniecki@google.com</owner>
+  <owner>polonium@google.com</owner>
+  <description>
+    User clicked the header of a visit's critical actions on the Android in-app
+    history page to open Gemini Apps Activity, shown when critical action chat
+    linkouts are disabled.
+  </description>
+</action>
+
 <action name="Android.AppHistoryPage.LoadMoreOnScroll">
   <owner>jinsukkim@chromium.org</owner>
   <description>
@@ -3726,6 +3749,48 @@ should be able to be added at any place in this file.
   <description>
     User selected an item on the native Android bookmark page by clicking
     &quot;select&quot; from the &quot;more&quot; menu.
+  </description>
+</action>
+
+<action name="Android.BottomBar.AppMenu">
+  <owner>ckitagawa@chromium.org</owner>
+  <owner>madhavpruthi@google.com</owner>
+  <description>
+    Recorded when the user taps the App Menu button in the Android bottom bar.
+  </description>
+</action>
+
+<action name="Android.BottomBar.Glic">
+  <owner>ckitagawa@chromium.org</owner>
+  <owner>madhavpruthi@google.com</owner>
+  <description>
+    Recorded when the user taps the Glic button in the Android bottom bar
+    (excluding disabled Incognito snackbar taps).
+  </description>
+</action>
+
+<action name="Android.BottomBar.Home">
+  <owner>ckitagawa@chromium.org</owner>
+  <owner>madhavpruthi@google.com</owner>
+  <description>
+    Recorded when the user taps the Home button in the Android bottom bar.
+  </description>
+</action>
+
+<action name="Android.BottomBar.NewTab">
+  <owner>ckitagawa@chromium.org</owner>
+  <owner>madhavpruthi@google.com</owner>
+  <description>
+    Recorded when the user taps the New Tab button in the Android bottom bar.
+  </description>
+</action>
+
+<action name="Android.BottomBar.TabSwitcher">
+  <owner>ckitagawa@chromium.org</owner>
+  <owner>madhavpruthi@google.com</owner>
+  <description>
+    Recorded when the user taps the Tab Switcher button in the Android bottom
+    bar.
   </description>
 </action>
 
@@ -4078,6 +4143,25 @@ should be able to be added at any place in this file.
   <owner>twellington@chromium.org</owner>
   <description>
     User copied the URL for an item on the native Android history page.
+  </description>
+</action>
+
+<action name="Android.HistoryPage.CriticalActionsGoToGeminiChat">
+  <owner>lukaszgniecki@google.com</owner>
+  <owner>polonium@google.com</owner>
+  <description>
+    User clicked the header of a visit's critical actions on the Android history
+    page to open the visit's Gemini conversation.
+  </description>
+</action>
+
+<action name="Android.HistoryPage.CriticalActionsReviewGeminiActivity">
+  <owner>lukaszgniecki@google.com</owner>
+  <owner>polonium@google.com</owner>
+  <description>
+    User clicked the header of a visit's critical actions on the Android history
+    page to open Gemini Apps Activity, shown when critical action chat linkouts
+    are disabled.
   </description>
 </action>
 
@@ -4564,14 +4648,6 @@ should be able to be added at any place in this file.
   </description>
 </action>
 
-<action name="Android.TabStripMenu.SendFeedback">
-  <owner>mwoj@google.com</owner>
-  <owner>cros-ui-foundations@google.com</owner>
-  <description>
-    User tapped 'Send feedback' on the tab strip context menu to send feedback.
-  </description>
-</action>
-
 <action name="Android.TabStripMenu.TaskManager">
   <owner>mwoj@google.com</owner>
   <owner>cros-ui-foundations@google.com</owner>
@@ -4736,12 +4812,6 @@ should be able to be added at any place in this file.
     <variant name=".AddToTabGroup.MultiTab"
         summary="User opened the bottom sheet to add multiple tabs to a tab
                  group via the tab context menu on Vertical Tabs."/>
-    <variant name=".CloseAllIncognitoTabs"
-        summary="User closed all incognito tabs via the tab context menu on
-                 Vertical Tabs."/>
-    <variant name=".CloseAllTabs"
-        summary="User closed all tabs via the tab context menu on Vertical
-                 Tabs."/>
     <variant name=".CloseOtherTabs"
         summary="User closed other tabs via the tab context menu on Vertical
                  Tabs."/>
@@ -10655,6 +10725,34 @@ should be able to be added at any place in this file.
   </description>
 </action>
 
+<action name="ContextualTasks.SearchJourney.Restored.{JourneyType}">
+  <owner>juanmojica@google.com</owner>
+  <owner>chrome-contextual-tasks-eng@google.com</owner>
+  <description>
+    Recorded alongside ContextualTasks.SearchJourney.Restored when an ABA search
+    journey is restored in the Contextual Tasks side panel, for {JourneyType}.
+    These slice actions are not mutually exclusive: a single restore may emit
+    CopyMatch, ContextMenuSearch, and multiple query hint actions simultaneously
+    if more than one applies.
+  </description>
+  <token key="JourneyType">
+    <variant name="ContextMenuSearch"
+        summary="journeys whose query matched text selected for a
+                 context-menu search on the source tab"/>
+    <variant name="CopyMatch"
+        summary="journeys whose query matched text copied or selected for a
+                 context-menu search on the source tab"/>
+    <variant name="EduConceptual"
+        summary="journeys labeled EduConceptual by the search results page"/>
+    <variant name="EduHomework"
+        summary="journeys labeled EduHomework by the search results page"/>
+    <variant name="HowToWebApp"
+        summary="journeys labeled HowToWebApp by the search results page"/>
+    <variant name="NoQueryHint"
+        summary="journeys without a label from the search results page"/>
+  </token>
+</action>
+
 <action name="ContextualTasks.SearchJourney.ReturnedToSourceTab">
   <owner>juanmojica@google.com</owner>
   <owner>chrome-contextual-tasks-eng@google.com</owner>
@@ -11209,6 +11307,13 @@ should be able to be added at any place in this file.
   </description>
 </action>
 
+<action name="CustomTabs.ToolbarTabSwitcherClicked">
+  <owner>jinsukkim@google.com</owner>
+  <description>
+    User tapped the Tab Switcher button on the toolbar in custom tabs.
+  </description>
+</action>
+
 <action name="CustomTabsCustomActionButtonClick">
   <owner>Please list the metric's owners. Add more owner tags as needed.</owner>
   <description>
@@ -11242,15 +11347,6 @@ should be able to be added at any place in this file.
     The user has selected Open With from the menu while viewing downloaded media
     on Android. Starting with M84 this is is also recorded for webapps/WebAPKs.
     Filter the platform for just CCT/TWA data.
-  </description>
-</action>
-
-<action name="CustomTabsMenuFindInPage">
-  <owner>Please list the metric's owners. Add more owner tags as needed.</owner>
-  <description>
-    Please enter the description of the metric. Starting with M84 this is is
-    also recorded for webapps/WebAPKs. Filter the platform for just CCT/TWA
-    data.
   </description>
 </action>
 
@@ -13558,6 +13654,23 @@ should be able to be added at any place in this file.
   <description>Please enter the description of this user action.</description>
 </action>
 
+<action name="Geic.Settings.WebActuation.Disabled">
+  <owner>alexwchen@chromium.org</owner>
+  <owner>austinzzr@google.com</owner>
+  <description>
+    Logged when the user disables actuation on web in Gemini Enterprise
+    settings.
+  </description>
+</action>
+
+<action name="Geic.Settings.WebActuation.Enabled">
+  <owner>alexwchen@chromium.org</owner>
+  <owner>austinzzr@google.com</owner>
+  <description>
+    Logged when the user enables actuation on web in Gemini Enterprise settings.
+  </description>
+</action>
+
 <action name="Gesture_Overview">
   <owner>Please list the metric's owners. Add more owner tags as needed.</owner>
   <description>Please enter the description of this user action.</description>
@@ -13960,7 +14073,9 @@ should be able to be added at any place in this file.
   <owner>perrier@chromium.org</owner>
   <owner>sauski@google.com</owner>
   <description>
-    Logged when an onboarding opt-in dialog or flow is implicitly dismissed.
+    Logged when an onboarding opt-in dialog or flow is dismissed (for Glic FRE,
+    this includes both closing the panel and clicking No Thanks). As of M161,
+    Glic FRE dismissals are tracked per instance rather than per profile.
   </description>
 </action>
 
@@ -14016,7 +14131,8 @@ should be able to be added at any place in this file.
   <owner>erikchen@chromium.org</owner>
   <description>
     Logged if the Glic FRE is shown. Logged as soon as the widget is visible.
-    This occurs before the UI is fully loaded.
+    This occurs before the UI is fully loaded. As of M161, tracked per instance
+    rather than per profile.
   </description>
 </action>
 
@@ -14521,7 +14637,8 @@ should be able to be added at any place in this file.
   <owner>dewittj@google.com</owner>
   <owner>perrier@google.com</owner>
   <description>
-    Logged when the opt-in is accepted after being shown.
+    Logged when the opt-in is accepted after being shown. As of M161, Glic FRE
+    opt-ins are tracked per instance rather than per profile.
   </description>
 </action>
 
@@ -15492,7 +15609,9 @@ should be able to be added at any place in this file.
 
 <action name="HistoryPage_SideBarFooterGeminiAppsActivityClick">
   <owner>lamzin@google.com</owner>
-  <owner>rainhard@chromium.org</owner>
+  <owner>aisulu@google.com</owner>
+  <owner>azamatmz@google.com</owner>
+  <owner>chrome-browser-privacy-team@google.com</owner>
   <description>
     User clicked the &quot;Gemini Apps Activity&quot; link in the footer of the
     history page sidebar.
@@ -15501,7 +15620,9 @@ should be able to be added at any place in this file.
 
 <action name="HistoryPage_SideBarFooterGoogleMyActivityClick">
   <owner>lamzin@google.com</owner>
-  <owner>rainhard@chromium.org</owner>
+  <owner>aisulu@google.com</owner>
+  <owner>azamatmz@google.com</owner>
+  <owner>chrome-browser-privacy-team@google.com</owner>
   <description>
     User clicked the &quot;My Activity&quot; link in the footer of the history
     page sidebar.
@@ -21358,6 +21479,23 @@ should be able to be added at any place in this file.
   </description>
 </action>
 
+<action name="MobileGeminiSuggestionsSettingsLearnMoreTapped">
+  <owner>kanouche@google.com</owner>
+  <owner>bling-alchemy-eng@google.com</owner>
+  <description>
+    Reported when the user taps the Learn more link in the Gemini Suggestions
+    Settings footer. iOS only.
+  </description>
+</action>
+
+<action name="MobileGeminiSuggestionsSettingsOpened">
+  <owner>kanouche@google.com</owner>
+  <owner>bling-alchemy-eng@google.com</owner>
+  <description>
+    Reported when the Gemini Suggestions Settings UI is opened. iOS only.
+  </description>
+</action>
+
 <action name="MobileGeminiSuggestionsSettingsSuggestionsToggledOff">
   <owner>kanouche@google.com</owner>
   <owner>bling-alchemy-eng@google.com</owner>
@@ -21373,6 +21511,15 @@ should be able to be added at any place in this file.
   <description>
     Reported when the user toggles the Gemini suggestions setting on from the
     Gemini Suggestions Settings UI. iOS only.
+  </description>
+</action>
+
+<action name="MobileGeminiSuggestionsSettingsSyncSettingsTapped">
+  <owner>kanouche@google.com</owner>
+  <owner>bling-alchemy-eng@google.com</owner>
+  <description>
+    Reported when the user taps the Sync/History settings row in the Gemini
+    Suggestions Settings UI. iOS only.
   </description>
 </action>
 
@@ -22160,11 +22307,6 @@ should be able to be added at any place in this file.
     <variant name=".LongTapMenu"
         summary="Users added a tab to a tab group by long tap menu"/>
   </token>
-</action>
-
-<action name="MobileMenuAddToHomescreen">
-  <owner>aurimas@chromium.org</owner>
-  <description>User pressed 'Add to homescreen' in the app menu.</description>
 </action>
 
 <action name="MobileMenuAddToNewGroup{ActionType}">
@@ -26309,6 +26451,12 @@ should be able to be added at any place in this file.
     <variant name=".AddTabToReadingList.MultiTab"
         summary="User added multiple tabs to their reading list via the tab
                  context menu on tab strip on Android."/>
+    <variant name=".AddToNewTabGroup"
+        summary="User added a tab to a new tab group via the tab context menu
+                 on tab strip on Android."/>
+    <variant name=".AddToNewTabGroup.MultiTab"
+        summary="User added multiple tabs to a new tab group via the tab
+                 context menu on tab strip on Android."/>
     <variant name=".AddToTabGroup"
         summary="User opened the bottom sheet to add a tab to a new or
                  existing tab group, via the tab context menu on tab strip on
@@ -26316,12 +26464,6 @@ should be able to be added at any place in this file.
     <variant name=".AddToTabGroup.MultiTab"
         summary="User opened the bottom sheet to add multiple tabs to a new
                  or existing tab group, via the tab context menu on tab strip
-                 on Android."/>
-    <variant name=".CloseAllIncognitoTabs"
-        summary="User closed all incognito tabs via the tab context menu on
-                 tab strip on Android."/>
-    <variant name=".CloseAllTabs"
-        summary="User closed all tabs via the tab context menu on tab strip
                  on Android."/>
     <variant name=".CloseOtherTabs"
         summary="User closed other tabs via the tab context menu on tab strip
@@ -26348,6 +26490,12 @@ should be able to be added at any place in this file.
     <variant name=".DuplicateTab.MultiTab"
         summary="User duplicated multiple tabs via the tab context menu on
                  tab strip on Android."/>
+    <variant name=".MoveTabsToOtherWindow"
+        summary="User moved tab(s) to another window via the tab context menu
+                 on tab strip on Android."/>
+    <variant name=".MoveTabsToOtherWindow.MultiTab"
+        summary="User moved multiple tabs to another window via the tab
+                 context menu on tab strip on Android."/>
     <variant name=".MoveTabToGroup"
         summary="User moved a tab to a synced tab group via the tab context
                  menu on tab strip on Android."/>
@@ -31183,6 +31331,98 @@ should be able to be added at any place in this file.
   <description>Please enter the description of this user action.</description>
 </action>
 
+<action name="PrintPreview.Cancel">
+  <owner>sbirch@google.com</owner>
+  <owner>thestig@chromium.org</owner>
+  <description>
+    Recorded when the user cancels or closes the Print Preview dialog without
+    printing. Mirrors PrintPreview.UserAction kCancel.
+  </description>
+</action>
+
+<action name="PrintPreview.InitiatorClosed" not_user_triggered="true">
+  <owner>sbirch@google.com</owner>
+  <owner>thestig@chromium.org</owner>
+  <description>
+    Recorded when the initiator tab is closed while Print Preview is open.
+    Mirrors PrintPreview.UserAction kInitiatorClosed.
+  </description>
+</action>
+
+<action name="PrintPreview.OpenInMacPreview">
+  <owner>sbirch@google.com</owner>
+  <owner>thestig@chromium.org</owner>
+  <description>
+    Recorded on macOS when the user chooses to open the document in the macOS
+    Preview app from Print Preview. Mirrors PrintPreview.UserAction
+    kOpenInMacPreview.
+  </description>
+</action>
+
+<action name="PrintPreview.PreviewFailed" not_user_triggered="true">
+  <owner>sbirch@google.com</owner>
+  <owner>thestig@chromium.org</owner>
+  <description>
+    Recorded once per Print Preview session when preview generation fails.
+    Mirrors PrintPreview.UserAction kPreviewFailed.
+  </description>
+</action>
+
+<action name="PrintPreview.PreviewStarted">
+  <owner>sbirch@google.com</owner>
+  <owner>thestig@chromium.org</owner>
+  <description>
+    Recorded when the Print Preview dialog opens and initializes its handler.
+    Mirrors PrintPreview.UserAction kPreviewStarted.
+  </description>
+</action>
+
+<action name="PrintPreview.PrintToGoogleDriveCros">
+  <owner>sbirch@google.com</owner>
+  <owner>thestig@chromium.org</owner>
+  <description>
+    Recorded on ChromeOS when the user commits a print job to Save to Google
+    Drive from Print Preview. Mirrors PrintPreview.UserAction
+    kPrintToGoogleDriveCros.
+  </description>
+</action>
+
+<action name="PrintPreview.PrintToPdf">
+  <owner>sbirch@google.com</owner>
+  <owner>thestig@chromium.org</owner>
+  <description>
+    Recorded when the user commits a Save as PDF job from Print Preview. Mirrors
+    PrintPreview.UserAction kPrintToPdf.
+  </description>
+</action>
+
+<action name="PrintPreview.PrintToPrinter">
+  <owner>sbirch@google.com</owner>
+  <owner>thestig@chromium.org</owner>
+  <description>
+    Recorded when the user commits a print job to a local printer from Print
+    Preview. Mirrors PrintPreview.UserAction kPrintToPrinter.
+  </description>
+</action>
+
+<action name="PrintPreview.PrintWithExtension">
+  <owner>sbirch@google.com</owner>
+  <owner>thestig@chromium.org</owner>
+  <description>
+    Recorded when the user commits a print job to an extension printer from
+    Print Preview. Mirrors PrintPreview.UserAction kPrintWithExtension.
+  </description>
+</action>
+
+<action name="PrintPreview.SystemDialogOpened">
+  <owner>sbirch@google.com</owner>
+  <owner>thestig@chromium.org</owner>
+  <description>
+    Recorded when the user opens the OS system print dialog from Print Preview.
+    Mirrors PrintPreview.UserAction kFallbackToAdvancedSettingsDialog.
+  </description>
+</action>
+
 <action name="PrintView_PrintDialog">
   <owner>Please list the metric's owners. Add more owner tags as needed.</owner>
   <description>Please enter the description of this user action.</description>
@@ -33532,6 +33772,15 @@ should be able to be added at any place in this file.
   </description>
 </action>
 
+<action name="Settings.AiPage.Geic.WebActuationToggleLearnMoreClicked">
+  <owner>alexwchen@chromium.org</owner>
+  <owner>austinzzr@google.com</owner>
+  <description>
+    Logged when the user clicks on the 'Learn more' link associated with the Web
+    Actuation setting in chrome://settings/ai/geminienterprise.
+  </description>
+</action>
+
 <action
     name="Settings.AiPage.GlicShortcuts.DefaultTabAccessToggleLearnMoreClicked">
   <owner>birnie@google.com</owner>
@@ -35078,22 +35327,6 @@ should be able to be added at any place in this file.
   </description>
 </action>
 
-<action name="SharingDesktopScreenshot.ScreenshotEdited">
-  <owner>skare@chromium.org</owner>
-  <owner>src/components/send_tab_to_self/OWNERS</owner>
-  <description>
-    User chose to edit a screenshot in the capture bubble.
-  </description>
-</action>
-
-<action name="SharingDesktopScreenshot.ScreenshotSavedViaBubble">
-  <owner>skare@chromium.org</owner>
-  <owner>src/components/send_tab_to_self/OWNERS</owner>
-  <description>
-    User saved a screenshot captured from the desktop screenshot bubble.
-  </description>
-</action>
-
 <action name="SharingHubAndroid.CopyGifSelected">
   <owner>sophey@chromium.org</owner>
   <owner>src/components/send_tab_to_self/OWNERS</owner>
@@ -35266,85 +35499,6 @@ should be able to be added at any place in this file.
   <description>
     The third party app row was horizontally scrolled. Recorded only once per
     open share sheet.
-  </description>
-</action>
-
-<action name="SharingHubDesktop.CastSelected">
-  <owner>jeffreycohen@chromium.org</owner>
-  <owner>kristipark@chromium.org</owner>
-  <owner>src/components/send_tab_to_self/OWNERS</owner>
-  <description>
-    The cast feature was selected in the desktop sharing hub.
-  </description>
-</action>
-
-<action name="SharingHubDesktop.CopyURLSelected">
-  <owner>jeffreycohen@chromium.org</owner>
-  <owner>kristipark@chromium.org</owner>
-  <owner>src/components/send_tab_to_self/OWNERS</owner>
-  <description>
-    The QR code feature was selected in the desktop sharing hub.
-  </description>
-</action>
-
-<action name="SharingHubDesktop.FollowSelected">
-  <owner>jianli@chromium.org</owner>
-  <owner>feed@chromium.org</owner>
-  <description>
-    The follow feature was selected in the desktop sharing hub.
-  </description>
-</action>
-
-<action name="SharingHubDesktop.QRCodeSelected">
-  <owner>jeffreycohen@chromium.org</owner>
-  <owner>kristipark@chromium.org</owner>
-  <owner>src/components/send_tab_to_self/OWNERS</owner>
-  <description>
-    The QR code feature was selected in the desktop sharing hub.
-  </description>
-</action>
-
-<action name="SharingHubDesktop.SavePageSelected">
-  <owner>jeffreycohen@chromium.org</owner>
-  <owner>kristipark@chromium.org</owner>
-  <owner>src/components/send_tab_to_self/OWNERS</owner>
-  <description>
-    The Save page feature was selected in the desktop sharing hub.
-  </description>
-</action>
-
-<action name="SharingHubDesktop.ScreenshotSelected">
-  <owner>jeffreycohen@chromium.org</owner>
-  <owner>kristipark@chromium.org</owner>
-  <owner>src/components/send_tab_to_self/OWNERS</owner>
-  <description>
-    The screenshot feature was selected in the desktop sharing hub.
-  </description>
-</action>
-
-<action name="SharingHubDesktop.SendTabToSelfSelected">
-  <owner>jeffreycohen@chromium.org</owner>
-  <owner>kristipark@chromium.org</owner>
-  <owner>src/components/send_tab_to_self/OWNERS</owner>
-  <description>
-    The send tab to self feature was selected in the desktop sharing hub.
-  </description>
-</action>
-
-<action name="SharingHubDesktop.ThirdPartyAppSelected">
-  <owner>jeffreycohen@chromium.org</owner>
-  <owner>kristipark@chromium.org</owner>
-  <owner>src/components/send_tab_to_self/OWNERS</owner>
-  <description>
-    A third party option was selected in the desktop sharing hub.
-  </description>
-</action>
-
-<action name="SharingHubDesktop.UnfollowSelected">
-  <owner>jianli@chromium.org</owner>
-  <owner>feed@chromium.org</owner>
-  <description>
-    The unfollow feature was selected in the desktop sharing hub.
   </description>
 </action>
 
@@ -37387,6 +37541,15 @@ should be able to be added at any place in this file.
   </description>
 </action>
 
+<action name="Signin_Signin_FromGeminiMagicStackTip">
+  <owner>erahmaoui@google.com</owner>
+  <owner>bling-squid-squad@google.com</owner>
+  <description>
+    Recorded when the user starts sign-in after tapping the Gemini tip card in
+    the New Tab Page Magic Stack. iOS only.
+  </description>
+</action>
+
 <action name="Signin_Signin_FromGlicLaunchButton">
   <owner>harringtond@chromium.org</owner>
   <owner>chrome-signin-team@chromium.org</owner>
@@ -37930,6 +38093,71 @@ should be able to be added at any place in this file.
 <action name="SiteChipPress">
   <owner>Please list the metric's owners. Add more owner tags as needed.</owner>
   <description>Please enter the description of this user action.</description>
+</action>
+
+<action name="SmartSelection.QuickAnswers.AskGeminiChipClicked">
+  <owner>wusirui@google.com</owner>
+  <owner>naai-xfn@google.com</owner>
+  <description>
+    Recorded when the user clicks the static Ask Gemini suggestion chip in the
+    Smart Selection overlay.
+  </description>
+</action>
+
+<action name="SmartSelection.QuickAnswers.AskGeminiChipShown"
+    not_user_triggered="true">
+  <owner>wusirui@google.com</owner>
+  <owner>naai-xfn@google.com</owner>
+  <description>
+    Recorded when the static Ask Gemini suggestion chip is presented in the
+    Smart Selection overlay.
+  </description>
+</action>
+
+<action name="SmartSelection.QuickAnswers.CardAskGeminiClicked">
+  <owner>wusirui@google.com</owner>
+  <owner>naai-xfn@google.com</owner>
+  <description>
+    Recorded when the user clicks the Ask Gemini button inside the inline Quick
+    Answers explanation card.
+  </description>
+</action>
+
+<action name="SmartSelection.QuickAnswers.ExplainChipClicked">
+  <owner>wusirui@google.com</owner>
+  <owner>naai-xfn@google.com</owner>
+  <description>
+    Recorded when the user clicks the Explain suggestion chip in the Smart
+    Selection overlay to open an inline Quick Answers explanation card.
+  </description>
+</action>
+
+<action name="SmartSelection.QuickAnswers.ExplainChipShown"
+    not_user_triggered="true">
+  <owner>wusirui@google.com</owner>
+  <owner>naai-xfn@google.com</owner>
+  <description>
+    Recorded when the Explain suggestion chip is presented in the Smart
+    Selection overlay.
+  </description>
+</action>
+
+<action name="SmartSelection.QuickAnswers.SearchLinkClicked">
+  <owner>wusirui@google.com</owner>
+  <owner>naai-xfn@google.com</owner>
+  <description>
+    Recorded when the user clicks a search link inside an inline Quick Answers
+    explanation card to open a search in a new tab.
+  </description>
+</action>
+
+<action name="SmartSelection.QuickAnswers.SettingsClicked">
+  <owner>wusirui@google.com</owner>
+  <owner>naai-xfn@google.com</owner>
+  <description>
+    Recorded when the user clicks the settings button in the Smart Selection
+    overlay while the inline cue suggestion flow is active.
+  </description>
 </action>
 
 <action name="SnapGroups_ActivateViaKeyboard">
@@ -41289,12 +41517,6 @@ should be able to be added at any place in this file.
         summary="Users opened TabSelectionEditorV2 from the Tab Dialog."/>
     <variant name=".OpenFromGrid"
         summary="Users opened TabSelectionEditorV2 from the Tab Switcher."/>
-    <variant name=".OpenLongPressInDialog"
-        summary="Users enacted a longpress action from the Tab Dialog to
-                 enter TabSelectionEditorV2."/>
-    <variant name=".OpenLongPressInGrid"
-        summary="Users enacted a longpress action from the Tab Switcher to
-                 enter TabSelectionEditorV2."/>
     <variant name=".SelectAll"
         summary="Users tapped on the select all button in
                  TabSelectionEditorV2."/>
@@ -41717,6 +41939,7 @@ should be able to be added at any place in this file.
     <variant name=".ShareTab"
         summary="Recorded when the 'Share' option in the context menu is
                  selected."/>
+    <variant name=".Shown" summary="Recorded when the context menu is shown."/>
     <variant name=".UnmuteSite"
         summary="Recorded when the 'Unmute site' option in the context menu
                  is selected."/>
@@ -41742,9 +41965,9 @@ should be able to be added at any place in this file.
     <variant name=".AddToGroup"
         summary="Recorded when the 'Add to group' option in the context menu
                  is selected."/>
-    <variant name=".AddToGroup"
-        summary="Recorded when the 'Add to group' option in the context menu
-                 is selected."/>
+    <variant name=".AddToNewGroup"
+        summary="Recorded when the 'Add to new group' option in the context
+                 menu is selected."/>
     <variant name=".CloseTab"
         summary="Recorded when the 'Close tab' option in the context menu is
                  selected."/>
@@ -43170,6 +43393,16 @@ should be able to be added at any place in this file.
   <description>
     Recorded when the user starts a Voice Typing session using the keyboard
     shortcut.
+  </description>
+</action>
+
+<action name="VoiceTyping.SelectionOverlayInvocation">
+  <owner>amyasinghal@google.com</owner>
+  <owner>src/chrome/browser/dictation/OWNERS</owner>
+  <owner>src/chrome/browser/glic/selection/OWNERS</owner>
+  <description>
+    Recorded when the user starts a Voice Typing session by clicking the mic
+    icon in the selection overlay prompt box.
   </description>
 </action>
 

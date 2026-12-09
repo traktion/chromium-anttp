@@ -9,6 +9,7 @@
 #include <stdint.h>
 
 #include <algorithm>
+#include <cmath>
 #include <functional>
 #include <limits>
 #include <memory>
@@ -27,6 +28,7 @@
 #include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/i18n/rtl.h"
+#include "base/i18n/string_search.h"
 #include "base/location.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/notimplemented.h"
@@ -90,6 +92,7 @@
 #include "third_party/pdfium/public/fpdf_javascript.h"
 #include "third_party/pdfium/public/fpdf_ppo.h"
 #include "third_party/pdfium/public/fpdf_searchex.h"
+#include "third_party/pdfium/public/fpdf_text.h"
 #include "third_party/pdfium/public/fpdfview.h"
 #include "third_party/skia/include/core/SkBitmap.h"
 #include "third_party/skia/include/core/SkColor.h"
@@ -1710,10 +1713,13 @@ void PDFiumEngine::SearchForFragment(
     int char_to_start_searching_from,
     int page_to_search,
     AddSearchResultCallback add_result_callback) {
-  SearchUsingICU(term, /*case_sensitive=*/false, /*first_search=*/false,
-                 char_to_start_searching_from, /*last_char_index_to_search=*/-1,
-                 page_to_search, page_to_search,
-                 std::move(add_result_callback));
+  // WICG Scroll-to-Text-Fragment requires primary-strength (symmetric)
+  // matching rather than asymmetric diacritic matching.
+  SearchUsingICU(term,
+                 base::i18n::StringSearchSensitivity::kIgnoreCaseAndAccents,
+                 /*first_search=*/false, char_to_start_searching_from,
+                 /*last_char_index_to_search=*/-1, page_to_search,
+                 page_to_search, std::move(add_result_callback));
 }
 
 bool PDFiumEngine::FindAndHighlightSearchTerms(
@@ -2106,9 +2112,9 @@ void PDFiumEngine::OnSingleClick(int page_index, int char_index) {
   selection_.push_back(PDFiumRange(pages_[page_index].get(), char_index, 0));
 }
 
-void PDFiumEngine::OnMultipleClick(int click_count,
-                                   int page_index,
-                                   int char_index) {
+PDFiumRange PDFiumEngine::GetMultipleClickRange(int click_count,
+                                                int page_index,
+                                                int char_index) {
   CHECK_GE(click_count, 2);
   const bool is_double_click = click_count == 2;
 
@@ -2136,8 +2142,15 @@ void PDFiumEngine::OnMultipleClick(int click_count,
     }
   }
 
-  selection_.push_back(PDFiumRange(pages_[page_index].get(), start_index,
-                                   end_index - start_index));
+  return PDFiumRange(pages_[page_index].get(), start_index,
+                     end_index - start_index);
+}
+
+void PDFiumEngine::OnMultipleClick(int click_count,
+                                   int page_index,
+                                   int char_index) {
+  selection_.push_back(
+      GetMultipleClickRange(click_count, page_index, char_index));
 
   if (handling_long_press_) {
     client_->NotifyTouchSelectionOccurred();
@@ -2751,11 +2764,16 @@ void PDFiumEngine::StartFind(const std::u16string& text, bool case_sensitive) {
   int current_page = next_page_to_search_;
 
   if (pages_[current_page]->available()) {
-    SearchUsingICU(text, case_sensitive, first_search,
-                   char_to_start_searching_from, last_char_index_to_search_,
-                   current_page, last_page_to_search_,
-                   base::BindRepeating(&PDFiumEngine::AddFindResult,
-                                       weak_factory_.GetWeakPtr()));
+    SearchUsingICU(
+        text,
+        case_sensitive
+            ? base::i18n::StringSearchSensitivity::kCaseAndAccentSensitive
+            : base::i18n::StringSearchSensitivity::
+                  kCaseInsensitiveAsymmetricAccents,
+        first_search, char_to_start_searching_from, last_char_index_to_search_,
+        current_page, last_page_to_search_,
+        base::BindRepeating(&PDFiumEngine::AddFindResult,
+                            weak_factory_.GetWeakPtr()));
 
     if (!IsPageVisible(current_page)) {
       pages_[current_page]->Unload();
@@ -2801,14 +2819,15 @@ void PDFiumEngine::StartFind(const std::u16string& text, bool case_sensitive) {
   }
 }
 
-void PDFiumEngine::SearchUsingICU(const std::u16string& term,
-                                  bool case_sensitive,
-                                  bool first_search,
-                                  int char_to_start_searching_from,
-                                  int last_char_index_to_search,
-                                  int current_page,
-                                  int last_page_to_search,
-                                  AddSearchResultCallback add_result_callback) {
+void PDFiumEngine::SearchUsingICU(
+    const std::u16string& term,
+    base::i18n::StringSearchSensitivity sensitivity,
+    bool first_search,
+    int char_to_start_searching_from,
+    int last_char_index_to_search,
+    int current_page,
+    int last_page_to_search,
+    AddSearchResultCallback add_result_callback) {
   DCHECK(!term.empty());
 
   // Various types of quotions marks need to be converted to the simple ASCII
@@ -2842,7 +2861,7 @@ void PDFiumEngine::SearchUsingICU(const std::u16string& term,
   FPDF_TEXTPAGE text_page = page->GetTextPage();
   std::vector<PDFiumEngineClient::SearchStringResult> results =
       client_->SearchString(adjusted_term, adjusted_page_text_data.page_text,
-                            case_sensitive);
+                            sensitivity);
   for (const PDFiumEngineClient::SearchStringResult& result : results) {
     // Need to convert from adjusted page text start to page text start, by
     // incrementing for all the characters adjusted before it in the string.
@@ -3216,6 +3235,130 @@ std::string PDFiumEngine::GetLinkAtPosition(const gfx::PointF& point) {
   PointData point_data = GetPointData(point);
   return point_data.area == PDFiumPage::WEBLINK_AREA ? point_data.target.url
                                                      : std::string();
+}
+
+std::optional<PDFiumEngine::TextInfo> PDFiumEngine::GetWordAtPoint(
+    const gfx::PointF& point) {
+  const PointData point_data = GetPointData(point);
+  if (!IsSelectableArea(point_data.area) ||
+      !PageIndexInBounds(point_data.page_index) || point_data.char_index < 0) {
+    return std::nullopt;
+  }
+
+  PDFiumPage* page = pages_[point_data.page_index].get();
+  const int char_index = point_data.char_index;
+  const int char_count = page->GetCharCount();
+  if (char_index >= char_count) {
+    return std::nullopt;
+  }
+
+  // Use the word that a double click on the character selects, so that the two
+  // agree. Characters between words, such as spaces and punctuation, have no
+  // word.
+  if (IsWordBoundary(page->GetCharUnicode(char_index))) {
+    return std::nullopt;
+  }
+  const PDFiumRange range = GetMultipleClickRange(
+      /*click_count=*/2, point_data.page_index, char_index);
+  CHECK_GT(range.char_count(), 0);
+  std::u16string text = range.GetText();
+  if (text.empty()) {
+    return std::nullopt;
+  }
+  std::optional<TextPlacement> placement = GetTextPlacement(range);
+  if (!placement) {
+    return std::nullopt;
+  }
+  return TextInfo{.text = std::move(text), .placement = std::move(*placement)};
+}
+
+std::optional<PDFiumEngine::TextPlacement>
+PDFiumEngine::GetSelectionPlacement() {
+  // The selection starts on the first of the selected pages. `selection_` has
+  // one range per page, in the order the pages were selected in.
+  const PDFiumRange* first_range = nullptr;
+  for (const PDFiumRange& range : selection_) {
+    if (range.char_count() != 0 &&
+        (!first_range || range.page_index() < first_range->page_index())) {
+      first_range = &range;
+    }
+  }
+  if (!first_range) {
+    return std::nullopt;
+  }
+
+  return GetTextPlacement(*first_range);
+}
+
+std::optional<PDFiumEngine::TextPlacement> PDFiumEngine::GetTextPlacement(
+    const PDFiumRange& range) {
+  // The rect of the first line.
+  const gfx::Point visible_origin = GetVisibleRect().origin();
+  const PageOrientation orientation = GetCurrentOrientation();
+  const std::vector<gfx::Rect>& rects =
+      range.GetScreenRects(visible_origin, current_zoom_, orientation);
+  if (rects.empty() || rects[0].IsEmpty()) {
+    return std::nullopt;
+  }
+  const gfx::Rect& line_rect = rects[0];
+
+  // Take the font and the baseline from the first character that is drawn.
+  PDFiumPage* page = pages_[range.page_index()].get();
+  FPDF_TEXTPAGE text_page = page->GetTextPage();
+  const int first_char = range.GetFirstDrawnCharIndex();
+
+  TextPlacement placement;
+
+  // The rect is the font's ascent and descent around the text, so the baseline
+  // is somewhere above the rect's bottom. Use the first character's origin for
+  // it, unless the view is rotated, in which case the text doesn't run
+  // horizontally on screen anyway.
+  placement.baseline_origin = gfx::PointF(line_rect.bottom_left());
+  double origin_x;
+  double origin_y;
+  if (orientation == PageOrientation::kOriginal &&
+      FPDFText_GetCharOrigin(text_page, first_char, &origin_x, &origin_y)) {
+    const gfx::Rect origin =
+        page->PageToScreen(visible_origin, current_zoom_, origin_x, origin_y,
+                           origin_x, origin_y, orientation);
+    if (origin.y() > line_rect.y() && origin.y() <= line_rect.bottom()) {
+      placement.baseline_origin.set_y(origin.y());
+    }
+  }
+
+  // The font size in points, scaled by the character's matrix, since many
+  // documents use a font of size 1 and scale it up with the text matrix. Then
+  // convert it from points to device pixels.
+  double font_size = FPDFText_GetFontSize(text_page, first_char);
+  FS_MATRIX matrix;
+  if (FPDFText_GetMatrix(text_page, first_char, &matrix)) {
+    font_size *= std::hypot(matrix.c, matrix.d);
+  }
+  font_size *=
+      (static_cast<double>(kPixelsPerInch) / kPointsPerInch) * current_zoom_;
+
+  // The size can still be off, for example for Type 3 fonts, which have their
+  // own glyph coordinate system. If it doesn't fit the line's rect, estimate it
+  // from the rect instead.
+  const int line_height = IsTransposedPageOrientation(orientation)
+                              ? line_rect.width()
+                              : line_rect.height();
+  if (!std::isfinite(font_size) || font_size < line_height / 2.0 ||
+      font_size > line_height * 2.0) {
+    font_size = line_height * 0.8;
+  }
+  placement.font_size = static_cast<float>(font_size);
+
+  placement.font_name = GetBaseFontName(
+      FPDFTextObj_GetFont(FPDFText_GetTextObject(text_page, first_char)));
+  // Embedded font subsets are named "ABCDEF+Name".
+  if (placement.font_name.size() > 7 && placement.font_name[6] == '+' &&
+      std::ranges::all_of(std::string_view(placement.font_name).substr(0, 6),
+                          [](char c) { return base::IsAsciiUpper(c); })) {
+    placement.font_name.erase(0, 7);
+  }
+
+  return placement;
 }
 
 bool PDFiumEngine::HasPermission(DocumentPermission permission) const {

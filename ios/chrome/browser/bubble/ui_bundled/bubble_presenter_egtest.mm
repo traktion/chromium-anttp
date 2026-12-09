@@ -11,6 +11,7 @@
 #import "components/feature_engagement/public/feature_constants.h"
 #import "components/omnibox/browser/omnibox_pref_names.h"
 #import "components/strings/grit/components_strings.h"
+#import "ios/chrome/browser/app_bar/ui/app_bar_constants.h"
 #import "ios/chrome/browser/authentication/test/signin_earl_grey.h"
 #import "ios/chrome/browser/bubble/ui_bundled/bubble_constants.h"
 #import "ios/chrome/browser/bubble/ui_bundled/gesture_iph/gesture_in_product_help_view_egtest_utils.h"
@@ -153,6 +154,11 @@ void ReloadFromOmnibox() {
 // Tests that the pull-to-refresh IPH is attempted when user taps the omnibox
 // to reload the same page, and disappears after the user navigates away.
 - (void)testPullToRefreshIPHAfterReloadFromOmniboxAndDisappearsAfterNavigation {
+  if ([ChromeEarlGrey isDuoFoldedLayout]) {
+    // TODO(crbug.com/585252907): Run in the iPhone Duo folded layout.
+    EARL_GREY_TEST_SKIPPED(@"Back and forward are in the vertical sidebar in "
+                           @"the iPhone Duo folded layout.");
+  }
   [self relaunchWithIPHFeature:@"IPH_iOSPullToRefreshFeature"
                 safariSwitcher:YES];
   if ([ChromeEarlGrey isIPadIdiom]) {
@@ -280,6 +286,11 @@ void ReloadFromOmnibox() {
 // Tests that the swipe back/forward IPH is attempted on navigation, and
 // disappears when user leaves the page.
 - (void)testSwipeBackForwardIPHShowsOnNavigationAndHidesOnNavigation {
+  if ([ChromeEarlGrey isDuoFoldedLayout]) {
+    // TODO(crbug.com/585252907): Run in the iPhone Duo folded layout.
+    EARL_GREY_TEST_SKIPPED(@"Back and forward are in the vertical sidebar in "
+                           @"the iPhone Duo folded layout.");
+  }
   [self relaunchWithIPHFeature:@"IPH_iOSSwipeBackForward" safariSwitcher:NO];
   [BaseEarlGreyTestCaseAppInterface disableFastAnimation];
 
@@ -294,9 +305,13 @@ void ReloadFromOmnibox() {
       @"Swipe back/forward IPH did not appear after tapping back button.", ^{
         [ChromeEarlGrey waitForUIElementToAppearWithMatcher:ForwardButton()
                                                     timeout:base::Seconds(2)];
+        NSString* forwardButtonID =
+            ([ChromeEarlGrey isFiveButtonAppBarLayoutEnabled] &&
+             ![ChromeEarlGrey isRegularXRegularSizeClass])
+                ? kAppBarForwardButtonIdentifier
+                : kToolbarForwardButtonIdentifier;
         [ChromeEarlGrey
-            waitForViewToStopAnimatingWithAccessibilityID:
-                kToolbarForwardButtonIdentifier
+            waitForViewToStopAnimatingWithAccessibilityID:forwardButtonID
                                                   timeout:base::Seconds(2)];
         [[EarlGrey selectElementWithMatcher:ForwardButton()]
             performAction:grey_tap()];

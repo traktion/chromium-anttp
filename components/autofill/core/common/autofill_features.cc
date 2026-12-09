@@ -564,6 +564,12 @@ BASE_FEATURE(kAutofillAtMemorySearchStatefulness,
 BASE_FEATURE(kAutofillBetterLocalHeuristicPlaceholderSupport,
              base::FEATURE_DISABLED_BY_DEFAULT);
 
+// When enabled, randomized field metadata is seeded with each upload's own form
+// signature and each upload in a submission is throttled independently.
+// TODO(crbug.com/569882071): Remove once rolled out.
+BASE_FEATURE(kAutofillBetterMetadataRandomizationAndThrottling,
+             base::FEATURE_DISABLED_BY_DEFAULT);
+
 // Check that between the time a filling flow is triggered and the popup being
 // displayed, the field id to anchor the popup on did not change.
 // TODO(crbug.com/8233280): This is a kill-switch feature, remove once we are
@@ -747,11 +753,6 @@ BASE_FEATURE(kAutofillEnableImportWhenMultiplePhoneNumbers,
 // available.
 BASE_FEATURE(kAutofillEnableKeyboardAccessoryOnSearchFields,
              base::FEATURE_DISABLED_BY_DEFAULT);
-
-// When enabled, Autofill will help users fill in non-affiliated loyalty cards
-// on loyalty card only fields.
-BASE_FEATURE(kAutofillEnableNonAffiliatedLoyaltyCardsFilling,
-             base::FEATURE_ENABLED_BY_DEFAULT);
 
 // When enabled, Autofill will use heuristics to identify OTP fields.
 BASE_FEATURE(kAutofillEnableOneTimeCodeHeuristics,
@@ -937,12 +938,14 @@ BASE_FEATURE(kAutofillMoveSmallFormLogicToClient,
 BASE_FEATURE(kAutofillNewSuggestionGeneration,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
+#if BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_IOS)
 // When enabled, `SuggestionType::kAddressEntryOnTyping` suggestions are offered
 // even if `FormFieldData::should_autocomplete()` is false
 // (`autocomplete="off"`), matching regular address suggestions.
 // TODO(crbug.com/585485879): Remove when launched.
 BASE_FEATURE(kAutofillOnTypingIgnoresAutocompleteOff,
              base::FEATURE_DISABLED_BY_DEFAULT);
+#endif  // BUILDFLAG(IS_ANDROID) || BUILDFLAG(IS_IOS)
 
 // When enabled, only single-field forms can be considered search forms (in
 // addition to matching `kUrlSearchActionRe` on the form's action URL).
@@ -982,6 +985,10 @@ BASE_FEATURE(kAutofillParseMonthFromStringByWordBoundary,
 // autofilled will yield all credit card suggestions.
 // TODO(crbug.com/354175563): Remove when launched.
 BASE_FEATURE(kAutofillPaymentsFieldSwapping, base::FEATURE_DISABLED_BY_DEFAULT);
+
+// When enabled, Autofill offers to fill supported interactive PDF forms viewed
+// in the built-in PDF Viewer.
+BASE_FEATURE(kAutofillPdf, base::FEATURE_DISABLED_BY_DEFAULT);
 
 // If enabled, the user may be prompted a HaTS survey about the personalization
 // experience and the perceived trust they have in the features.
@@ -1037,6 +1044,14 @@ BASE_FEATURE(kAutofillPopupDisallowSimultaneousHtmlFormPopup,
 // emitting of "Autofill.AcceptedSuggestionDesktopRowViewVisibleEnough".
 BASE_FEATURE(kAutofillPopupDontAcceptNonVisibleEnoughSuggestion,
              base::FEATURE_DISABLED_BY_DEFAULT);
+
+// Kill switch: When enabled, `PopupBaseView::DoHide()` pauses Aura's
+// `WindowOcclusionTracker` until the next task, preventing synchronous
+// occlusion recomputation that potentially destroys callers up the stack.
+// TODO(crbug.com/592511776): Remove once visibility-triggered reloads are
+// fully asynchronous (including for initial navigations).
+BASE_FEATURE(kAutofillPopupPauseOcclusionOnHide,
+             base::FEATURE_ENABLED_BY_DEFAULT);
 
 // If enabled, `PopupBaseView` uses `DeleteSoon` instead of synchronous
 // `delete this` during `DoHide()` when no widget has been created, and
@@ -1098,6 +1113,13 @@ BASE_FEATURE(kAutofillRequireSameDocument, base::FEATURE_ENABLED_BY_DEFAULT);
 // datalist values are updated via `UpdateDataListValues()`.
 // TODO(crbug.com/514074839): Clean up after Nov 3, 2026.
 BASE_FEATURE(kAutofillResetAcceptanceBarrierOnDataListUpdate,
+             base::FEATURE_ENABLED_BY_DEFAULT);
+
+// Kill switch: When enabled, `FormFiller::RefillOptions::may_refill()` applies
+// field-type sensitivity rules to address, phone, and name refills rather than
+// allowing any field in an initially filled `FieldTypeGroup`.
+// TODO(crbug.com/41482260): Clean up after May 5, 2027.
+BASE_FEATURE(kAutofillRestrictRefillFieldTypes,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
 // TODO(crbug.com/435646513) - Clean-up after feature lands at 100% Stable.

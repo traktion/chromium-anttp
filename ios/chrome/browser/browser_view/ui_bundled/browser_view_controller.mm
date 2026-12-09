@@ -30,7 +30,6 @@
 #import "ios/chrome/browser/browser_view/ui_bundled/safe_area_provider.h"
 #import "ios/chrome/browser/content_suggestions/public/ntp_home_constants.h"
 #import "ios/chrome/browser/crash_report/model/crash_keys_helper.h"
-#import "ios/chrome/browser/default_browser/promo/non_modal/coordinator/default_promo_non_modal_presentation_delegate.h"
 #import "ios/chrome/browser/discover_feed/model/feed_constants.h"
 #import "ios/chrome/browser/first_run/public/first_run_util.h"
 #import "ios/chrome/browser/fullscreen/model/fullscreen_browser_agent.h"
@@ -299,6 +298,10 @@ bool IsFullscreenNextIAEnabled() {
   // once they're all done, as safe area insets and traits go through
   // transient values during them (e.g. when folding).
   int _verticalSidebarSizeTransitionCount;
+  // Horizontal constraints of the content area guide, offset by
+  // `verticalSidebarInsets`.
+  NSLayoutConstraint* _contentAreaGuideLeftConstraint;
+  NSLayoutConstraint* _contentAreaGuideRightConstraint;
 }
 
 // Activates/deactivates the object. This will enable/disable the ability for
@@ -314,6 +317,9 @@ bool IsFullscreenNextIAEnabled() {
 @property(nonatomic, assign) BrowserViewVisibilityState visibilityState;
 // Whether the controller should broadcast its UI.
 @property(nonatomic, assign, getter=isBroadcasting) BOOL broadcasting;
+// Redeclared readwrite: the toolbars and the content area guide stay out of the
+// vertical sidebar, which is reported as obscured insets.
+@property(nonatomic, assign, readwrite) UIEdgeInsets verticalSidebarInsets;
 // A view to obscure incognito content when the user isn't authorized to
 // see it.
 @property(nonatomic, strong) IncognitoReauthView* blockingView;
@@ -940,9 +946,9 @@ bool IsFullscreenNextIAEnabled() {
 #pragma mark - UIResponder
 
 // To always be able to register key commands, the VC must be able to become
-// first responder.
+// first responder unless Incognito authentication is required.
 - (BOOL)canBecomeFirstResponder {
-  return YES;
+  return !_itemsRequireAuthentication;
 }
 
 - (UIResponder*)nextResponder {
@@ -963,7 +969,7 @@ bool IsFullscreenNextIAEnabled() {
 // about the state of `self` can be made; accordingly, if there's anything
 // not initialized (or being torn down), this method should return NO.
 - (BOOL)shouldSupportKeyCommands {
-  if (_isShutdown) {
+  if (_isShutdown || _itemsRequireAuthentication) {
     return NO;
   }
 
@@ -1117,7 +1123,8 @@ bool IsFullscreenNextIAEnabled() {
   // responder before (or very shortly after) a load starts in order for
   // gamepads to work. (Ref: crbug.com/325307469)
   web::WebState* activeWebState = self.currentWebState;
-  if (activeWebState && !GetFirstResponder()) {
+  if (activeWebState && !_itemsRequireAuthentication &&
+      !GetFirstResponderView()) {
     if (!IsVisibleURLNewTabPage(activeWebState)) {
       [activeWebState->GetWebViewProxy() becomeFirstResponder];
     }
@@ -1348,24 +1355,9 @@ bool IsFullscreenNextIAEnabled() {
         hideFloatyIfInvokedAnimated:YES
                          fromSource:gemini::FloatyUpdateSource::ViewTransition];
   }
-  void (^superCall)() = ^{
-    [super presentViewController:viewControllerToPresent
-                        animated:flag
-                      completion:finalCompletionHandler];
-  };
-  // TODO(crbug.com/40628488): The Default Browser Promo is
-  // currently the only presented controller that allows interaction with the
-  // rest of the App while they are being presented. Dismiss it in case the
-  // user or system has triggered another presentation.
-  if ([self.nonModalPromoPresentationDelegate defaultNonModalPromoIsShowing]) {
-    self.visibilityState = BrowserViewVisibilityState::kVisible;
-    [self.nonModalPromoPresentationDelegate
-        dismissDefaultNonModalPromoAnimated:NO
-                                 completion:superCall];
-
-  } else {
-    superCall();
-  }
+  [super presentViewController:viewControllerToPresent
+                      animated:flag
+                    completion:finalCompletionHandler];
 }
 
 - (BOOL)shouldAutorotate {
@@ -1431,12 +1423,12 @@ bool IsFullscreenNextIAEnabled() {
 // The height of the secondary toolbar with the bottom safe area inset included.
 // Returns 0 if the toolbar should be hidden.
 - (CGFloat)secondaryToolbarHeightWithInset {
-  if (IsChromeNextIaEnabled()) {
-    return self.toolbarCoordinator.expandedSecondaryToolbarHeight;
-  }
   CGFloat height = self.toolbarCoordinator.expandedSecondaryToolbarHeight;
   if (!height) {
     return 0.0;
+  }
+  if (IsChromeNextIaEnabled() && ![self isBottomToolbarAtScreenBottom]) {
+    return height;
   }
 
   // Add the safe area inset to the toolbar height.
@@ -1475,28 +1467,47 @@ bool IsFullscreenNextIAEnabled() {
 }
 
 // Updates the physical left and right constraints of the toolbar based on the
-// App Bar position. Since `kLeft` and `kRight` correspond to physical screen
-// boundaries regardless of layout direction, left and right offsets are
-// updated directly.
+// App Bar position and the system vertical bar column. Since `kLeft` and
+// `kRight` correspond to physical screen boundaries regardless of layout
+// direction, left and right offsets are updated directly.
 - (void)updateToolbarConstraints {
-  if (!IsFullscreenNextIAEnabled()) {
-    return;
+  CGFloat left = self.verticalSidebarInsets.left;
+  CGFloat right = self.verticalSidebarInsets.right;
+  if (IsFullscreenNextIAEnabled()) {
+    switch (self.layoutState.appBarPosition) {
+      case AppBarPosition::kLeft:
+        left += AppBarHeightLandscape();
+        break;
+      case AppBarPosition::kRight:
+        right += AppBarHeightLandscape();
+        break;
+      case AppBarPosition::kNone:
+      case AppBarPosition::kBottom:
+        break;
+    }
   }
-  AppBarPosition position = self.layoutState.appBarPosition;
-  switch (position) {
-    case AppBarPosition::kLeft:
-      _toolbarLeftConstraint.constant = AppBarHeightLandscape();
-      _toolbarRightConstraint.constant = 0;
-      break;
-    case AppBarPosition::kRight:
-      _toolbarLeftConstraint.constant = 0;
-      _toolbarRightConstraint.constant = -AppBarHeightLandscape();
-      break;
-    default:
-      _toolbarLeftConstraint.constant = 0;
-      _toolbarRightConstraint.constant = 0;
-      break;
+  _toolbarLeftConstraint.constant = left;
+  _toolbarRightConstraint.constant = -right;
+}
+
+// Sets `verticalSidebarInsets` from the vertical sidebar's current frame, or to
+// zero when the sidebar isn't active, and moves the toolbars and the content
+// area guide beside it. Using the sidebar rather than the system column keeps
+// the insets and the sidebar in sync (e.g. while folding). Returns whether the
+// insets changed, so the caller can invalidate the obscured insets once.
+- (BOOL)updateVerticalSidebarInsets {
+  UIEdgeInsets insets = _verticalSidebarActive
+                            ? VerticalBarColumnInsetsForFrame(
+                                  self.view.bounds, _verticalSidebar.frame)
+                            : UIEdgeInsetsZero;
+  if (UIEdgeInsetsEqualToEdgeInsets(insets, self.verticalSidebarInsets)) {
+    return NO;
   }
+  self.verticalSidebarInsets = insets;
+  [self updateToolbarConstraints];
+  _contentAreaGuideLeftConstraint.constant = insets.left;
+  _contentAreaGuideRightConstraint.constant = -insets.right;
+  return YES;
 }
 
 // Cleans up the toolbar constraints.
@@ -1612,7 +1623,6 @@ bool IsFullscreenNextIAEnabled() {
         constraintEqualToAnchor:primaryToolbarView.bottomAnchor]
         .active = YES;
 
-    LayoutSides contentSides = LayoutSides::kHorizontal;
     // If there's a bottom toolbar, the content area guide is constrained to
     // its top.
     UIView* secondaryToolbarView =
@@ -1622,7 +1632,15 @@ bool IsFullscreenNextIAEnabled() {
         constraintEqualToAnchor:secondaryToolbarView.topAnchor]
         .active = YES;
 
-    AddSameConstraintsToSides(self.view, contentAreaGuide, contentSides);
+    _contentAreaGuideLeftConstraint = [contentAreaGuide.leftAnchor
+        constraintEqualToAnchor:self.view.leftAnchor
+                       constant:self.verticalSidebarInsets.left];
+    _contentAreaGuideRightConstraint = [contentAreaGuide.rightAnchor
+        constraintEqualToAnchor:self.view.rightAnchor
+                       constant:-self.verticalSidebarInsets.right];
+    [NSLayoutConstraint activateConstraints:@[
+      _contentAreaGuideLeftConstraint, _contentAreaGuideRightConstraint
+    ]];
   }
 
 }
@@ -1708,14 +1726,30 @@ bool IsFullscreenNextIAEnabled() {
 // Calls `callback` for each edge that has a safe area inset.
 - (void)getSafeAreaInsets:(void (^)(UIRectEdge edge, CGFloat amount))callback {
   callback(UIRectEdgeTop, [self topInset]);
-  if (self.rootSafeAreaInsets.bottom > 0 &&
-      (IsChromeNextIaEnabled()
-           ? (self.layoutState.appBarPosition == AppBarPosition::kBottom)
-           : IsSplitToolbarMode(self))) {
-    // Report `UIRectEdgeBottom` in portrait (`AppBarPosition::kBottom`) when
-    // Chrome Next IA is enabled (bottom UI elements report only their height
-    // above the bottom safe area) and in `IsSplitToolbarMode` otherwise.
-    callback(UIRectEdgeBottom, self.rootSafeAreaInsets.bottom);
+  // The vertical sidebar covers the system vertical bar column (iPhone Duo
+  // folded), which doesn't collapse in fullscreen.
+  UIEdgeInsets sidebarInsets = self.verticalSidebarInsets;
+  if (sidebarInsets.left > 0) {
+    callback(UIRectEdgeLeft, sidebarInsets.left);
+  }
+  if (sidebarInsets.right > 0) {
+    callback(UIRectEdgeRight, sidebarInsets.right);
+  }
+  CGFloat bottomInset = self.rootSafeAreaInsets.bottom;
+  if (bottomInset <= 0) {
+    return;
+  }
+  // With Chrome Next IA, bottom UI elements report only their height above the
+  // bottom safe area, so report `UIRectEdgeBottom` when the App Bar is at the
+  // bottom (`AppBarPosition::kBottom`) or the bottom toolbar is at the bottom
+  // of the screen. Otherwise, report it in `IsSplitToolbarMode`.
+  BOOL shouldReportBottomInset =
+      IsChromeNextIaEnabled()
+          ? (self.layoutState.appBarPosition == AppBarPosition::kBottom ||
+             [self isBottomToolbarAtScreenBottom])
+          : IsSplitToolbarMode(self);
+  if (shouldReportBottomInset) {
+    callback(UIRectEdgeBottom, bottomInset);
   }
 }
 
@@ -1785,17 +1819,17 @@ bool IsFullscreenNextIAEnabled() {
 }
 
 // Shows the vertical sidebar over the system vertical bar column, with the
-// toolbar buttons, while the column is active (iPhone Duo folded), and
-// hides it otherwise. Runs on layout, since the column's safe area inset
-// appears after UIKit re-queries the window root's vertical bar preference.
+// toolbar buttons, once the column is active (iPhone Duo folded), and hides it
+// once the layout unfolds, keeping the content out of it. Runs on layout, since
+// the column's safe area inset appears after UIKit re-queries the window root's
+// vertical bar preference.
 - (void)updateVerticalSidebar {
   if (_isShutdown) {
     // The toolbar coordinator, which owns the sidebar, is gone.
     return;
   }
-  // The sidebar only exists on iPhone Duo, in the Legacy IA for now
-  // (crbug.com/585168435), while other devices may also report a vertical bar
-  // column.
+  // The sidebar only exists on iPhone Duo, while other devices may also report
+  // a vertical bar column.
   MainToolbarCoordinator* toolbarCoordinator = self.toolbarCoordinator;
   UIViewController* sidebarViewController =
       toolbarCoordinator.verticalSidebarViewController;
@@ -1808,6 +1842,20 @@ bool IsFullscreenNextIAEnabled() {
     if (shouldShowSidebar && _verticalSidebarActive) {
       [self setVerticalSidebarFrame:verticalBarFrame];
     }
+    if ([self updateVerticalSidebarInsets]) {
+      [self invalidateFullscreenInsetRange];
+    }
+    return;
+  }
+  // While the layout stays folded, a missing column is transient and the
+  // sidebar stays. E.g. UIKit lays the view out in a separate window to take a
+  // snapshot of it in the background, and that window's traits don't report
+  // the vertical bar. Switching the sidebar off there hands its named layout
+  // guides back to the toolbars, which removes the layout guide center's
+  // mirror views of the sidebar buttons, and UIKit then crashes reactivating a
+  // constraint it saved against one of them.
+  if (!shouldShowSidebar && _verticalSidebarActive &&
+      IsDuoFoldedLayout(self.traitCollection)) {
     return;
   }
   if (shouldShowSidebar) {
@@ -1829,16 +1877,23 @@ bool IsFullscreenNextIAEnabled() {
     }
     [self setVerticalSidebarFrame:verticalBarFrame];
   }
-  if (shouldShowSidebar == _verticalSidebarActive) {
-    return;
+  BOOL activeChanged = shouldShowSidebar != _verticalSidebarActive;
+  if (activeChanged) {
+    _verticalSidebarActive = shouldShowSidebar;
+    _verticalSidebar.hidden = !shouldShowSidebar;
   }
-  _verticalSidebarActive = shouldShowSidebar;
-  _verticalSidebar.hidden = !shouldShowSidebar;
-  // The bottom toolbar loses or regains its button row, and reports its new
-  // height through `-toolbarsHeightChanged`. The bottom obscured inset range
-  // changes with it.
-  [toolbarCoordinator setVerticalSidebarActive:shouldShowSidebar];
-  [self invalidateFullscreenInsetRange];
+  // Before anything invalidates the obscured insets, which can lay the view out
+  // again (and so call this again) while fullscreen notifies its observers.
+  BOOL insetsChanged = [self updateVerticalSidebarInsets];
+  if (activeChanged) {
+    // The bottom toolbar loses or regains its button row, and reports its new
+    // height through `-toolbarsHeightChanged`. The bottom obscured inset range
+    // changes with it.
+    [toolbarCoordinator setVerticalSidebarActive:shouldShowSidebar];
+  }
+  if (activeChanged || insetsChanged) {
+    [self invalidateFullscreenInsetRange];
+  }
 }
 
 // Updates the safe area insets for the NTP view controller to account for
@@ -2235,6 +2290,22 @@ bool IsFullscreenNextIAEnabled() {
   }
 }
 
+// Makes the content of the current tab (the NTP or the WebView) first
+// responder. Returns whether it became first responder.
+- (BOOL)makeCurrentTabContentFirstResponder {
+  web::WebState* activeWebState = self.currentWebState;
+  if (!activeWebState) {
+    return NO;
+  }
+  if (IsVisibleURLNewTabPage(activeWebState)) {
+    // TODO(crbug.com/40233361): Stop lazy loading in NTPCoordinator and remove
+    // this dependency.
+    return self.ntpCoordinator.started &&
+           [self.ntpCoordinator.viewController becomeFirstResponder];
+  }
+  return [activeWebState->GetWebViewProxy() becomeFirstResponder];
+}
+
 #pragma mark - WebStateContainerViewProvider
 
 - (UIView*)containerView {
@@ -2410,12 +2481,24 @@ bool IsFullscreenNextIAEnabled() {
   // the safe area. Include the bottom safe area inset for legacy fullscreen
   // (`!IsChromeNextIaEnabled()`) and for the view-height constraint
   // calculation in `updateNextIASecondaryToolbarForFullscreenProgress:` when
-  // `AppBarPosition::kBottom`.
+  // `AppBarPosition::kBottom`, or when the bottom toolbar is at the bottom of
+  // the screen, with no App Bar below it.
   if (!IsChromeNextIaEnabled() ||
-      self.layoutState.appBarPosition == AppBarPosition::kBottom) {
+      self.layoutState.appBarPosition == AppBarPosition::kBottom ||
+      [self isBottomToolbarAtScreenBottom]) {
     return self.rootSafeAreaInsets.bottom + height;
   }
   return height;
+}
+
+// Whether the Next IA bottom toolbar is shown at the bottom of the screen, with
+// no App Bar below it, so its height includes the bottom safe area inset (e.g.
+// on iPhone Duo, which never shows the App Bar, with the omnibox at the
+// bottom). Only called in the Next IA.
+- (BOOL)isBottomToolbarAtScreenBottom {
+  CHECK(IsChromeNextIaEnabled());
+  return self.layoutState.appBarPosition == AppBarPosition::kNone &&
+         self.toolbarCoordinator.expandedSecondaryToolbarHeight > 0;
 }
 
 // The maximum amount by which the top toolbar overlaps the browser content
@@ -2775,10 +2858,17 @@ bool IsFullscreenNextIAEnabled() {
   }
 
   // Add animations only if the tab strip isn't shown.
-  UIView* snapshotView = [self.view snapshotViewAfterScreenUpdates:NO];
+  // Animate beside the vertical sidebar (iPhone Duo folded), which stays put:
+  // the content area spans the column under it.
+  CGRect contentFrame =
+      UIEdgeInsetsInsetRect(self.view.bounds, self.verticalSidebarInsets);
+  UIView* snapshotView =
+      [self.view resizableSnapshotViewFromRect:contentFrame
+                            afterScreenUpdates:NO
+                                 withCapInsets:UIEdgeInsetsZero];
 
   SwipeView* swipeView = [[SwipeView alloc]
-      initWithFrame:self.contentArea.frame
+      initWithFrame:CGRect{CGPointZero, contentFrame.size}
           topMargin:[self snapshotEdgeInsetsForWebState:webState].top
        bottomMargin:[self snapshotEdgeInsetsForWebState:webState].bottom];
 
@@ -2796,7 +2886,10 @@ bool IsFullscreenNextIAEnabled() {
       });
 
   SwitchToTabAnimationView* animationView =
-      [[SwitchToTabAnimationView alloc] initWithFrame:self.view.bounds];
+      [[SwitchToTabAnimationView alloc] initWithFrame:contentFrame];
+  // The snapshots slide out of `contentFrame`, which mustn't draw them over
+  // the vertical sidebar.
+  animationView.clipsToBounds = YES;
   [self.view addSubview:animationView];
 
   [animationView animateFromCurrentView:snapshotView
@@ -2809,22 +2902,16 @@ bool IsFullscreenNextIAEnabled() {
 }
 
 - (void)makeCurrentTabFirstResponderIfNeeded {
-  web::WebState* activeWebState = self.currentWebState;
   // If there is no first responder, try to make the NTP or WebView first
   // responder to have it answer keyboard commands (e.g. space bar to scroll).
   // This is too late to make the WebView first responder for some features such
   // as the Gamepad API which requires the WebView to be first responder when
   // the page load starts. Thus, WebView will also become first responder in
   // `-viewDidAppear:`.
-  if (!GetFirstResponder() && activeWebState) {
-    if (IsVisibleURLNewTabPage(activeWebState)) {
-      // TODO(crbug.com/40233361): Stop lazy loading in NTPCoordinator and
-      // remove this dependency.
-      [self.ntpCoordinator.viewController becomeFirstResponder];
-    } else {
-      [activeWebState->GetWebViewProxy() becomeFirstResponder];
-    }
+  if (_itemsRequireAuthentication || GetFirstResponderView()) {
+    return;
   }
+  [self makeCurrentTabContentFirstResponder];
 }
 
 #pragma mark - TabConsumer helpers
@@ -2914,6 +3001,12 @@ bool IsFullscreenNextIAEnabled() {
       insets.bottom = [self secondaryToolbarHeightWithInset];
     }
   }
+  // The NTP is also laid out beside the vertical sidebar (iPhone Duo folded),
+  // while web pages span it and lay out beside it through the obscured insets.
+  if (isNTP) {
+    insets.left += self.verticalSidebarInsets.left;
+    insets.right += self.verticalSidebarInsets.right;
+  }
   CGRect frameInView = UIEdgeInsetsInsetRect(self.view.bounds, insets);
   return [self.contentArea convertRect:frameInView fromView:self.view];
 }
@@ -2988,8 +3081,11 @@ bool IsFullscreenNextIAEnabled() {
         self.toolbarCoordinator.primaryToolbarViewController;
     toolbarSnapshot =
         [toolbarViewController.view snapshotViewAfterScreenUpdates:NO];
-    toolbarSnapshot.frame = [self.contentArea convertRect:toolbarSnapshot.frame
-                                                 fromView:self.view];
+    // A snapshot's frame starts at the origin, so use the toolbar's, which is
+    // offset by the vertical sidebar or the landscape App Bar.
+    toolbarSnapshot.frame =
+        [self.contentArea convertRect:toolbarViewController.view.frame
+                             fromView:self.view];
     [self.contentArea addSubview:toolbarSnapshot];
     // `newPage` takes the full screen and the corner radius should be the same
     // as the device's.
@@ -3052,6 +3148,7 @@ bool IsFullscreenNextIAEnabled() {
 #pragma mark - IncognitoReauthConsumer
 
 - (void)setItemsRequireAuthentication:(BOOL)require {
+  BOOL wasRequiringAuthentication = _itemsRequireAuthentication;
   _itemsRequireAuthentication = require;
   if (require) {
     if (!self.blockingView) {
@@ -3110,11 +3207,12 @@ bool IsFullscreenNextIAEnabled() {
     AddSameConstraints(self.view, self.blockingView);
     self.blockingView.alpha = 1;
     [_browserCoordinatorHandler hideComposebox];
-    // Resign the first responder. This achieves multiple goals:
+    // Resign the first responder (a view or a view controller, such as `self`).
+    // This achieves multiple goals:
     // 1. The keyboard is dismissed.
     // 2. Hardware keyboard events (such as space to scroll) will be ignored.
-    UIResponder* firstResponder = GetFirstResponder();
-    [firstResponder resignFirstResponder];
+    [GetFirstResponderInWindowScene(self.view.window.windowScene)
+        resignFirstResponder];
     // Close presented view controllers, e.g. share sheets.
     if (self.presentedViewController) {
       [self.sceneHandler
@@ -3139,6 +3237,19 @@ bool IsFullscreenNextIAEnabled() {
             [self.blockingView removeFromSuperview];
           }
         }];
+    if (wasRequiringAuthentication && !_isShutdown &&
+        self.visibilityState == BrowserViewVisibilityState::kVisible &&
+        !self.presentedViewController) {
+      // Restore a first responder, as `-viewDidAppear:` and the Tab Grid could
+      // not make the tab content or `self` first responder while locked. Unlike
+      // page loads, fall back to `self` so that key commands keep working when
+      // the tab content can't become first responder (e.g. on the NTP).
+      UIWindowScene* windowScene = self.viewIfLoaded.window.windowScene;
+      if (windowScene && !GetFirstResponderInWindowScene(windowScene) &&
+          ![self makeCurrentTabContentFirstResponder]) {
+        [self becomeFirstResponder];
+      }
+    }
   }
 }
 
@@ -3197,6 +3308,10 @@ bool IsFullscreenNextIAEnabled() {
   return self.view;
 }
 
+// TODO(crbug.com/591980423): Keep the iPhone toolbar tab swipe's cards beside
+// the vertical sidebar (iPhone Duo folded). They span the content area, which
+// spans the system vertical bar column under the sidebar, so they cover the
+// sidebar and stretch the snapshots cropped by `verticalSidebarInsets`.
 - (UIView*)sideSwipeContentView {
   return self.contentArea;
 }

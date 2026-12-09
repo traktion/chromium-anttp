@@ -557,6 +557,8 @@ targets.bundle(
         # https://crbug.com/40204012#comment5
         "cc_unittests",
         "viz_unittests",
+        # Covers physical ARM64/Widevine/MediaCodec hardware paths.
+        "media_unittests",
     ],
 )
 
@@ -1978,6 +1980,7 @@ targets.bundle(
 targets.bundle(
     name = "chromium_mac_scripts",
     targets = [
+        "check_network_annotations",
         "check_static_initializers",
         "metrics_python_tests",
         "blink_lint",
@@ -6078,19 +6081,32 @@ targets.bundle(
     },
 )
 
+# Tests for the Chromium code that depends on //third_party/openscreen. The
+# Open Screen repo's client.openscreen.chromium builders run these to catch
+# regressions before an Open Screen roll.
 targets.bundle(
     name = "openscreen_chromium_gtests",
     targets = [
+        # //media/cast (Cast Streaming sender).
         "cast_unittests",
+        # //components/cast_streaming (Cast Streaming receiver).
+        "cast_streaming_unittests",
         "components_unittests",
-        "media_unittests",
+        # //media/remoting (Remoting RPC messages).
+        "media_remoting_unittests",
+        # //components/mirroring (Open Screen sender session).
+        "mirroring_unittests",
+        # Open Screen's own unit tests, built against Chromium's platform
+        # implementation.
         "openscreen_unittests",
     ],
     per_test_modifications = {
+        # Only the //components/openscreen_platform and Cast channel and
+        # certificate tests, which don't have their own test binaries.
         "components_unittests": targets.mixin(
-            swarming = targets.swarming(
-                shards = 2,
-            ),
+            args = [
+                "--test-launcher-filter-file=../../testing/buildbot/filters/openscreen.components_unittests.filter",
+            ],
         ),
     },
 )

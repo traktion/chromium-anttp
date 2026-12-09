@@ -14,12 +14,14 @@ import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.TabId;
+import org.chromium.chrome.browser.tabmodel.TabGroupColorUtils;
 import org.chromium.chrome.browser.tabmodel.TabGroupObserver;
 import org.chromium.chrome.browser.tabmodel.TabList;
 import org.chromium.chrome.browser.tabmodel.TabModel;
 import org.chromium.chrome.browser.tabmodel.TabModelObserver;
 import org.chromium.chrome.browser.tabmodel.TabModelUtils;
 import org.chromium.chrome.browser.tasks.tab_management.data_provider.TabListDataObserver.PayloadType;
+import org.chromium.components.tab_groups.TabGroupColorId;
 import org.chromium.components.tab_groups.TabGroupId;
 
 import java.util.ArrayList;
@@ -204,6 +206,67 @@ public abstract class TabListDataProvider {
     public @Nullable Tab getSelectedTab() {
         TabModel model = getHighlightTabModel();
         return model == null ? null : TabModelUtils.getCurrentTab(model);
+    }
+
+    /**
+     * Returns the observed model that holds the tab group with {@code tabGroupId}, skipping models
+     * whose tab state isn't initialized yet, or null if none has it.
+     *
+     * @param tabGroupId The ID of the tab group to find.
+     */
+    protected @Nullable TabModel getTabModelForTabGroupId(TabGroupId tabGroupId) {
+        for (TabModel model : mAttachedTabModels) {
+            if (model.isTabStateInitialized() && model.containsTabGroup(tabGroupId)) return model;
+        }
+        return null;
+    }
+
+    /**
+     * Returns the tabs in the tab group with {@code tabGroupId} from the observed model that holds
+     * it, or an empty list if none has it. Asks each model directly instead of finding the owner
+     * first, so a single model costs one lookup.
+     *
+     * @param tabGroupId The ID of the tab group whose tabs to return.
+     */
+    public List<Tab> getTabsInGroup(TabGroupId tabGroupId) {
+        for (TabModel model : mAttachedTabModels) {
+            if (!model.isTabStateInitialized()) continue;
+            List<Tab> tabs = model.getTabsInGroup(tabGroupId);
+            if (!tabs.isEmpty()) return tabs;
+        }
+        return Collections.emptyList();
+    }
+
+    /**
+     * Returns how many tabs are in the tab group with {@code tabGroupId} in the observed model that
+     * holds it, or 0 if none has it. Asks each model directly instead of finding the owner first,
+     * so a single model costs one lookup.
+     *
+     * @param tabGroupId The ID of the tab group whose tabs to count.
+     */
+    public int getTabCountForGroup(TabGroupId tabGroupId) {
+        for (TabModel model : mAttachedTabModels) {
+            if (!model.isTabStateInitialized()) continue;
+            int count = model.getTabCountForGroup(tabGroupId);
+            if (count > 0) return count;
+        }
+        return 0;
+    }
+
+    /**
+     * Returns the color of the tab group with {@code tabGroupId} in the observed model that holds
+     * it, or {@link TabGroupColorId#GREY} if none has it. Asks each model directly instead of
+     * finding the owner first, so a single model costs one lookup.
+     *
+     * @param tabGroupId The ID of the tab group whose color to return.
+     */
+    public @TabGroupColorId int getTabGroupColor(TabGroupId tabGroupId) {
+        for (TabModel model : mAttachedTabModels) {
+            if (!model.isTabStateInitialized()) continue;
+            int color = model.getTabGroupColor(tabGroupId);
+            if (color != TabGroupColorUtils.INVALID_COLOR_ID) return color;
+        }
+        return TabGroupColorId.GREY;
     }
 
     /** Rebuilds {@link #mItems} from the attached {@link TabModel}s. */

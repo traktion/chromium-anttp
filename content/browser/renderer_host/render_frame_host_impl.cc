@@ -255,6 +255,7 @@
 #include "mojo/public/cpp/bindings/struct_ptr.h"
 #include "mojo/public/cpp/bindings/urgent_message_scope.h"
 #include "mojo/public/cpp/system/data_pipe.h"
+#include "net/base/is_potentially_trustworthy.h"
 #include "net/base/isolation_info.h"
 #include "net/base/registry_controlled_domains/registry_controlled_domain.h"
 #include "net/base/schemeful_site.h"
@@ -270,7 +271,6 @@
 #include "services/network/public/cpp/constants.h"
 #include "services/network/public/cpp/cors/origin_access_list.h"
 #include "services/network/public/cpp/features.h"
-#include "services/network/public/cpp/is_potentially_trustworthy.h"
 #include "services/network/public/cpp/network_service_buildflags.h"
 #include "services/network/public/cpp/not_implemented_url_loader_factory.h"
 #include "services/network/public/cpp/permissions_policy/permissions_policy.h"
@@ -305,6 +305,7 @@
 #include "third_party/blink/public/common/permissions_policy/policy_helper_public.h"
 #include "third_party/blink/public/common/runtime_feature_state/runtime_feature_state_context.h"
 #include "third_party/blink/public/common/scheduler/web_scheduler_tracked_feature.h"
+#include "third_party/blink/public/common/security/opaque_origin_trustworthiness.h"
 #include "third_party/blink/public/common/storage_key/storage_key.h"
 #include "third_party/blink/public/mojom/back_forward_cache_not_restored_reasons.mojom.h"
 #include "third_party/blink/public/mojom/broadcastchannel/broadcast_channel.mojom.h"
@@ -345,6 +346,7 @@
 #include "ui/gfx/geometry/rect_conversions.h"
 #include "url/gurl.h"
 #include "url/origin.h"
+#include "url/scheme_host_port.h"
 #include "url/url_constants.h"
 
 #if BUILDFLAG(IS_ANDROID)
@@ -393,6 +395,12 @@ BASE_FEATURE(kDefaultToMainFrameFocusWhenNoSubframeFocused,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE(kEnforceUserActivationForBeforeUnload,
+             base::FEATURE_ENABLED_BY_DEFAULT);
+
+// When enabled, documents in MHTML frame trees only get a data: factory in the
+// scheme-specific URLLoaderFactories sent with CommitNavigation. This is a kill
+// switch. TODO(crbug.com/585383377): Remove after M163.
+BASE_FEATURE(kMhtmlDataOnlySchemeSpecificFactories,
              base::FEATURE_ENABLED_BY_DEFAULT);
 }  // namespace features
 
@@ -458,6 +466,19 @@ class RenderFrameHostOrProxy {
 };
 
 namespace {
+
+// Legacy precursor-based check for whether an opaque origin should be treated
+// as potentially trustworthy. Used by `SetLastCommittedOriginForTesting()` and
+// when `blink::features::kUnifiedOpaqueOriginTrustworthiness` is disabled.
+bool IsOpaqueOriginPotentiallyTrustworthyLegacy(const url::Origin& origin) {
+  if (!origin.opaque()) {
+    return false;
+  }
+  const url::SchemeHostPort& precursor =
+      origin.GetTupleOrPrecursorTupleIfOpaque();
+  return precursor.IsValid() &&
+         net::IsUrlPotentiallyTrustworthy(precursor.GetURL());
+}
 
 // Kill switch for returning true (inactive) from
 // RenderFrameHostImpl::IsInactiveAndDisallowActivation() when called on a
@@ -917,10 +938,19 @@ GURL GetLastDocumentURL(
 }
 
 // Return true when `mode` is enabled for kAvoidUnnecessaryBeforeUnloadCheckSync
-// feature (see: https://crbug.com/396998476).
+// feature (see: https://crbug.com/396998476, b/512745436).
 bool IsAvoidUnnecessaryBeforeUnloadCheckSyncEnabledFor(
     features::AvoidUnnecessaryBeforeUnloadCheckSyncMode mode) {
-  if (!GetContentClient()
+  // Embedders like Android WebView disable synchronous continuation via
+  // SupportsAvoidUnnecessaryBeforeUnloadCheckSync() returning false, because
+  // synchronous continuation may trigger navigation re-entrancy CHECKs.
+  // However, kDumpWithoutCrashing still posts a task and does not continue
+  // navigation synchronously, so allow kDumpWithoutCrashing even when
+  // SupportsAvoidUnnecessaryBeforeUnloadCheckSync() returns false so we can
+  // investigate re-entrancy on such embedders (b/512745436).
+  if (mode != features::AvoidUnnecessaryBeforeUnloadCheckSyncMode::
+                  kDumpWithoutCrashing &&
+      !GetContentClient()
            ->browser()
            ->SupportsAvoidUnnecessaryBeforeUnloadCheckSync()) {
     return false;
@@ -4418,6 +4448,7 @@ void RenderFrameHostImpl::InitializePolicyContainerHost(
   if (parent_) {
     creator_rfh = parent_;
     policy_container_host = parent_->policy_container_host()->Clone();
+    required_connection_allowlist_ = parent_->required_connection_allowlist();
   } else if (GetParentOrOuterDocument()) {
     creator_rfh = GetParentOrOuterDocument();
     // In the MPArch implementation of FencedFrame, this RenderFrameHost's
@@ -4752,6 +4783,16 @@ void RenderFrameHostImpl::RenderProcessGone(
     const ChildProcessTerminationInfo& info) {
   CHECK_EQ(site_instance_->group(), site_instance_group);
 
+  // Mark this RenderFrameHost as needing replacement before running any code
+  // below that might call out to observers or the embedder.  These callouts
+  // shouldn't start a new navigation in this frame, but if one does, the
+  // navigation should be treated as recovering from a crash rather than as a
+  // navigation from an initial RenderFrameHost that has never been live, so
+  // that it doesn't do an early RenderFrameHost swap when
+  // ShouldSkipEarlyCommitPendingForCrashedFrame() is true.  See
+  // https://crbug.com/40052076.
+  must_be_replaced_for_crash_ = true;
+
   // Observers and callbacks run by the calls below can synchronously delete
   // `this` (e.g. https://crbug.com/590106540). Return early if that happens.
   base::WeakPtr<RenderFrameHostImpl> weak_self = GetWeakPtr();
@@ -4872,7 +4913,6 @@ void RenderFrameHostImpl::RenderProcessGone(
   SetInheritedBaseUrl(GURL());
   renderer_url_info_ = RendererURLInfo();
 
-  must_be_replaced_for_crash_ = true;
   has_committed_any_navigation_ = false;
 
 #if BUILDFLAG(IS_ANDROID)
@@ -5704,7 +5744,55 @@ void RenderFrameHostImpl::DidNavigate(
   // The origin is only updated for cross-document navigations.
   if (!was_within_same_document ||
       !features::IsEnforceSameDocumentOriginInvariantsEnabled()) {
-    SetLastCommittedOrigin(params.origin);
+    bool is_potentially_trustworthy_unique_origin = false;
+    if (!base::FeatureList::IsEnabled(
+            blink::features::kUnifiedOpaqueOriginTrustworthiness)) {
+      is_potentially_trustworthy_unique_origin =
+          IsOpaqueOriginPotentiallyTrustworthyLegacy(params.origin);
+    } else if (was_within_same_document ||
+               navigation_request->IsPageActivation()) {
+      is_potentially_trustworthy_unique_origin =
+          has_potentially_trustworthy_unique_origin_;
+    } else if (navigation_request->is_synchronous_renderer_commit()) {
+      is_potentially_trustworthy_unique_origin =
+          params.origin == last_committed_origin_ &&
+          has_potentially_trustworthy_unique_origin_;
+    } else if (params.origin.opaque() &&
+               !navigation_request->DidEncounterError()) {
+      RenderFrameHostImpl* candidate_owner =
+          parent_ ? parent_.get()
+                  : (frame_tree_node_->opener()
+                         ? frame_tree_node_->opener()->current_frame_host()
+                         : nullptr);
+      std::optional<blink::OpaqueOriginTrustworthinessContext::OwnerOriginInfo>
+          owner_info;
+      if (candidate_owner) {
+        owner_info = {
+            .origin = candidate_owner->GetLastCommittedOrigin(),
+            .is_potentially_trustworthy =
+                candidate_owner->IsLastCommittedOriginPotentiallyTrustworthy()};
+      }
+      const bool is_origin_sandboxed =
+          ((navigation_request->IsWaitingToCommit()
+                ? navigation_request->SandboxFlagsToCommit()
+                : active_sandbox_flags()) &
+           network::mojom::WebSandboxFlags::kOrigin) !=
+          network::mojom::WebSandboxFlags::kNone;
+      const GURL& document_url =
+          navigation_request->IsLoadDataWithBaseURL()
+              ? navigation_request->common_params().base_url_for_data_url
+              : navigation_request->GetURL();
+      is_potentially_trustworthy_unique_origin =
+          blink::IsOriginOpaqueAndPotentiallyTrustworthy(
+              document_url, params.origin,
+              {.is_origin_sandboxed = is_origin_sandboxed,
+               .is_subframe = !is_main_frame(),
+               .candidate_owner = std::move(owner_info),
+               .initiator_origin = navigation_request->GetInitiatorOrigin()},
+              [&] { return frame_tree_node_->AreAncestorsSecure(); });
+    }
+    SetLastCommittedOrigin(params.origin,
+                           is_potentially_trustworthy_unique_origin);
   }
 
   // If the navigation was a cross-document navigation and it's not the
@@ -5843,15 +5931,14 @@ void RenderFrameHostImpl::DidNavigate(
   }
 }
 
-void RenderFrameHostImpl::SetLastCommittedOrigin(const url::Origin& origin) {
+void RenderFrameHostImpl::SetLastCommittedOrigin(
+    const url::Origin& origin,
+    bool is_potentially_trustworthy_unique_origin) {
   last_committed_origin_ = origin;
-  const url::SchemeHostPort& precursor =
-      origin.GetTupleOrPrecursorTupleIfOpaque();
-  bool is_potentially_trustworthy_unique_origin =
-      origin.opaque() && precursor.IsValid() &&
-      network::IsUrlPotentiallyTrustworthy(precursor.GetURL());
+  has_potentially_trustworthy_unique_origin_ =
+      origin.opaque() && is_potentially_trustworthy_unique_origin;
   browsing_context_state()->SetCurrentOrigin(
-      origin, is_potentially_trustworthy_unique_origin);
+      origin, has_potentially_trustworthy_unique_origin_);
 }
 
 void RenderFrameHostImpl::SetInheritedBaseUrl(const GURL& inherited_base_url) {
@@ -5860,7 +5947,14 @@ void RenderFrameHostImpl::SetInheritedBaseUrl(const GURL& inherited_base_url) {
 
 void RenderFrameHostImpl::SetLastCommittedOriginForTesting(
     const url::Origin& origin) {
-  SetLastCommittedOrigin(origin);
+  SetLastCommittedOrigin(origin,
+                         IsOpaqueOriginPotentiallyTrustworthyLegacy(origin));
+}
+
+bool RenderFrameHostImpl::IsLastCommittedOriginPotentiallyTrustworthy() const {
+  return !is_error_document_ &&
+         (net::IsOriginPotentiallyTrustworthy(GetLastCommittedOrigin()) ||
+          has_potentially_trustworthy_unique_origin_);
 }
 
 const url::Origin& RenderFrameHostImpl::ComputeTopFrameOrigin(
@@ -6220,7 +6314,30 @@ void RenderFrameHostImpl::SetOriginDependentStateOfNewFrame(
     GetStoragePartition()->IncrementActiveDocumentCount(
         GetNetworkIsolationKey());
   }
-  SetLastCommittedOrigin(new_frame_origin);
+  bool is_potentially_trustworthy_unique_origin = false;
+  if (!base::FeatureList::IsEnabled(
+          blink::features::kUnifiedOpaqueOriginTrustworthiness)) {
+    is_potentially_trustworthy_unique_origin =
+        IsOpaqueOriginPotentiallyTrustworthyLegacy(new_frame_origin);
+  } else {
+    std::optional<blink::OpaqueOriginTrustworthinessContext::OwnerOriginInfo>
+        creator_info;
+    if (creator_frame) {
+      creator_info = {
+          .origin = creator_origin,
+          .is_potentially_trustworthy =
+              creator_frame->IsLastCommittedOriginPotentiallyTrustworthy()};
+    }
+    is_potentially_trustworthy_unique_origin =
+        blink::IsOriginOpaqueAndPotentiallyTrustworthy(
+            GURL(), new_frame_origin,
+            {.is_origin_sandboxed = new_frame_should_be_sandboxed,
+             .is_initial_empty_document = true,
+             .is_subframe = !is_main_frame(),
+             .candidate_owner = std::move(creator_info)});
+  }
+  SetLastCommittedOrigin(new_frame_origin,
+                         is_potentially_trustworthy_unique_origin);
   if (!creator_frame || !creator_frame->is_error_document_) {
     frame_tree_node()->set_last_successful_origin(new_frame_origin);
   }
@@ -9977,13 +10094,21 @@ void RenderFrameHostImpl::EnterFullscreen(
     }
   }
 
+  // Focusing the window and entering fullscreen mode below run embedder code
+  // that can destroy this object. For example, focusing the window
+  // synchronously notifies window activation observers, which can end up
+  // closing this WebContents (see crbug.com/591405838). See also
+  // crbug.com/1506535 and crbug.com/498752242.
+  base::WeakPtr<RenderFrameHostImpl> weak_ptr = GetWeakPtr();
+
   // Focus the window if another frame may have delegated the capability.
   if (had_fullscreen_token && !GetView()->HasFocus()) {
     GetView()->Focus();
+    if (!weak_ptr) {
+      return;
+    }
   }
-  // This may spin the message loop and destroy this object.
-  // See crbug.com/1506535, crbug.com/498752242.
-  base::WeakPtr<RenderFrameHostImpl> weak_ptr = GetWeakPtr();
+
   delegate_->EnterFullscreenMode(this, *options);
   if (!weak_ptr) {
     return;
@@ -10174,14 +10299,12 @@ void RenderFrameHostImpl::TextSelectionChanged(const std::u16string& text,
     }
   }
 
-  // Don't broadcast password selections.
+  // Don't broadcast password selections. Check the sending view's state rather
+  // than the active view, which another frame can change.
   bool is_password = false;
   if (auto* view = GetView()) {
     if (auto* text_input_manager = view->GetTextInputManager()) {
-      if (const ui::mojom::TextInputState* state =
-              text_input_manager->GetTextInputState()) {
-        is_password = TextInputManager::IsPasswordLike(*state);
-      }
+      is_password = text_input_manager->IsViewPasswordLike(view);
     }
   }
 
@@ -13489,6 +13612,21 @@ void RenderFrameHostImpl::CommitNavigation(
           scheme, std::move(pending_factory_proxy));
     }
 
+    // Documents in MHTML frame trees load their subresources only from the
+    // MHTML archive, except for data: URLs (see
+    // blink::ResourceFetcher::RequestResource()), so they don't need any other
+    // scheme-specific factories. Some of the factories above (e.g., the file:
+    // and WebUI ones) are picked based on the scheme of the origin being
+    // committed (or its precursor), and commit-time origin checks are relaxed
+    // for MHTML subframes, so don't hand them out to MHTML documents at all.
+    if (navigation_request->IsMhtmlOrSubframe() &&
+        base::FeatureList::IsEnabled(
+            features::kMhtmlDataOnlySchemeSpecificFactories)) {
+      std::erase_if(
+          subresource_loader_factories->pending_scheme_specific_factories(),
+          [](const auto& entry) { return entry.first != url::kDataScheme; });
+    }
+
     subresource_loader_factories->pending_isolated_world_factories() =
         CreateURLLoaderFactoriesForIsolatedWorlds(
             subresource_loader_factories_config,
@@ -15817,7 +15955,7 @@ void RenderFrameHostImpl::BindTrustTokenQueryAnswerer(
   // potentially trustworthy and has scheme HTTP or HTTPS.
   if ((top_frame_origin.scheme() != url::kHttpScheme &&
        top_frame_origin.scheme() != url::kHttpsScheme) ||
-      !network::IsOriginPotentiallyTrustworthy(top_frame_origin)) {
+      !net::IsOriginPotentiallyTrustworthy(top_frame_origin)) {
     mojo::ReportBadMessage(
         "Attempted to get a TrustTokenQueryAnswerer for a non-trustworthy or "
         "non-HTTP/HTTPS top-frame origin.");
@@ -15937,14 +16075,8 @@ void RenderFrameHostImpl::GetWebAuthenticationService(
 
 void RenderFrameHostImpl::GetPushMessaging(
     mojo::PendingReceiver<blink::mojom::PushMessaging> receiver) {
-  if (!push_messaging_manager_) {
-    auto* rph = GetProcess();
-    push_messaging_manager_ = std::make_unique<PushMessagingManager>(
-        *rph, routing_id_,
-        base::WrapRefCounted(GetStoragePartition()->GetServiceWorkerContext()));
-  }
-
-  push_messaging_manager_->AddPushMessagingReceiver(std::move(receiver));
+  PushMessagingManager::GetOrCreateForCurrentDocument(this)
+      ->AddPushMessagingReceiver(std::move(receiver), GetStorageKey());
 }
 
 bool IsInitialSynchronousAboutBlankCommit(const GURL& url,
@@ -16844,6 +16976,11 @@ bool RenderFrameHostImpl::DidCommitNavigationInternal(
           static_cast<int>(frame_tree_node_->current_replication_state()
                                .insecure_request_policy));
       SCOPED_CRASH_KEY_BOOL("SameDocIRP", "is_main_frame", !GetParent());
+      SCOPED_CRASH_KEY_BOOL("SameDocIRP", "was_bfcache_restored",
+                            document_associated_data_->was_bfcache_restored());
+      SCOPED_CRASH_KEY_BOOL(
+          "SameDocIRP", "was_prerender_activated",
+          document_associated_data_->was_prerender_activated());
       SCOPED_CRASH_KEY_NUMBER("SameDocIRP", "lifecycle",
                               static_cast<int>(lifecycle_state()));
       SCOPED_CRASH_KEY_STRING256("SameDocIRP", "url", params->url.spec());
@@ -16871,6 +17008,11 @@ bool RenderFrameHostImpl::DidCommitNavigationInternal(
               base::span(frame_tree_node_->current_replication_state()
                              .insecure_navigations_set)));
       SCOPED_CRASH_KEY_BOOL("SameDocINS", "is_main_frame", !GetParent());
+      SCOPED_CRASH_KEY_BOOL("SameDocINS", "was_bfcache_restored",
+                            document_associated_data_->was_bfcache_restored());
+      SCOPED_CRASH_KEY_BOOL(
+          "SameDocINS", "was_prerender_activated",
+          document_associated_data_->was_prerender_activated());
       SCOPED_CRASH_KEY_NUMBER("SameDocINS", "lifecycle",
                               static_cast<int>(lifecycle_state()));
       SCOPED_CRASH_KEY_STRING256("SameDocINS", "url", params->url.spec());
@@ -17266,6 +17408,14 @@ bool RenderFrameHostImpl::DidCommitNavigationInternal(
     document_associated_data_->set_can_use_device_bound_session_js_api(
         navigation_request->commit_params()
             .can_use_device_bound_session_js_api);
+    // Even if the ad navigation resulted in the navigation request asking for a
+    // site-keyed process, the BrowsingInstance might have a prior result for
+    // this origin that puts it in an origin-keyed process. That prior result
+    // needs to be honored here, so this also checks `!IsOriginKeyed()`.
+    document_associated_data_->set_is_ad_excluded_from_origin_keyed_process(
+        navigation_request->ShouldExcludeAdFromOriginKeyedProcess() &&
+        !navigation_request->DidEncounterError() &&
+        !GetSiteInstance()->GetSiteInfo().agent_cluster_key().IsOriginKeyed());
 
     const std::optional<FencedFrameProperties>& fenced_frame_properties =
         navigation_request->ComputeFencedFrameProperties();
@@ -17599,8 +17749,13 @@ void RenderFrameHostImpl::TakeNewDocumentPropertiesFromNavigation(
 
   // Store the required Connection-Allowlist (used when this frame embeds a
   // subframe, to propagate the requirement during that subframe's navigation).
-  required_connection_allowlist_ =
-      navigation_request->TakeRequiredConnectionAllowlist();
+  // Synchronous about:blank commits have no navigation-time requirement, so
+  // preserve the requirement inherited when the initial empty document was
+  // created.
+  if (!navigation_request->is_synchronous_renderer_commit()) {
+    required_connection_allowlist_ =
+        navigation_request->TakeRequiredConnectionAllowlist();
+  }
 
   // After commit, the browser process's access of the features' state becomes
   // read-only. (i.e. It can only get feature state, not set)
@@ -18358,9 +18513,19 @@ void RenderFrameHostImpl::ContinueNavigationAfterBeforeUnloadCheck(
   // kWithSendBeforeUnload or kWithoutSendBeforeUnload (To understand these
   // modes, please refer to the code comment of the
   // `AvoidUnnecessaryBeforeUnloadCheckSyncMode` enum in the header file).
+  //
+  // The following `can_be_in_navigate_to_pending_entry` flag is used to
+  // investigate whether it is safe to do so, by checking whether the CHECK
+  // would've failed if we continue synchronously instead of posting a task.
+  // This flag is only used when kAvoidUnnecessaryBeforeUnloadCheckSyncMode is
+  // set to kDumpWithoutCrashing, and intentionally runs even when
+  // `SupportsAvoidUnnecessaryBeforeUnloadCheckSync()` returns false so that
+  // embedders like Android WebView can investigate re-entrancy without enabling
+  // synchronous continuation yet (b/512745436).
+  const bool is_for_navigation =
+      is_waiting_for_beforeunload_completion_ && unload_ack_is_for_navigation_;
   const bool is_eligible_for_avoid_unnecessary_beforeunload =
-      is_waiting_for_beforeunload_completion_ &&
-      unload_ack_is_for_navigation_ &&
+      is_for_navigation &&
       GetContentClient()
           ->browser()
           ->SupportsAvoidUnnecessaryBeforeUnloadCheckSync();
@@ -18370,6 +18535,34 @@ void RenderFrameHostImpl::ContinueNavigationAfterBeforeUnloadCheck(
               kWithSendBeforeUnload)) {
     std::move(continue_navigation_closure).Run();
     return;
+  }
+
+  // In kDumpWithoutCrashing mode, we still post a task to continue the
+  // navigation, but set `can_be_in_navigate_to_pending_entry_` while that task
+  // runs. If another navigation starts during it, continuing the navigation
+  // synchronously (without posting a task) would have hit the reentrancy CHECK.
+  const bool can_be_in_navigate_to_pending_entry =
+      is_for_navigation &&
+      IsAvoidUnnecessaryBeforeUnloadCheckSyncEnabledFor(
+          features::AvoidUnnecessaryBeforeUnloadCheckSyncMode::
+              kDumpWithoutCrashing) &&
+      frame_tree()->controller().in_navigate_to_pending_entry();
+  if (can_be_in_navigate_to_pending_entry) {
+    continue_navigation_closure = base::BindOnce(
+        [](base::OnceClosure callback,
+           base::WeakPtr<NavigationControllerImpl> navigation_controller) {
+          if (navigation_controller) {
+            navigation_controller->set_can_be_in_navigate_to_pending_entry(
+                true);
+          }
+          std::move(callback).Run();
+          if (navigation_controller) {
+            navigation_controller->set_can_be_in_navigate_to_pending_entry(
+                false);
+          }
+        },
+        std::move(continue_navigation_closure),
+        frame_tree()->controller().GetWeakPtr());
   }
 
   // Use a high-priority task to continue the navigation. This is safe as it
@@ -20030,6 +20223,11 @@ void RenderFrameHostImpl::SetLifecycleState(LifecycleStateImpl new_state) {
   // If the RenderFrameHost is restored from BackForwardCache or is part of a
   // prerender activation, update states of all the children to kActive.
   if (new_state == LifecycleStateImpl::kActive) {
+    if (lifecycle_state_ == LifecycleStateImpl::kInBackForwardCache) {
+      document_associated_data_->set_was_restored_from_bfcache();
+    } else if (lifecycle_state_ == LifecycleStateImpl::kPrerendering) {
+      document_associated_data_->set_was_prerender_activated();
+    }
     if (lifecycle_state_ == LifecycleStateImpl::kPendingCommit ||
         lifecycle_state_ == LifecycleStateImpl::kSpeculative) {
       // Newly-created documents shouldn't have children, as child creation

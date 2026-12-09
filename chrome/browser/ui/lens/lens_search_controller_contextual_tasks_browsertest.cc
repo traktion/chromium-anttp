@@ -16,6 +16,7 @@
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
+#include "build/build_config.h"
 #include "chrome/browser/autocomplete/aim_eligibility_service_factory.h"
 #include "chrome/browser/autocomplete/chrome_autocomplete_provider_client.h"
 #include "chrome/browser/contextual_search/contextual_search_service_factory.h"
@@ -43,6 +44,7 @@
 #include "chrome/browser/ui/lens/lens_overlay_wait_for_paint_utils.h"
 #include "chrome/browser/ui/lens/lens_search_contextualization_controller.h"
 #include "chrome/browser/ui/lens/lens_search_controller.h"
+#include "chrome/browser/ui/lens/lens_search_feature_flag_utils.h"
 #include "chrome/browser/ui/location_bar/location_bar.h"
 #include "chrome/browser/ui/omnibox/omnibox_controller.h"
 #include "chrome/browser/ui/omnibox/omnibox_next_features.h"
@@ -64,17 +66,21 @@
 #include "components/contextual_tasks/public/mock_contextual_tasks_service.h"
 #include "components/keyed_service/content/browser_context_dependency_manager.h"
 #include "components/lens/lens_features.h"
+#include "components/lens/lens_overlay_dismissal_source.h"
 #include "components/lens/lens_overlay_invocation_source.h"
 #include "components/lens/lens_overlay_permission_utils.h"
 #include "components/omnibox/browser/aim_eligibility_service_features.h"
 #include "components/omnibox/browser/mock_aim_eligibility_service.h"
 #include "components/omnibox/common/omnibox_features.h"
+#include "components/optimization_guide/content/browser/page_context_eligibility.h"
+#include "components/optimization_guide/content/browser/page_context_eligibility_api.h"
 #include "components/prefs/pref_service.h"
 #include "components/search_engines/template_url.h"
 #include "components/search_engines/template_url_service.h"
 #include "components/sessions/content/session_tab_helper.h"
 #include "components/sessions/core/session_id.h"
 #include "components/signin/public/identity_manager/identity_manager.h"
+#include "components/ukm/test_ukm_recorder.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/web_contents_observer.h"
@@ -85,6 +91,8 @@
 #include "net/test/embedded_test_server/controllable_http_response.h"
 #include "net/test/embedded_test_server/http_request.h"
 #include "net/test/embedded_test_server/http_response.h"
+#include "pdf/buildflags.h"
+#include "services/metrics/public/cpp/ukm_builders.h"
 #include "third_party/lens_server_proto/lens_overlay_contextual_inputs.pb.h"
 #include "third_party/lens_server_proto/lens_overlay_server.pb.h"
 #include "third_party/skia/include/core/SkBitmap.h"
@@ -94,6 +102,11 @@
 #include "ui/gfx/geometry/rect_f.h"
 #include "ui/views/controls/webview/webview.h"
 #include "ui/views/view_utils.h"
+
+#if BUILDFLAG(ENABLE_PDF)
+#include "chrome/browser/pdf/pdf_extension_test_util.h"
+#include "components/pdf/browser/pdf_document_helper.h"
+#endif  // BUILDFLAG(ENABLE_PDF)
 
 namespace {
 
@@ -1192,6 +1205,55 @@ IN_PROC_BROWSER_TEST_F(
   EXPECT_TRUE(controller->IsShowingUI());
 }
 
+IN_PROC_BROWSER_TEST_F(
+    ContextualTasksLensInteractionBrowserTest,
+    OmniboxContextualSuggestionRecordsInvocationResultedInSearch) {
+  base::HistogramTester histogram_tester;
+  ukm::TestAutoSetUkmRecorder test_ukm_recorder;
+  WaitForPaint();
+
+  auto* controller = GetLensSearchController();
+  ASSERT_TRUE(controller);
+  ASSERT_TRUE(controller->IsOff());
+
+  // Issue a headless contextual text query via Omnibox contextual suggestion.
+  controller->IssueContextualSearchRequest(
+      lens::LensOverlayInvocationSource::kOmniboxContextualSuggestion,
+      GURL("https://www.google.com/search?q=test+query"),
+      omnibox::AutocompleteMatchType::kSearchSuggest,
+      /*is_zero_prefix_suggestion=*/true,
+      /*grant_session_permission=*/true);
+
+  // Wait for the side panel to open and the posted CloseLensSync task to end
+  // the Lens session and record end-of-session metrics.
+  ASSERT_TRUE(
+      base::test::RunUntil([&]() { return IsContextualTasksSidePanelOpen(); }));
+  ASSERT_TRUE(base::test::RunUntil([&]() { return controller->IsOff(); }));
+
+  histogram_tester.ExpectUniqueSample(
+      "Lens.Overlay.Dismissed",
+      lens::LensOverlayDismissalSource::kContextualTasksQuerySubmitted, 1);
+  histogram_tester.ExpectUniqueSample("Lens.Overlay.InvocationResultedInSearch",
+                                      true, 1);
+  histogram_tester.ExpectUniqueSample(
+      "Lens.Overlay.ByInvocationSource.OmniboxContextualSuggestion."
+      "InvocationResultedInSearch",
+      true, 1);
+  histogram_tester.ExpectTotalCount("Lens.Overlay.TimeToFirstInteraction", 0);
+
+  auto entries = test_ukm_recorder.GetEntriesByName(
+      ukm::builders::Lens_Overlay_SessionEnd::kEntryName);
+  ASSERT_EQ(1u, entries.size());
+  test_ukm_recorder.ExpectEntryMetric(
+      entries[0], ukm::builders::Lens_Overlay_SessionEnd::kInvocationSourceName,
+      static_cast<int64_t>(
+          lens::LensOverlayInvocationSource::kOmniboxContextualSuggestion));
+  test_ukm_recorder.ExpectEntryMetric(
+      entries[0],
+      ukm::builders::Lens_Overlay_SessionEnd::kInvocationResultedInSearchName,
+      true);
+}
+
 #if BUILDFLAG(IS_CHROMEOS)
 #define MAYBE_SubsequentRegionSelectionLoadsNewResult \
   DISABLED_SubsequentRegionSelectionLoadsNewResult
@@ -1258,9 +1320,20 @@ class ContextualTasksLensInteractionWebUiComposeboxBrowserTest
   }
 };
 
+// This test turns off the rearchitecture flags, so the Contextual Tasks WebUI
+// runs its legacy composebox app. On Linux ASan that page takes 12-35 seconds
+// to load and the test takes 40-90 seconds, so it hits the 90 second test
+// launcher timeout.
+#if BUILDFLAG(IS_LINUX) && defined(ADDRESS_SANITIZER)
+#define MAYBE_SubsequentRegionSelectionFromComposeboxAddsVisualSelection \
+  DISABLED_SubsequentRegionSelectionFromComposeboxAddsVisualSelection
+#else
+#define MAYBE_SubsequentRegionSelectionFromComposeboxAddsVisualSelection \
+  SubsequentRegionSelectionFromComposeboxAddsVisualSelection
+#endif
 IN_PROC_BROWSER_TEST_F(
     ContextualTasksLensInteractionWebUiComposeboxBrowserTest,
-    SubsequentRegionSelectionFromComposeboxAddsVisualSelection) {
+    MAYBE_SubsequentRegionSelectionFromComposeboxAddsVisualSelection) {
   // Wait for the page to be painted to prevent flakiness when screenshotting.
   WaitForPaint();
 
@@ -2181,3 +2254,176 @@ IN_PROC_BROWSER_TEST_F(LensSearchControllerBackgroundRegionQueryTest,
   EXPECT_FALSE(panel_contents->GetLastCommittedURL().IsAboutBlank());
   EXPECT_FALSE(panel_contents->GetController().CanGoBack());
 }
+
+namespace {
+
+constexpr char kTestProtectedMetaTagName[] = "test-protected-tag";
+constexpr char kTestProtectedMetaTagContent[] = "protected";
+
+// Mimics a potential-denylist host: fails closed when `frames` is empty,
+// returns false when the protected meta tag is present, and returns true
+// otherwise.
+bool CheckTestPageContextEligibility(
+    const std::vector<optimization_guide::FrameMetadata>& frames) {
+  if (frames.empty()) {
+    return false;
+  }
+  for (const auto& frame : frames) {
+    for (const auto& tag : frame.meta_tags) {
+      if (tag.name == kTestProtectedMetaTagName &&
+          tag.content == kTestProtectedMetaTagContent) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+constexpr optimization_guide::PageContextEligibilityAPI kTestEligibilityApi = {
+    .IsPageContextEligible =
+        [](const std::string&,
+           const std::string&,
+           const std::vector<optimization_guide::FrameMetadata>& frames) {
+          return CheckTestPageContextEligibility(frames);
+        },
+    .IsPageContextEligibleWithAccount =
+        [](const std::string&,
+           const std::string&,
+           const std::string&,
+           const std::vector<optimization_guide::FrameMetadata>& frames) {
+          return CheckTestPageContextEligibility(frames);
+        },
+    .ShouldReextractPageContext =
+        [](const std::string&,
+           const std::string&,
+           const std::vector<std::string>&) { return false; },
+    .GetMetaTagNamesAffectingEligibility =
+        [](std::string_view,
+           std::string_view,
+           const std::vector<optimization_guide::FrameMetadata>&) {
+          return optimization_guide::StringViewSpan{.data = nullptr, .size = 0};
+        },
+    .CheckPageEligibility =
+        [](const std::vector<optimization_guide::FrameUrl>&) {
+          return optimization_guide::PageEligibilityResult{
+              .status = optimization_guide::PageEligibility::kEligible,
+              .meta_tag_names_affecting_eligibility = {.data = nullptr,
+                                                       .size = 0}};
+        },
+};
+
+}  // namespace
+
+// Regression tests for b/592628864: in kSelectedRegionOnly mode, a page whose
+// eligibility depends on frame metadata must retain the APC-based eligibility
+// result rather than being overwritten by an empty-metadata check, while
+// genuinely protected pages must remain ineligible.
+class LensSearchControllerSelectedRegionOnlyProtectedPageTest
+    : public LensSearchControllerStartZeroStateSessionTest {
+ public:
+  void SetUpInProcessBrowserTestFixture() override {
+    LensSearchControllerStartZeroStateSessionTest::
+        SetUpInProcessBrowserTestFixture();
+    optimization_guide::PageContextEligibility::SetForTesting(
+        &eligibility_holder_);
+  }
+
+  void TearDownInProcessBrowserTestFixture() override {
+    optimization_guide::PageContextEligibility::SetForTesting(nullptr);
+    LensSearchControllerStartZeroStateSessionTest::
+        TearDownInProcessBrowserTestFixture();
+  }
+
+  void SetUpOnMainThread() override {
+    LensSearchControllerStartZeroStateSessionTest::SetUpOnMainThread();
+    lens::GrantLensOverlayNeededPermissions(browser()->GetProfile());
+  }
+
+ private:
+  base::test::ScopedFeatureList protected_page_feature_list_{
+      lens::features::kLensSearchProtectedPage};
+  optimization_guide::PageContextEligibility eligibility_holder_{
+      &kTestEligibilityApi};
+};
+
+IN_PROC_BROWSER_TEST_F(LensSearchControllerSelectedRegionOnlyProtectedPageTest,
+                       EligiblePagePreservesEligibilityInSelectedRegionOnly) {
+  WaitForPaint();
+  auto* controller = GetLensSearchController();
+  ASSERT_TRUE(controller);
+
+  controller->OpenLensOverlay(
+      lens::LensOverlayInvocationSource::kOmniboxPopupButton);
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return controller->lens_overlay_controller()->state() ==
+           LensOverlayController::State::kOverlay;
+  }));
+
+  EXPECT_EQ(controller->query_router()->context_upload_mode(),
+            lens::LensQueryFlowRouter::ContextUploadMode::kSelectedRegionOnly);
+  EXPECT_TRUE(controller->lens_search_contextualization_controller()
+                  ->GetCurrentPageContextEligibility());
+}
+
+IN_PROC_BROWSER_TEST_F(LensSearchControllerSelectedRegionOnlyProtectedPageTest,
+                       ProtectedPageIsIneligibleInSelectedRegionOnly) {
+  WaitForPaint();
+  ASSERT_TRUE(content::ExecJs(
+      browser()->tab_strip_model()->GetActiveWebContents(),
+      content::JsReplace("const meta = document.createElement('meta');"
+                         "meta.name = $1;"
+                         "meta.content = $2;"
+                         "document.head.appendChild(meta);",
+                         kTestProtectedMetaTagName,
+                         kTestProtectedMetaTagContent)));
+
+  auto* controller = GetLensSearchController();
+  ASSERT_TRUE(controller);
+
+  controller->OpenLensOverlay(
+      lens::LensOverlayInvocationSource::kOmniboxPopupButton);
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return controller->lens_overlay_controller()->state() ==
+           LensOverlayController::State::kOverlay;
+  }));
+
+  EXPECT_EQ(controller->query_router()->context_upload_mode(),
+            lens::LensQueryFlowRouter::ContextUploadMode::kSelectedRegionOnly);
+  EXPECT_FALSE(controller->lens_search_contextualization_controller()
+                   ->GetCurrentPageContextEligibility());
+}
+
+#if BUILDFLAG(ENABLE_PDF)
+IN_PROC_BROWSER_TEST_F(LensSearchControllerSelectedRegionOnlyProtectedPageTest,
+                       ProtectedPdfIsIneligibleInSelectedRegionOnly) {
+  ASSERT_TRUE(embedded_test_server()->Start());
+  const GURL url = embedded_test_server()->GetURL("/pdf/test.pdf");
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), url));
+
+  content::WebContents* web_contents =
+      browser()->tab_strip_model()->GetActiveWebContents();
+  ASSERT_TRUE(pdf_extension_test_util::EnsurePDFHasLoaded(web_contents));
+  ASSERT_TRUE(pdf::PDFDocumentHelper::MaybeGetForFullPagePdf(*web_contents));
+
+  auto* controller = GetLensSearchController();
+  ASSERT_TRUE(controller);
+
+  // Full-page PDFs check eligibility with empty frame metadata, for which
+  // `CheckTestPageContextEligibility` returns false. Verify the real
+  // `LensSearchContextualizationController` records the page as ineligible.
+  controller->OpenLensOverlay(
+      lens::LensOverlayInvocationSource::kOmniboxPopupButton);
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return controller->lens_overlay_controller()->state() ==
+           LensOverlayController::State::kOverlay;
+  }));
+
+  EXPECT_EQ(controller->query_router()->context_upload_mode(),
+            lens::LensQueryFlowRouter::ContextUploadMode::kSelectedRegionOnly);
+  EXPECT_FALSE(controller->lens_search_contextualization_controller()
+                   ->GetCurrentPageContextEligibility());
+  EXPECT_EQ(controller->lens_search_contextualization_controller()
+                ->primary_content_type(),
+            lens::MimeType::kUnknown);
+}
+#endif  // BUILDFLAG(ENABLE_PDF)

@@ -7,6 +7,8 @@
 
 #include <cstdint>
 #include <optional>
+#include <string>
+#include <vector>
 
 #include "base/auto_reset.h"
 #include "base/component_export.h"
@@ -17,6 +19,10 @@ namespace fake_ml {
 // Fake tool call values returned by the fake ChromeML API.
 inline constexpr char kFakeToolCallId[] = "fake_call_1";
 inline constexpr char kFakeToolName[] = "fake_tool";
+
+// The fake ChromeML API fails to append a declaration of a tool with this
+// name, like a real session does for tools it can't be constrained to call.
+inline constexpr char kFakeInvalidToolName[] = "fake_invalid_tool";
 
 // Format prefixes used by PieceToString for tool-related input pieces.
 inline constexpr char kToolDeclPrefix[] = "[ToolDecl:";
@@ -46,6 +52,7 @@ struct CapturedAsrStreamOptions {
   int32_t final_decoder_prefill_backoff = 0;
 };
 
+COMPONENT_EXPORT(ON_DEVICE_MODEL_FAKE)
 const ChromeMLAPI* GetFakeMlApi();
 
 COMPONENT_EXPORT(ON_DEVICE_MODEL_FAKE)
@@ -62,6 +69,34 @@ void ResetLastAsrStreamOptionsForTesting();
 // destroyed.
 COMPONENT_EXPORT(ON_DEVICE_MODEL_FAKE)
 base::AutoReset<bool> EnableCalculateTokensDecodedForTesting();
+
+// Describes a tool call to emit from `SessionGenerate()` in tests.
+struct COMPONENT_EXPORT(ON_DEVICE_MODEL_FAKE) FakeToolCall {
+  FakeToolCall();
+  FakeToolCall(std::string call_id,
+               std::string name,
+               std::string arguments_json = R"({"arg":"value"})");
+  FakeToolCall(const FakeToolCall&);
+  FakeToolCall(FakeToolCall&&);
+  FakeToolCall& operator=(const FakeToolCall&);
+  FakeToolCall& operator=(FakeToolCall&&);
+  ~FakeToolCall();
+
+  std::string call_id;
+  std::string name;
+  std::string arguments_json;
+};
+
+// Overrides the tool calls emitted by `SessionGenerate()` while alive. Each
+// outer vector in `batches` is emitted via a separate `ChromeMLExecutionOutput`
+// callback when tool declarations have been appended to the session.
+class COMPONENT_EXPORT(ON_DEVICE_MODEL_FAKE) ScopedFakeToolCalls {
+ public:
+  explicit ScopedFakeToolCalls(std::vector<std::vector<FakeToolCall>> batches);
+  ScopedFakeToolCalls(const ScopedFakeToolCalls&) = delete;
+  ScopedFakeToolCalls& operator=(const ScopedFakeToolCalls&) = delete;
+  ~ScopedFakeToolCalls();
+};
 
 }  // namespace fake_ml
 

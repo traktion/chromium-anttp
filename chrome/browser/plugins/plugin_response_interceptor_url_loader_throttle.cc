@@ -181,8 +181,12 @@ void PluginResponseInterceptorURLLoaderThrottle::WillProcessResponse(
   }
 
   if (extension_id.empty()) {
+    // TODO(crbug.com/582829087): Only the response URL is checked, not the
+    // redirect hops. Check the hops once the throttle keeps the URL of each
+    // redirect.
     extension_id = PluginUtils::GetExtensionIdForMimeType(
-        web_contents->GetBrowserContext(), response_head->mime_type, embedded);
+        web_contents->GetBrowserContext(), response_url,
+        response_head->mime_type, embedded);
   }
 
   if (extension_id.empty()) {
@@ -195,16 +199,6 @@ void PluginResponseInterceptorURLLoaderThrottle::WillProcessResponse(
         net::Error::ERR_BLOCKED_BY_CLIENT,
         "MimeHandler prerendering support not implemented.");
     return;
-  }
-
-  // Chrome's PDF Extension does not work properly in the face of a restrictive
-  // Content-Security-Policy, and does not currently respect the policy anyway.
-  // Ignore CSP served on a PDF response. https://crbug.com/40328564
-  if (extension_id == extension_misc::kPdfExtensionId &&
-      response_head->headers) {
-    // We still want to honor the frame-ancestors directive in the
-    // AncestorThrottle.
-    ClearAllButFrameAncestors(response_head);
   }
 
   // TODO(mcnee): Could this id just be an int instead? This is only used
@@ -310,6 +304,21 @@ void PluginResponseInterceptorURLLoaderThrottle::WillProcessResponse(
   // to the extension via the `TransferrableURLLoader`.
   if (is_for_generic_mime_handler) {
     response_head->mime_type = "text/html";
+  }
+
+  // Chrome's PDF Extension does not work properly in the face of a restrictive
+  // Content-Security-Policy, and does not currently respect the policy anyway.
+  // https://crbug.com/40328564
+  // A generic handler's embedder document holds only UA-generated markup, and
+  // a response `sandbox` on it would block the handler. So for the PDF
+  // extension and for generic handlers, clear the response's CSP except
+  // `frame-ancestors`, which `AncestorThrottle` still checks. The deep copy
+  // above keeps the original CSP for the handler's stream and the native
+  // fallback.
+  if ((is_for_generic_mime_handler ||
+       extension_id == extension_misc::kPdfExtensionId) &&
+      response_head->headers) {
+    ClearAllButFrameAncestors(response_head);
   }
 
   // `client_side_content_decoding_types` must be cleared to prevent the

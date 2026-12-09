@@ -69,6 +69,7 @@
 #include "third_party/blink/renderer/core/pointer_type_names.h"
 #include "third_party/blink/renderer/core/probe/core_probes.h"
 #include "third_party/blink/renderer/core/scheduler/task_attribution_util.h"
+#include "third_party/blink/renderer/core/svg/svg_element.h"
 #include "third_party/blink/renderer/core/timing/event_timing.h"
 #include "third_party/blink/renderer/core/workers/worker_or_worklet_global_scope.h"
 #include "third_party/blink/renderer/platform/bindings/exception_state.h"
@@ -234,6 +235,9 @@ class ObservableEventListener final : public NativeEventListener {
                           const ObservableEventListenerOptions*);
 
   // NativeEventListener overrides:
+  const DOMWrapperWorld* GetWorldIfAny() const final {
+    return &script_state_->World();
+  }
   void Invoke(ExecutionContext*, Event*) final;
 
   void Trace(Visitor*) const override;
@@ -294,20 +298,24 @@ void ObservableEventListener::Invoke(ExecutionContext* execution_context,
   // is detached.
   DCHECK(script_state_->ContextIsValid());
 
-  if (!incumbent_script_state_->ContextIsValid()) {
+  // TODO(crbug.com/579285865): Share these script-listener guards and event
+  // wrapping with `JSBasedEventListener::Invoke()` via a common helper.
+  // Don't re-enter V8 if script is forbidden, execution is being terminated in
+  // this isolate (e.g., worker termination or DevTools TerminateExecution,
+  // matching `JSBasedEventListener::Invoke()`), or the incumbent context is
+  // invalid.
+  if (ScriptForbiddenScope::IsScriptForbidden() ||
+      script_state_->GetIsolate()->IsExecutionTerminating() ||
+      !incumbent_script_state_->ContextIsValid()) {
     return;
   }
 
   // Some events are bound to the `DOMWrapperWorld` they were created in (see
   // `Event::CanBeDispatchedInWorld()`), and must not be surfaced to script in
-  // any other world. Ordinary event listeners enforce this in
-  // `JSBasedEventListener::Invoke()`; since `this` is a `NativeEventListener`,
-  // it does not go through that path and must perform the same check itself.
-  //
-  // This must happen before `ScriptValue::From()` below: creating the wrapper
-  // in the subscriber's world is itself the leak, not merely invoking the
-  // subscriber. Note that this filters in both directions, since
-  // `script_state_` is the *subscriber's* script state.
+  // any other world. `RegisteredEventListener::ShouldFire()` checks
+  // `GetWorldIfAny()` during `EventTarget::FireEventListeners()`; keep this
+  // guard as defense-in-depth before `ScriptValue::From()` creates a wrapper in
+  // the subscriber's world.
   if (!event->CanBeDispatchedInWorld(script_state_->World())) {
     return;
   }
@@ -1112,6 +1120,9 @@ bool EventTarget::FireEventListeners(Event& event,
         now - event.PlatformTimeStamp() > blocked_event_threshold;
   }
   bool fired_listener = false;
+  const auto* svg_element = DynamicTo<SVGElement>(ToNode());
+  const bool in_svg_use_shadow_tree =
+      svg_element && svg_element->InUseShadowTree();
 
   // Animation triggers are processed first
   {
@@ -1159,6 +1170,13 @@ bool EventTarget::FireEventListeners(Event& event,
     event.SetHandlingPassive(EventPassiveMode(*registered_listener));
 
     probe::UserCallback probe(context, nullptr, event.type(), false, this);
+
+    if (in_svg_use_shadow_tree && listener->IsJSBasedEventListener()) {
+      UseCounter::Count(context,
+                        listener->IsEventHandlerForContentAttribute()
+                            ? WebFeature::kSVGUseShadowTreeInlineEventHandler
+                            : WebFeature::kSVGUseShadowTreeEventListener);
+    }
 
     // To match Mozilla, the AT_TARGET phase fires both capturing and bubbling
     // event listeners, even though that violates some versions of the DOM spec.

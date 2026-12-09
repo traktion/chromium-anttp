@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstddef>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -25,7 +26,6 @@
 #include "base/timer/timer.h"
 #include "build/build_config.h"
 #include "chrome/browser/actor/actor_keyed_service.h"
-#include "chrome/browser/glic/glic_metrics.h"
 #include "chrome/browser/glic/glic_pref_names.h"
 #include "chrome/browser/glic/public/context/glic_sharing_manager.h"
 #include "chrome/browser/glic/public/features.h"
@@ -53,6 +53,7 @@
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
+#include "net/base/net_errors.h"
 #include "services/metrics/public/cpp/metrics_utils.h"
 #include "services/metrics/public/cpp/ukm_builders.h"
 #include "services/metrics/public/cpp/ukm_recorder.h"
@@ -322,11 +323,7 @@ void GlicInstanceMetrics::MaybeRecordOptInImpression() {
 }
 
 void GlicInstanceMetrics::RecordOptInImpression() {
-  base::RecordAction(
-      base::UserMetricsAction("Glic.Onboarding.OptInImpression"));
-  // Not split: consumer FRE/opt-in only; GEiC FRE tracked in b/571507463.
-  base::UmaHistogramEnumeration("Glic.Onboarding.OptInImpression.FlowSource",
-                                OptInFlow::kGlicFre);
+  ::glic::RecordOptInImpression(OptInFlow::kGlicFre);
   if (opt_in_shown_callback_) {
     tabs::TabInterface* tab =
         sharing_manager_ ? sharing_manager_->GetFocusedTabData().focus()
@@ -360,6 +357,9 @@ void GlicInstanceMetrics::MaybeStartFreAttempt() {
       .source = last_invocation_source_,
       .start_time = base::TimeTicks::Now(),
   };
+  RecordOptInShown(OptInFlow::kGlicFre);
+  metric_reporter_.RecordEnumeration("Fre.Shown.InvocationSource",
+                                     fre_attempt_->source);
   // A warmed instance, or a guest kept across a close and reopen, has
   // already reported the impression; record it for this attempt now.
   MaybeRecordFreImpression();
@@ -403,21 +403,44 @@ void GlicInstanceMetrics::RecordFreDecision(FreDecision decision) {
   if (!user_decided && GlicEnabling::HasConsentedForProfile(profile_)) {
     decision = FreDecision::kAcceptedElsewhere;
   }
+  const base::TimeTicks now = base::TimeTicks::Now();
+  const mojom::InvocationSource source =
+      attempt ? attempt->source : last_invocation_source_;
 #if BUILDFLAG(STRUCTURED_METRICS_ENABLED)
   metrics::structured::events::v2::glic::FreDecision event;
   event.SetDecision(ToStructuredFreDecision(decision))
-      .SetInvocationSource(
-          static_cast<int>(attempt ? attempt->source : last_invocation_source_))
+      .SetInvocationSource(static_cast<int>(source))
       .SetImpressionRecorded(attempt && attempt->impression_recorded ? 1 : 0);
   if (attempt.has_value()) {
-    event.SetElapsedMs(
-        (base::TimeTicks::Now() - attempt->start_time).InMilliseconds());
+    event.SetElapsedMs((now - attempt->start_time).InMilliseconds());
     if (attempt->invocation_id.has_value()) {
       event.SetInvocationId(*attempt->invocation_id);
     }
   }
   metrics::structured::StructuredMetricsClient::Record(std::move(event));
 #endif
+  if (!attempt.has_value() || GlicEnabling::HasConsentedForProfile(profile_)) {
+    return;
+  }
+  switch (decision) {
+    case FreDecision::kAccepted:
+      RecordOptInAccepted(OptInFlow::kGlicFre);
+      metric_reporter_.RecordEnumeration("Fre.Accept.InvocationSource", source);
+      metric_reporter_.RecordLongTimes("Fre.TotalTime.Accepted.Onboarding",
+                                       now - attempt->start_time);
+      break;
+    case FreDecision::kNoThanks:
+    case FreDecision::kPanelClosed:
+    case FreDecision::kInstanceDestroyed:
+      RecordOptInDismissed(OptInFlow::kGlicFre);
+      metric_reporter_.RecordEnumeration("Fre.Dismissed.InvocationSource",
+                                         source);
+      metric_reporter_.RecordLongTimes("Fre.TotalTime.Dismissed.Onboarding",
+                                       now - attempt->start_time);
+      break;
+    case FreDecision::kAcceptedElsewhere:
+      break;
+  }
 }
 
 void GlicInstanceMetrics::OnTooltipImpression(
@@ -580,15 +603,26 @@ void GlicInstanceMetrics::RecordZeroStateSuggestionsInteraction(
   }
   const ZeroStateSuggestionsImpression impression =
       *std::exchange(zero_state_suggestions_impression_, std::nullopt);
+  // Closes before any source arrived for this impression are reported as
+  // kClosedBeforeSuggestionsLoaded. A same-page refetch keeps the source, so
+  // closing during it still records kClosedWithoutInteraction.
+  const ZeroStateSuggestionsInteraction recorded_interaction =
+      interaction ==
+                  ZeroStateSuggestionsInteraction::kClosedWithoutInteraction &&
+              !impression.source.has_value()
+          ? ZeroStateSuggestionsInteraction::kClosedBeforeSuggestionsLoaded
+          : interaction;
   RecordZeroStateSuggestionsSliceInteraction(
       ZeroStateSuggestionsPageTypeSlice(impression.is_new_tab_page),
-      interaction);
+      recorded_interaction);
   if (std::optional<std::string_view> by_source =
           ZeroStateSuggestionsBySourceSlice(impression.source);
       by_source && impression.source_shown_recorded) {
-    RecordZeroStateSuggestionsSliceInteraction(*by_source, interaction);
+    RecordZeroStateSuggestionsSliceInteraction(*by_source,
+                                               recorded_interaction);
   }
-  if (interaction == ZeroStateSuggestionsInteraction::kSuggestionClicked) {
+  if (recorded_interaction ==
+      ZeroStateSuggestionsInteraction::kSuggestionClicked) {
     // Called before the clicked turn is counted.
     zero_state_suggestion_click_ = ZeroStateSuggestionClick{
         .impression = impression, .turn_seq = turn_count_ + 1};
@@ -851,7 +885,8 @@ void GlicInstanceMetrics::OnShowInSidePanel(tabs::TabInterface* tab) {
 
   if (auto* helper = GlicInstanceHelper::From(tab)) {
     if (last_invocation_source_ ==
-        mojom::InvocationSource::kNavigationCapture) {
+            mojom::InvocationSource::kNavigationCapture ||
+        last_invocation_source_ == mojom::InvocationSource::kWebContinuity) {
       helper->SetIsDaisyChained(DaisyChainSource::kWebHandoff);
     } else if (last_invocation_source_ ==
                mojom::InvocationSource::kAutoOpenedForPdf) {
@@ -1377,9 +1412,12 @@ void GlicInstanceMetrics::OnOpen(glic::mojom::InvocationSource source,
     MaybeStartFreAttempt();
     auto fre_tracker = std::make_unique<GlicFreImpressionCuiTracker>();
     if (opt_in_impression_recorded_for_current_open_) {
+      cui_trackers_[static_cast<size_t>(CuiTrackerSlot::kFreImpression)]
+          .reset();
       fre_tracker->OnEvent(GlicInstanceEvent::kOptInImpression);
     } else {
-      cui_trackers_.push_back(std::move(fre_tracker));
+      cui_trackers_[static_cast<size_t>(CuiTrackerSlot::kFreImpression)] =
+          std::move(fre_tracker);
     }
     if (native_fre_state_ == NativeFreState::kWaitingForAccept) {
       base::RecordAction(
@@ -1495,11 +1533,16 @@ void GlicInstanceMetrics::SetActiveInvocationId(
   input_focused_for_current_invocation_ = false;
 }
 
-void GlicInstanceMetrics::OnClientLoadError(ClientLoadErrorReason reason) {
+void GlicInstanceMetrics::OnClientLoadError(
+    ClientLoadErrorReason reason,
+    std::optional<net::Error> net_error) {
   CancelNativeFreWait();
 #if BUILDFLAG(STRUCTURED_METRICS_ENABLED)
   metrics::structured::events::v2::glic::ClientLoadError event;
   event.SetReason(ToStructuredClientLoadErrorReason(reason));
+  if (net_error.has_value() && *net_error != net::OK) {
+    event.SetNetError(-static_cast<int>(*net_error));
+  }
   if (active_invocation_id_.has_value()) {
     event.SetInvocationId(*active_invocation_id_);
     event.SetElapsedMs((base::TimeTicks::Now() - active_invocation_start_time_)
@@ -1864,11 +1907,9 @@ void GlicInstanceMetrics::MaybeRecordAcceptToChatActionable(
 }
 
 void GlicInstanceMetrics::LogEvent(GlicInstanceEvent event) {
-  for (auto it = cui_trackers_.begin(); it != cui_trackers_.end();) {
-    if ((*it)->OnEvent(event)) {
-      it = cui_trackers_.erase(it);
-    } else {
-      ++it;
+  for (auto& tracker : cui_trackers_) {
+    if (tracker && tracker->OnEvent(event)) {
+      tracker.reset();
     }
   }
   metric_reporter_.RecordEnumeration("Instance.EventCounts", event);
@@ -1937,8 +1978,10 @@ void GlicInstanceMetrics::OnUserInputSubmitted(mojom::WebClientMode mode,
   }
   session_manager_.OnUserInputSubmitted(mode);
   LogEvent(GlicInstanceEvent::kUserInputSubmitted);
-  cui_trackers_.push_back(std::make_unique<GlicSubmitQueryCuiTracker>());
-  cui_trackers_.push_back(std::make_unique<GlicResponseCompletionCuiTracker>());
+  cui_trackers_[static_cast<size_t>(CuiTrackerSlot::kSubmitQuery)] =
+      std::make_unique<GlicSubmitQueryCuiTracker>();
+  cui_trackers_[static_cast<size_t>(CuiTrackerSlot::kResponseCompletion)] =
+      std::make_unique<GlicResponseCompletionCuiTracker>();
 
   base::RecordAction(base::UserMetricsAction("GlicResponseInputSubmit"));
   metric_reporter_.RecordEnumeration("Turn.PromptType", prompt_type);

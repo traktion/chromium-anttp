@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+#include "ash/accelerators/modifier_key_combo_recorder.h"
 #include "ash/accelerators/rapid_key_sequence_recorder.h"
 #include "ash/accelerators/shortcut_input_handler.h"
 #include "ash/constants/ash_features.h"
@@ -141,11 +142,11 @@
 #include "chrome/browser/ash/mahi/web_contents/mahi_web_contents_manager_impl.h"
 #include "chrome/browser/ash/net/apn_migrator.h"
 #include "chrome/browser/ash/net/bluetooth_pref_state_observer.h"
+#include "chrome/browser/ash/net/client_cert_store_kcer.h"
 #include "chrome/browser/ash/net/network_health/network_health_manager.h"
 #include "chrome/browser/ash/net/network_pref_state_observer.h"
 #include "chrome/browser/ash/net/network_throttling_observer.h"
 #include "chrome/browser/ash/net/rollback_network_config/rollback_network_config_service.h"
-#include "chrome/browser/ash/net/system_client_cert_network_observer.h"
 #include "chrome/browser/ash/net/system_proxy_manager.h"
 #include "chrome/browser/ash/network_change_manager/network_change_manager_client.h"
 #include "chrome/browser/ash/note_taking/note_taking_helper.h"
@@ -257,6 +258,7 @@
 #include "chromeos/ash/components/settings/cros_settings_names.h"
 #include "chromeos/ash/components/settings/user_login_permission_tracker.h"
 #include "chromeos/ash/components/system/statistics_provider.h"
+#include "chromeos/ash/components/system_client_cert/system_client_cert_network_observer.h"
 #include "chromeos/ash/components/tpm/tpm_token_loader.h"
 #include "chromeos/ash/components/wifi_p2p/wifi_p2p_controller.h"
 #include "chromeos/ash/experiences/arc/arc_features.h"
@@ -1034,7 +1036,7 @@ void ChromeBrowserMainPartsAsh::PreProfileInit() {
               UpdateAccumulatedStatsNetworkForRoute(
                   content::GlobalRenderFrameHostId(), recv_bytes, sent_bytes);
         }),
-        SystemClientCertNetworkObserver::CreateDefaultClientCertStoreFactory());
+        base::BindRepeating(&ClientCertStoreKcer::CreateForDevice));
     g_browser_process->system_network_context_manager()
         ->SetDefaultURLLoaderNetworkObserverBinder(base::BindRepeating(
             &SystemClientCertNetworkObserver::BindReceiver,
@@ -1055,12 +1057,20 @@ void ChromeBrowserMainPartsAsh::PreProfileInit() {
   // Enable per-user metrics support as soon as user_manager is created.
   g_browser_process->metrics_service()->InitPerUserMetrics();
 
-  // TODO(crbug.com/403154552): Pass `DeviceRestrictionScheduleController` to
-  // `UserAddingScreen` once it accepts dependencies via constructor.
   g_browser_process->platform_part()
       ->InitializeDeviceRestrictionScheduleController();
 
-  user_adding_screen_ = std::make_unique<UserAddingScreen>();
+  user_adding_screen_ = std::make_unique<UserAddingScreen>(
+      g_browser_process->local_state(), g_browser_process->metrics_service(),
+      g_browser_process->GetFeatures()->application_locale_storage(),
+      g_browser_process->shared_url_loader_factory(),
+      g_browser_process->platform_part()->browser_policy_connector_ash(),
+      g_browser_process->platform_part()->component_manager_ash(),
+      g_browser_process->platform_part()
+          ->device_restriction_schedule_controller(),
+      g_browser_process->platform_part()
+          ->multi_user_sign_in_policy_controller(),
+      g_browser_process->platform_part()->GetSystemClock());
 
   screen_locker_controller_ = std::make_unique<ScreenLockerController>(
       g_browser_process->local_state(),

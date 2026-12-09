@@ -77,7 +77,7 @@ public class TtcVoicePlateViewTest {
     @Test
     public void testPauseButton() {
         ImageButton pause = mPlate.getPauseButtonForTesting();
-        String pauseLabel = mActivity.getString(R.string.ttc_voice_plate_pause);
+        String pauseLabel = mActivity.getString(R.string.ttc_voice_plate_mute);
         assertEquals(pauseLabel, pause.getContentDescription());
         assertEquals(pauseLabel, pause.getTooltipText());
         assertEquals(
@@ -109,11 +109,9 @@ public class TtcVoicePlateViewTest {
         assertEquals(closeLabel, close.getContentDescription());
         assertEquals(closeLabel, close.getTooltipText());
 
-        // At the end of the pill, after the pause button, as on desktop.
+        // At the end of the pill, as on desktop.
         FloatingPillView pill = mPlate.getPillForTesting();
-        int count = pill.getChildCount();
-        assertSame(close, pill.getChildAt(count - 1));
-        assertSame(mPlate.getPauseButtonForTesting(), pill.getChildAt(count - 2));
+        assertSame(close, pill.getChildAt(pill.getChildCount() - 1));
 
         mPlate.setOnCloseClickListener(mOnClickListener);
         close.performClick();
@@ -121,23 +119,50 @@ public class TtcVoicePlateViewTest {
     }
 
     @Test
-    public void testMutedShowsResume() {
-        ImageButton pause = mPlate.getPauseButtonForTesting();
-        String resumeLabel = mActivity.getString(R.string.ttc_voice_plate_resume);
+    public void testSaveTraceButton() {
+        ImageButton saveTrace = mPlate.getSaveTraceButtonForTesting();
+        String saveTraceLabel = mActivity.getString(R.string.ttc_voice_plate_save_trace);
+        assertEquals(saveTraceLabel, saveTrace.getContentDescription());
+        assertEquals(saveTraceLabel, saveTrace.getTooltipText());
 
+        // Between the mute and close buttons, as on desktop.
+        FloatingPillView pill = mPlate.getPillForTesting();
+        int index = pill.indexOfChild(saveTrace);
+        assertSame(mPlate.getPauseButtonForTesting(), pill.getChildAt(index - 1));
+        assertSame(mPlate.getCloseButtonForTesting(), pill.getChildAt(index + 1));
+
+        // Only shown while it can save a trace.
+        assertEquals(View.GONE, saveTrace.getVisibility());
+        mPlate.setOnSaveTraceClickListener(mOnClickListener);
+        assertEquals(View.VISIBLE, saveTrace.getVisibility());
+        saveTrace.performClick();
+        verify(mOnClickListener).onClick(saveTrace);
+
+        mPlate.setOnSaveTraceClickListener(null);
+        assertEquals(View.GONE, saveTrace.getVisibility());
+    }
+
+    @Test
+    public void testMutedShowsUnmute() {
+        ImageButton pause = mPlate.getPauseButtonForTesting();
+        String unmuteLabel = mActivity.getString(R.string.ttc_voice_plate_unmute);
+        assertFalse(pause.isActivated());
+
+        // As on desktop: a crossed-out microphone, in the error color (activated).
         mPlate.setMicMuted(true);
-        assertEquals(resumeLabel, pause.getContentDescription());
-        assertEquals(resumeLabel, pause.getTooltipText());
+        assertEquals(unmuteLabel, pause.getContentDescription());
+        assertEquals(unmuteLabel, pause.getTooltipText());
         assertEquals(
-                R.drawable.ic_play_arrow_white_24dp,
+                R.drawable.ic_mic_off_white_24dp,
                 shadowOf(pause.getDrawable()).getCreatedFromResId());
+        assertTrue(pause.isActivated());
 
         mPlate.setMicMuted(false);
         assertEquals(
-                mActivity.getString(R.string.ttc_voice_plate_pause), pause.getContentDescription());
+                mActivity.getString(R.string.ttc_voice_plate_mute), pause.getContentDescription());
         assertEquals(
-                R.drawable.ic_pause_white_24dp,
-                shadowOf(pause.getDrawable()).getCreatedFromResId());
+                R.drawable.ic_mic_white_24dp, shadowOf(pause.getDrawable()).getCreatedFromResId());
+        assertFalse(pause.isActivated());
     }
 
     @Test

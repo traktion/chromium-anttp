@@ -554,8 +554,8 @@ are declared in tools/grit/grit_args.gni.
       <message name="IDS_DISABLE" desc="Used for Disable on buttons">
         Disable
       </message>
-      <!-- Search strings are only used in webui. These aren't needed on android unless are enabled. -->
-      <if expr="not is_android or enable_extensions_core">
+      <!-- Search strings are only used in webui. These are not needed on Android unless extensions or WebUI bookmarks are enabled. -->
+      <if expr="not is_android or enable_extensions_core or enable_webui_bookmarks">
         <message name="IDS_SEARCH_CLEARED" desc="Message announced to screenreader users when search is cleared.">
           Search cleared
         </message>
@@ -1466,9 +1466,6 @@ are declared in tools/grit/grit_args.gni.
           <message name="IDS_PASTE" desc="The text label of the Paste menu item" meaning="'Paste' menu command in sentence case">
             &amp;Paste
           </message>
-          <message name="IDS_DELETE" desc="The text label of the Delete menu item (which deletes selected text without copying to clipboard)">
-            &amp;Delete
-          </message>
           <message name="IDS_FIND" desc="The text label of the Find... menu item">
             &amp;Find...
           </message>
@@ -1544,9 +1541,6 @@ are declared in tools/grit/grit_args.gni.
           <message name="IDS_PASTE" desc="In Title Case: The text label of the Paste menu item" meaning="'Paste' menu command for Mac">
             &amp;Paste
           </message>
-          <message name="IDS_DELETE" desc="In Title Case: The text label of the Delete menu item (which deletes selected text without copying to clipboard)">
-            &amp;Delete
-          </message>
           <message name="IDS_FIND" desc="In Title Case: The text label of the Find... menu item">
             &amp;Find...
           </message>
@@ -1606,6 +1600,19 @@ are declared in tools/grit/grit_args.gni.
 
 
 
+        </if>
+      </if>
+
+      <if expr="not is_android or enable_webui_bookmarks">
+        <if expr="not use_titlecase">
+          <message name="IDS_DELETE" desc="The text label of the Delete menu item (which deletes selected text without copying to clipboard)">
+            &amp;Delete
+          </message>
+        </if>
+        <if expr="use_titlecase">
+          <message name="IDS_DELETE" desc="In Title Case: The text label of the Delete menu item (which deletes selected text without copying to clipboard)">
+            &amp;Delete
+          </message>
         </if>
       </if>
 
@@ -3384,14 +3391,8 @@ are declared in tools/grit/grit_args.gni.
       <message name="IDS_INSTALL_PWA_DIALOG_INSTALLING" desc="Text shown when the app is installing.">
         Installing app…
       </message>
-      <message name="IDS_WEB_APP_DETAILED_INSTALL_DIALOG_DESCRIPTION_TITLE" desc="Title above app description to explain the content below is from this app">
-        From the app
-      </message>
       <message name="IDS_DIY_APP_INSTALL_DIALOG_TITLE" desc="Title of the DIY app install dialog">
         Install this page as an app
-      </message>
-      <message name="IDS_DIY_APP_INSTALL_DIALOG_SUBTITLE" desc="Subtitle of the DIY app install dialog containing information about how the app opens">
-        Apps open in a window
       </message>
       <message name="IDS_WEB_APP_INSTALL_PIN_TO_SHELF" desc="Checkbox label to pin the web app to the shelf during installation.">
         Pin to shelf
@@ -7051,6 +7052,9 @@ Keep your key file in a safe place. You will need it to create new versions of y
       <message name="IDS_OMNIBOX_EVERYWHERE_CONTEXT_MENU_MINIMIZE" desc="Label for the minimize option in the Loomnibox (Omnibox Everywhere) right-click context menu. Minimizes Loomnibox while keeping the taskbar icon visible.">
         Minimize
       </message>
+      <message name="IDS_OMNIBOX_EVERYWHERE_CONTEXT_MENU_SHOW_LENS_AND_AI_MODE" desc="In Title Case: Label for the toggle option in the Loomnibox (Omnibox Everywhere) 3-dot settings menu to show Google Lens and AI Mode.">
+        Show Google Lens and AI Mode
+      </message>
       <message name="IDS_OMNIBOX_EVERYWHERE_SWITCH_PROFILE" desc="Label for the button in the Omnibox Everywhere profile menu that opens the Chrome profile switcher.">
         Switch Profile
       </message>
@@ -7315,9 +7319,6 @@ Keep your key file in a safe place. You will need it to create new versions of y
       <message name="IDS_NTP_CUSTOMIZE_FOOTER_HEADER" desc="The toggle for the Footer title in the customization menu on the New Tab Page." meaning="The footer which shows at the bottom of the New Tab page.">
         Footer
       </message>
-      <message name="IDS_NTP_CUSTOMIZE_TOOLS_HEADER" desc="The heading for the Google Search tools section in the Customize Chrome Side Panel." meaning="Setting controlling visibility of different Google Search tools. Search is a proper noun.">
-        Search tools
-      </message>
       <message name="IDS_NTP_MANAGED_BY_SEARCH_ENGINE" desc="The string that shows on the customize chrome UI when a 3rd party manages the new tab page.">
         Current search engine managing your new tab page
       </message>
@@ -7353,9 +7354,6 @@ Keep your key file in a safe place. You will need it to create new versions of y
       </message>
       <message name="IDS_NTP_CUSTOMIZE_SHOW_FOOTER_LABEL" desc="The label for the option to show footer in the customization menu on the New Tab Page">
         Show footer on new tab page
-      </message>
-      <message name="IDS_NTP_CUSTOMIZE_SHOW_SUGGESTIONS_CHIPS_LABEL" desc="The label for the option to show the Google Search tool suggestions in the New Tab Page" meaning="Toggle to display/hide the Search tool suggestions in the New Tab Page.">
-        Show suggestions
       </message>
       <message name="IDS_NTP_CUSTOMIZE_SHOW_SHORTCUTS_LABEL" desc="The label for the option to show shortcuts in the customization menu on the New Tab Page">
         Show shortcuts
@@ -8139,9 +8137,6 @@ Keep your key file in a safe place. You will need it to create new versions of y
       <message name="IDS_NTP_COMPOSEBOX_TAB_PICKER_ADD_TABS_TITLE" desc="Title for the Composebox tab picker when no tabs are selected.">
         Add recent tabs
       </message>
-      <message name="IDS_NTP_COMPOSEBOX_RECENT_TAB_SUFFIX" desc="Suffix label appended after the title of the most recently active tab in the Share tabs flyout. Visual separation from the title is handled by CSS, not by leading white space in this string.">
-        Recent tab
-      </message>
       <message name="IDS_NTP_COMPOSE_ADD_IMAGE"  desc="Text for a button label that opens a menu so users can add an image to their search.">
         Add image
       </message>
@@ -8239,12 +8234,6 @@ Keep your key file in a safe place. You will need it to create new versions of y
       <message name="IDS_NTP_ACTION_CHIP_STARTER_BODY" desc="Body text in the conversation starter action chip describing the use of the chip.">
         Create, plan, summarize
       </message>
-      <message name="IDS_NTP_ACTION_CHIP_DISABLE_TEXT" desc="Text for menu option to disable action chip feature.">
-        Disable suggestions
-      </message>
-      <message name="IDS_NTP_ACTION_CHIPS_UNDO_DISABLEMENT_TOAST_MESSAGE" desc="Text for the toast that appears when the user disables action chips from the NTP. Clicking on it re-enables the action chips.">
-        You won't see suggestions on this page again
-      </message>
       <message name="IDS_COMPOSE_REMOVE_TOOL_CHIP_A11Y_LABEL" desc="A11y text for removing a tool in the composebox.">
         Remove <ph name="TOOL_NAME">$1<ex>Deep Search</ex></ph>
       </message>
@@ -8338,6 +8327,12 @@ Keep your key file in a safe place. You will need it to create new versions of y
       </message>
       <message name="IDS_NTP_MODULES_DRIVE_SEE_MORE_ACCNAME" is_accessibility_with_no_ui="true" desc="Screen reader announcement when the see more link is focused in the Drive module.">
         See more in Google Drive
+      </message>
+      <message name="IDS_NTP_MODULES_FILES_ZERO_STATE_TITLE" desc="Primary text shown in the zero state of the Drive and Microsoft files module on the New Tab Page when there are no files to display.">
+        No files yet
+      </message>
+      <message name="IDS_NTP_MODULES_FILES_ZERO_STATE_TEXT" desc="Secondary text shown in the zero state of the Drive and Microsoft files module on the New Tab Page when there are no files to display.">
+        Files you open or that are shared with you show up here
       </message>
       <message name="IDS_NTP_MODULES_MICROSOFT_FILES_NAME" desc="Name of the Microsoft files module in sentence case shown in various UIs.">
         SharePoint and OneDrive files
@@ -8605,6 +8600,20 @@ Keep your key file in a safe place. You will need it to create new versions of y
         Manage presets…
       </message>
 
+      <!-- NTP Widget Platform Presets -->
+      <message name="IDS_NTP_WIDGET_PLATFORM_PRESET_CLASSIC_LABEL" desc="Name of the Classic layout preset on the New Tab Page, shown in the preset chip, the presets menu, and the onboarding banner.">
+        Classic
+      </message>
+      <message name="IDS_NTP_WIDGET_PLATFORM_PRESET_CLASSIC_DESCRIPTION" desc="Short description of the Classic layout preset, shown on the preset's card in the New Tab Page onboarding banner.">
+        Search and shortcuts
+      </message>
+      <message name="IDS_NTP_WIDGET_PLATFORM_PRESET_PRODUCTIVITY_LABEL" desc="Name of the Productivity layout preset on the New Tab Page, shown in the preset chip, the presets menu, and the onboarding banner.">
+        Productivity
+      </message>
+      <message name="IDS_NTP_WIDGET_PLATFORM_PRESET_PRODUCTIVITY_DESCRIPTION" desc="Short description of the Productivity layout preset, shown on the preset's card in the New Tab Page onboarding banner.">
+        Your day in cards
+      </message>
+
       <!-- NTP Widget Platform Focus Mode Toggle -->
       <message name="IDS_NTP_FOCUS_MODE_TOGGLE_ARIA_LABEL" translateable="false" desc="Accessibility label for the mode switcher tablist on the New Tab Page that switches between Focus mode and Start mode.">
         New Tab modes
@@ -8614,6 +8623,32 @@ Keep your key file in a safe place. You will need it to create new versions of y
       </message>
       <message name="IDS_NTP_START_MODE_LABEL" translateable="false" desc="Label and tooltip for the Start mode option on the New Tab Page mode switcher, which shows widgets.">
         Start
+      </message>
+
+      <!-- NTP Widget Platform Onboarding -->
+      <message name="IDS_NTP_WIDGET_PLATFORM_ONBOARDING_EYEBROW" translateable="false" desc="Short label shown above the title of the onboarding banner on the New Tab Page. The banner introduces presets, which are predefined layouts of cards for the page.">
+        New on your New Tab
+      </message>
+      <message name="IDS_NTP_WIDGET_PLATFORM_ONBOARDING_TITLE" translateable="false" desc="Title of the onboarding banner on the New Tab Page that invites the user to try a preset, which is a predefined layout of cards for the page.">
+        Make this page yours
+      </message>
+      <message name="IDS_NTP_WIDGET_PLATFORM_ONBOARDING_DESCRIPTION" translateable="false" desc="Body text of the onboarding banner on the New Tab Page that invites the user to try a preset, which is a predefined layout of cards for the page. 'Widgets' refers to the cards that are shown right below the banner.">
+        New looks and cards for this page, in your theme. Your widgets stay right below, just as they are.
+      </message>
+      <message name="IDS_NTP_WIDGET_PLATFORM_ONBOARDING_TRY_PRESET_BUTTON" translateable="false" desc="Label of the button in the New Tab Page onboarding banner that switches the page to a preset so that the user can try it.">
+        Try <ph name="PRESET_NAME">$1<ex>Productivity</ex></ph> preset
+      </message>
+      <message name="IDS_NTP_WIDGET_PLATFORM_ONBOARDING_DISABLE_BUTTON" translateable="false" desc="Label of the button in the New Tab Page onboarding banner that disables the banner without changing the page.">
+        Keep my page as it is
+      </message>
+      <message name="IDS_NTP_WIDGET_PLATFORM_ONBOARDING_KEEP_PRESET_BUTTON" translateable="false" desc="Label of the button in the New Tab Page onboarding banner that keeps the preset the user is currently trying and disables the banner.">
+        Keep <ph name="PRESET_NAME">$1<ex>Productivity</ex></ph>
+      </message>
+      <message name="IDS_NTP_WIDGET_PLATFORM_ONBOARDING_SWITCH_BACK_BUTTON" translateable="false" desc="Label of the button in the New Tab Page onboarding banner that stops trying a preset and switches the page back to the preset it used before.">
+        Switch back to <ph name="PRESET_NAME">$1<ex>Classic</ex></ph>
+      </message>
+      <message name="IDS_NTP_WIDGET_PLATFORM_ONBOARDING_CURRENT_PRESET" translateable="false" desc="Text shown on a preset card in the New Tab Page onboarding banner to indicate that the page currently uses that preset.">
+        Current page
       </message>
 
       <!-- Mobile NTP Middle Slot Promo -->
@@ -8814,6 +8849,31 @@ Keep your key file in a safe place. You will need it to create new versions of y
       <message name="IDS_SIDE_PANEL_HEADER_MORE_INFO_BUTTON_TOOLTIP" desc="The tooltip for the side panel more info button.">
         More info
       </message>
+
+      <!-- Agents flyout strings -->
+      <if expr="not is_android">
+        <message name="IDS_AGENTS_FLYOUT_TITLE" desc="Placeholder title of the agents flyout shown from an agent's toolbar button." translateable="false">
+          Agents
+        </message>
+        <message name="IDS_AGENTS_FLYOUT_NEW_CONVERSATION" desc="Placeholder label of the agents flyout button that starts a new conversation with the agent." translateable="false">
+          New
+        </message>
+        <message name="IDS_AGENTS_FLYOUT_CHAT_ABOUT_TAB" desc="Placeholder label of the agents flyout button that starts a conversation with the agent about the current tab." translateable="false">
+          Chat about tab
+        </message>
+        <message name="IDS_AGENTS_FLYOUT_STATUS_ONGOING" desc="Placeholder accessible label for a conversation in the agents flyout that the agent is still working on." translateable="false">
+          Agent is working
+        </message>
+        <message name="IDS_AGENTS_FLYOUT_STATUS_NEEDS_HUMAN_INPUT" desc="Placeholder accessible label for a conversation in the agents flyout that is waiting for the user to respond." translateable="false">
+          Agent needs your input
+        </message>
+        <message name="IDS_AGENTS_FLYOUT_STATUS_FINISHED" desc="Placeholder accessible label for a conversation in the agents flyout that the agent has completed." translateable="false">
+          Completed
+        </message>
+        <message name="IDS_AGENTS_FLYOUT_STATUS_FAILED" desc="Placeholder accessible label for a conversation in the agents flyout that stopped because of an error." translateable="false">
+          Failed
+        </message>
+      </if>
 
       <!-- Bookmarks strings -->
       <message name="IDS_BOOKMARKS_MOVE_TO_ACCOUNT_DIALOG_TITLE" desc="Title for the dialog that offers the user to move a bookmark from their device to their signed-in account.">
@@ -9288,6 +9348,18 @@ Keep your key file in a safe place. You will need it to create new versions of y
       </message>
       <message name="IDS_READING_MODE_AI_PLAYBACK_TURN_OFF" desc="Tooltip label for button that turns off AI Playback in Read Aloud.">
         Turn off AI Playback
+      </message>
+      <message name="IDS_READING_MODE_AI_PLAYBACK_HEADER_TITLE" desc="Title for the AI Playback header in Reading Mode.">
+        AI Playback
+      </message>
+      <message name="IDS_READING_MODE_AI_PLAYBACK_FEEDBACK_USEFUL" desc="Spoken by screen readers when the thumbs up button in the AI Playback header gets focus, and shown as its tooltip.">
+        Useful audio
+      </message>
+      <message name="IDS_READING_MODE_AI_PLAYBACK_FEEDBACK_NOT_USEFUL" desc="Spoken by screen readers when the thumbs down button in the AI Playback header gets focus, and shown as its tooltip.">
+        Not useful audio
+      </message>
+      <message name="IDS_READING_MODE_AI_PLAYBACK_FEEDBACK_TOAST" desc="Toast message shown after submitting AI Playback feedback.">
+        Thank you! Your feedback helps.
       </message>
       <message name="IDS_READING_MODE_AI_PLAYBACK_FEEDBACK_DIALOG_TITLE" desc="Title for the negative feedback checklist dialog in AI Playback.">
         What went wrong?
@@ -9990,6 +10062,9 @@ Keep your key file in a safe place. You will need it to create new versions of y
       <message name="IDS_ORGANIZER_PANEL_OPTIONS" desc="The tooltip for the button in an organizer panel section header that opens the options menu.">
         Options
       </message>
+      <message name="IDS_ORGANIZER_PANEL_CLOSE_TAB_TOOLTIP" desc="The tooltip for the close ('X') button on the right side of a hovered tab or split view item under 'Recently visited' in the organizer panel.">
+        Close tab
+      </message>
       <message name="IDS_ORGANIZER_PANEL_SPLIT_VIEW" desc="The title for a split view item in an organizer panel list section.">
         Split view
       </message>
@@ -10387,11 +10462,11 @@ Keep your key file in a safe place. You will need it to create new versions of y
       <message name="IDS_ACCNAME_TAB_SEARCH" desc="The accessible name for the Tab Search bubble.">
         Search tabs
       </message>
-      <message name="IDS_ACCNAME_TAB_SCROLL_LEADING" desc="The accessible name for the TabStrip leading scroll button.">
-        Scroll towards the first tab
+      <message name="IDS_ACCNAME_TAB_SCROLL_LEADING" desc="The tooltip and accessible name for the TabStrip leading scroll button.">
+        Scroll tabs backwards
       </message>
-      <message name="IDS_ACCNAME_TAB_SCROLL_TRAILING" desc="The accessible name for the TabStrip trailing scroll button.">
-        Scroll towards the last tab
+      <message name="IDS_ACCNAME_TAB_SCROLL_TRAILING" desc="The tooltip and accessible name for the TabStrip trailing scroll button.">
+        Scroll tabs forward
       </message>
       <message name="IDS_ACCNAME_MUTE_TAB" desc="The accessible name for the Mute tab button.">
         Mute tab
@@ -11438,7 +11513,7 @@ Check your passwords anytime in <ph name="GOOGLE_PASSWORD_MANAGER">$1<ex>Google 
         <message name="IDS_TAB_CXMENU_SOUND_UNMUTE_SITE" desc="The label of the tab context menu item for unmuting one or more sites. NOTE: If having no explicit # makes the phrasing awkward, feel free to add a # as necessary. [ICU Syntax]">
           {NUM_TABS, plural, =1 {Unmute site} other {Unmute sites}}
         </message>
-        <message name="IDS_TAB_CXMENU_COPY_LINKS" desc="The label of the tab context menu item for copying one or more links. [ICU Syntax]">
+        <message name="IDS_TAB_CXMENU_COPY_LINKS" desc="The label of the tab context menu item for copying one or more links. [ICU Syntax]" formatter_data="android_java">
           {NUM_TABS, plural, =1 {Copy link} other {Copy links}}
         </message>
         <message name="IDS_TAB_CXMENU_READ_LATER" desc="The label of the tab context menu item for adding one or more tabs to Read later.">
@@ -11560,7 +11635,7 @@ Check your passwords anytime in <ph name="GOOGLE_PASSWORD_MANAGER">$1<ex>Google 
         <message name="IDS_TAB_CXMENU_SOUND_UNMUTE_SITE" desc="In Title Case: The label of the tab context menu item for unmuting one or more sites. NOTE: If having no explicit # makes the phrasing awkward, feel free to add a # as necessary. [ICU Syntax]">
           {NUM_TABS, plural, =1 {Unmute Site} other {Unmute Sites}}
         </message>
-        <message name="IDS_TAB_CXMENU_COPY_LINKS" desc="In Title Case: The label of the tab context menu item for copying one or more links. [ICU Syntax]">
+        <message name="IDS_TAB_CXMENU_COPY_LINKS" desc="In Title Case: The label of the tab context menu item for copying one or more links. [ICU Syntax]" formatter_data="android_java">
           {NUM_TABS, plural, =1 {Copy Link} other {Copy Links}}
         </message>
         <message name="IDS_TAB_CXMENU_READ_LATER" desc="In Title Case: The label of the tab context menu item for adding one or more tabs to Read later.">
@@ -13184,9 +13259,6 @@ Check your passwords anytime in <ph name="GOOGLE_PASSWORD_MANAGER">$1<ex>Google 
           desc="Title for the QR Generator dialog.">
         Scan QR Code
       </message>
-      <message name="IDS_SHARING_HUB_GENERATE_QR_CODE_LABEL" desc="The label for the Create QR Code option in the sharing hub menu.">
-        Create QR Code
-      </message>
       <message name="IDS_BROWSER_SHARING_QR_CODE_DIALOG_URL_TEXTFIELD_ACCESSIBLE_NAME"
           desc="Text to be spoken for the QR Code Generator's URL Textfield.">
         URL
@@ -13212,35 +13284,6 @@ Check your passwords anytime in <ph name="GOOGLE_PASSWORD_MANAGER">$1<ex>Google 
           desc="Error message displayed when an unknown error occurs.">
           Can't create QR Code
       </message>
-
-      <!-- Sharing Hub feature strings. -->
-      <message name="IDS_SHARING_HUB_TOOLTIP" desc="Tooltip for the Sharing Hub feature omnibox icon.">
-        Share this page
-      </message>
-      <message name="IDS_SHARING_HUB_SCREENSHOT_LABEL" desc="The text label for the screenshot button in the Sharing Hub dialog and app menu.">
-        Screenshot
-      </message>
-      <message name="IDS_SHARING_HUB_COPY_LINK_LABEL" desc="The text label for the copy link button in the Sharing Hub dialog.">
-        Copy link
-      </message>
-      <message name="IDS_SHARING_HUB_SAVE_PAGE_LABEL" desc="The text label for the save page button in the Sharing Hub dialog and app menu.">
-        Save page as...
-      </message>
-      <message name="IDS_SHARING_HUB_MEDIA_ROUTER_LABEL" desc="The text label for the media router button in the Sharing Hub dialog and app menu.">
-        Cast...
-      </message>
-
-      <!-- Desktop Screenshots feature within the share hub; desktop-only. -->
-      <if expr="not is_android">
-        <message name="IDS_BROWSER_SHARING_SCREENSHOT_POST_CAPTURE_TITLE"
-            desc="Title for the dialog shown after a screenshot is captured.">
-        Screenshot copied to clipboard
-        </message>
-        <message name="IDS_BROWSER_SHARING_SCREENSHOT_DIALOG_DOWNLOAD_BUTTON_LABEL"
-            desc="Button text for the Screenshot dialog download button.">
-          Download
-        </message>
-      </if>
 
       <!-- Clipboard History Menu feature. -->
       <if expr="is_chromeos">
@@ -13961,6 +14004,20 @@ This can include information about installed software, files, your browser, the 
       <message name="IDS_SIGNIN_ERROR_SWITCH_BUTTON_LABEL" desc="Label of the button for switching to an existing duplicate profile in the signin error dialog.">
         Switch to <ph name="AVATAR_NAME">$1<ex>Jane</ex></ph>
       </message>
+      <if expr="not is_chromeos and not is_android">
+        <message name="IDS_SIGNIN_ERROR_INVALID_CREDENTIALS_REJECTED_BY_SERVER" desc="Error message in the sign-in error dialog shown when the authentication server rejects the user's credentials during sign-in.">
+          Invalid credentials (credentials rejected by server).
+        </message>
+        <message name="IDS_SIGNIN_ERROR_CONNECTION_FAILED" desc="Error message in the sign-in error dialog shown when Chrome fails to connect to the authentication server during sign-in. $1 is the numeric network error code (for example, -106).">
+          Connection failed (<ph name="ERROR_CODE">$1<ex>-106</ex></ph>).
+        </message>
+        <message name="IDS_SIGNIN_ERROR_SERVICE_UNAVAILABLE" desc="Error message in the sign-in error dialog shown when the authentication service is temporarily unavailable during sign-in.">
+          Service unavailable; try again later.
+        </message>
+        <message name="IDS_SIGNIN_ERROR_REQUEST_CANCELED" desc="Error message in the sign-in error dialog shown when the authentication request was canceled or timed out before completing.">
+          Request canceled.
+        </message>
+      </if>
 
       <!-- Sign-in section of the tab modal signin flow -->
       <message name="IDS_SIGNIN_ACCESSIBLE_CLOSE_BUTTON" desc="Accessibility label for the close button of the tab modal signin flow">
@@ -14468,6 +14525,9 @@ Please help our engineers fix this problem. Tell us what happened right before y
       </message>
       <message name="IDS_TTC_MIC_MUTED_TOAST" translateable="false" desc="Text shown in a toast notification when the system mutes the microphone during a TTC session, e.g. with a hardware switch.">
         Your microphone is muted
+      </message>
+      <message name="IDS_TTC_PAGE_RESTRICTED_TOAST" translateable="false" desc="Text shown in a toast notification when the active tab is a restricted page that TTC cannot read or act on.">
+        Can't operate on this site, try navigating to another site
       </message>
       <message name="IDS_TTC_PERMISSION_DENIED_TOAST" translateable="false" desc="Text shown in a toast notification when the user's Google Account does not have access to use TTC.">
         Permission denied
@@ -15525,6 +15585,9 @@ Please help our engineers fix this problem. Tell us what happened right before y
       </message>
       <message name="IDS_DISPLAY_MEDIA_PICKER_SHARE_SYSTEM_AUDIO_CHECKBOX" desc="Simplified checkbox label for sharing system audio.">
         Share with system audio
+      </message>
+      <message name="IDS_DISPLAY_MEDIA_PICKER_SHARE_SYSTEM_AUDIO_WITH_MUTE_WARNING_CHECKBOX" desc="Simplified checkbox label for sharing system audio, if local audio playback will be suppressed while capturing audio. In that case, when checked, system audio will be shared, and the local audio playback suppressed; otherwise only video will be shared, and local audio playback will not be suppressed.">
+        Share with system audio. This device will be muted to prevent feedback.
       </message>
       <message name="IDS_DISPLAY_MEDIA_PICKER_SHARE_TAB_AUDIO_CHECKBOX" desc="Simplified checkbox label for sharing tab audio.">
         Share with tab audio
@@ -17869,6 +17932,9 @@ Please help our engineers fix this problem. Tell us what happened right before y
     </message>
 
     <!-- Toast Strings-->
+    <message name="IDS_LINK_COPIED_TOAST_BODY" desc="Text on a toast notification that is shown when one or more links are successfully copied. [ICU Syntax]" formatter_data="android_java">
+      {LINKS, plural, =1 {Link copied} other {Links copied}}
+    </message>
     <if expr="not is_android">
       <message name="IDS_TOAST_MENU_BUTTON_NAME" desc="Accessible name of the 3-dot button to open the menu attached to the toast.">
         More actions
@@ -17899,9 +17965,6 @@ Please help our engineers fix this problem. Tell us what happened right before y
       </message>
       <message name="IDS_MULTISTEP_FILTER_IPH_BODY_SCREENREADER" is_accessibility_with_no_ui="true" desc="Screenreader text shown in the IPH bubble for educating users about Multistep Filter." translateable="false">
         Chrome can now suggest your recent filters and search details, helping you pick up where you left off or compare options across sites
-      </message>
-      <message name="IDS_LINK_COPIED_TOAST_BODY" desc="Text on a toast notification that is shown when one or more links are successfully copied. [ICU Syntax]">
-        {LINKS, plural, =1 {Link copied} other {Links copied}}
       </message>
       <message name="IDS_IMAGE_COPIED_TOAST_BODY" desc="Text on a toast notification that is shown when an image is successfully copied.">
         Image copied

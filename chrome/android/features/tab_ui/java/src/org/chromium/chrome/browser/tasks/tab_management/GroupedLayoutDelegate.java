@@ -59,8 +59,7 @@ class GroupedLayoutDelegate extends TabListLayoutDelegate {
     int getAlertStateForGroupHeader(Token tabGroupId) {
         @TabAlert int stateToReturn = TabAlert.NONE;
         int statePriority = TabUtils.getTabAlertPriority(stateToReturn);
-        TabModel tabModel = mMediator.getCurrentTabModelChecked();
-        List<Tab> groupTabs = tabModel.getTabsInGroup(TabGroupId.fromOptionalToken(tabGroupId));
+        List<Tab> groupTabs = mMediator.getTabsInGroup(TabGroupId.fromRawToken(tabGroupId));
         for (Tab tab : groupTabs) {
             @TabAlert int currentState = getAlertStateForTab(tab);
             int currentPriority = TabUtils.getTabAlertPriority(currentState);
@@ -162,8 +161,7 @@ class GroupedLayoutDelegate extends TabListLayoutDelegate {
 
         if (type == TabLaunchType.FROM_RESTORE) {
             if (mUseTabGroupCardType) {
-                updateGroupCard(
-                        TabGroupId.toOptionalToken(tab.getTabGroupId()), /* isUpdatingId= */ false);
+                updateGroupCard(tab.getTabGroupId(), /* isUpdatingId= */ false);
                 return;
             }
             TabModel tabModel = mMediator.getCurrentTabModelChecked();
@@ -192,8 +190,7 @@ class GroupedLayoutDelegate extends TabListLayoutDelegate {
         super.tabClosureUndone(tab);
         // Updates the group card, if the tab being restored is part of a group.
         if (mUseTabGroupCardType) {
-            updateGroupCard(
-                    TabGroupId.toOptionalToken(tab.getTabGroupId()), /* isUpdatingId= */ false);
+            updateGroupCard(tab.getTabGroupId(), /* isUpdatingId= */ false);
             return;
         }
 
@@ -291,7 +288,7 @@ class GroupedLayoutDelegate extends TabListLayoutDelegate {
             // If the tab closed was part of a tab group, update the group to reflect the
             // closure instead of closing the tab.
             if (mUseTabGroupCardType) {
-                updateGroupCard(tabGroupId.getToken(), /* isUpdatingId= */ true);
+                updateGroupCard(tabGroupId, /* isUpdatingId= */ true);
                 return;
             }
 
@@ -315,8 +312,8 @@ class GroupedLayoutDelegate extends TabListLayoutDelegate {
     // TabGroupObserver implementation.
 
     @Override
-    public void didChangeTabGroupColor(Token tabGroupId, @TabGroupColorId int newColor) {
-        Pair<Integer, Tab> indexAndTab = getIndexAndTabForTabGroupId(tabGroupId);
+    public void didChangeTabGroupColor(TabGroupId tabGroupId, @TabGroupColorId int newColor) {
+        Pair<Integer, Tab> indexAndTab = getIndexAndTabForTabGroupId(tabGroupId.getToken());
         if (indexAndTab == null) return;
         Tab tab = indexAndTab.second;
         PropertyModel model = mModelList.get(indexAndTab.first).model;
@@ -338,7 +335,7 @@ class GroupedLayoutDelegate extends TabListLayoutDelegate {
     }
 
     @Override
-    public void didMoveTabOutOfGroup(Tab movedTab, Token oldTabGroupId) {
+    public void didMoveTabOutOfGroup(Tab movedTab, TabGroupId oldTabGroupId) {
         TabModel tabModel = mMediator.getCurrentTabModelChecked();
         TabGroupId movedTabGroupId = movedTab.getTabGroupId();
         if (mUseTabGroupCardType) {
@@ -355,10 +352,7 @@ class GroupedLayoutDelegate extends TabListLayoutDelegate {
             return;
         }
 
-        Tab lastShownTab =
-                tabModel.getTabById(
-                        tabModel.getGroupLastShownTabId(
-                                TabGroupId.fromOptionalToken(oldTabGroupId)));
+        Tab lastShownTab = tabModel.getTabById(tabModel.getGroupLastShownTabId(oldTabGroupId));
         Tab previousGroupTab = lastShownTab != null ? lastShownTab : movedTab;
 
         if (tabModel.getTabCountForGroup(movedTabGroupId) <= 1 && movedTab != previousGroupTab) {
@@ -482,21 +476,19 @@ class GroupedLayoutDelegate extends TabListLayoutDelegate {
     }
 
     @Override
-    public void onTabGroupMoved(Token tabGroupId, int tabModelOldIndex, int tabModelNewIndex) {
+    public void onTabGroupMoved(TabGroupId tabGroupId, int tabModelOldIndex, int tabModelNewIndex) {
         if (tabModelOldIndex == tabModelNewIndex) return;
 
         TabModel tabModel = mMediator.getCurrentTabModelChecked();
-        int tabCount = tabModel.getTabCountForGroup(TabGroupId.fromRawToken(tabGroupId));
+        int tabCount = tabModel.getTabCountForGroup(tabGroupId);
         if (tabCount == 0) return;
 
         int curPosition;
         if (mUseTabGroupCardType) {
-            curPosition = mModelList.indexFromTabGroupId(tabGroupId);
+            curPosition = mModelList.indexFromTabGroupId(tabGroupId.getToken());
         } else {
             Tab currentGroupSelectedTab =
-                    tabModel.getTabById(
-                            tabModel.getGroupLastShownTabId(
-                                    TabGroupId.fromOptionalToken(tabGroupId)));
+                    tabModel.getTabById(tabModel.getGroupLastShownTabId(tabGroupId));
             if (currentGroupSelectedTab == null) return;
             curPosition = getIndexFromTabId(currentGroupSelectedTab.getId());
             if (curPosition == TabModel.INVALID_TAB_INDEX) {
@@ -582,7 +574,7 @@ class GroupedLayoutDelegate extends TabListLayoutDelegate {
      * TabListModel} that the moved tab should exist in. The source index may be invalid if a group
      * of size 1 is created or the tab was moved between groups. In the case of moving between
      * groups as the other group will be updated by {@link
-     * TabGroupObserver#didMoveTabOutOfGroup(Tab, Token)}.
+     * TabGroupObserver#didMoveTabOutOfGroup(Tab, TabGroupId)}.
      *
      * @param tabModel The tabModel that owns the tabs.
      * @param movedTab The tab that is being merged.
@@ -692,11 +684,12 @@ class GroupedLayoutDelegate extends TabListLayoutDelegate {
      * Updates the card of {@code tabGroupId} so it matches the group's current state. No-ops if
      * {@code tabGroupId} is null, not in the model list, or has no tabs.
      *
-     * @param tabGroupId The {@link Token} identifying the tab group.
+     * @param tabGroupId The {@link TabGroupId} identifying the tab group.
      * @param isUpdatingId Whether the card should be re-keyed to the resolved member tab.
      */
-    private void updateGroupCard(@Nullable Token tabGroupId, boolean isUpdatingId) {
-        Pair<Integer, Tab> indexAndTab = getIndexAndTabForTabGroupId(tabGroupId);
+    private void updateGroupCard(@Nullable TabGroupId tabGroupId, boolean isUpdatingId) {
+        Pair<Integer, Tab> indexAndTab =
+                getIndexAndTabForTabGroupId(TabGroupId.toOptionalToken(tabGroupId));
         if (indexAndTab == null) return;
 
         mMediator.updateTab(

@@ -2911,7 +2911,12 @@ void View::OnFocus() {}
 void View::OnBlur() {}
 
 void View::Focus() {
+  ViewTracker tracker(this);
   OnFocus();
+  // Guard against re-entrancy from `OnFocus()` (e.g., native focus changes).
+  if (!tracker.view()) {
+    return;
+  }
 
   // TODO(pbos): Investigate if parts of this can run unconditionally.
   if (!suppress_default_focus_handling_) {
@@ -2920,6 +2925,11 @@ void View::Focus() {
     FocusManager* focus_manager = GetFocusManager();
     if (focus_manager) {
       focus_manager->ClearNativeFocus();
+      // Clearing native focus can restack windows and trigger occlusion or
+      // visibility notifications that synchronously close the widget.
+      if (!tracker.view()) {
+        return;
+      }
     }
 
     // Notify assistive technologies of the focus change.
@@ -3451,8 +3461,7 @@ void View::DoRemoveChildView(View* view,
                              View* new_parent) {
   CHECK(view, base::NotFatalUntil::M163);
 
-  const auto i = FindChild(view);
-  if (i == children_.cend()) {
+  if (FindChild(view) == children_.cend()) {
     return;
   }
 
@@ -3520,8 +3529,12 @@ void View::DoRemoveChildView(View* view,
     view_to_be_deleted.reset(view);
   }
 
+  // Re-locate `view` rather than holding an iterator across callbacks above.
   CHECK(!iterating_);
-  children_.erase(i);
+  if (const auto i = FindChild(view); i != children_.cend()) {
+    view->RemoveFromFocusList();
+    children_.erase(i);
+  }
 
   if (update_tool_tip) {
     UpdateTooltip();

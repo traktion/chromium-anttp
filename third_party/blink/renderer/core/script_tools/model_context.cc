@@ -18,8 +18,6 @@
 #include "third_party/blink/renderer/bindings/core/v8/v8_binding_for_core.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_execute_tool_options.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_model_context_get_tool_options.h"
-#include "third_party/blink/renderer/bindings/core/v8/v8_model_context_register_tool_options.h"
-#include "third_party/blink/renderer/bindings/core/v8/v8_model_context_tool.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_script_runner.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_tool_annotations.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_tool_execute_callback.h"
@@ -42,10 +40,13 @@
 #include "third_party/blink/renderer/core/inspector/console_message.h"
 #include "third_party/blink/renderer/core/probe/core_probes.h"
 #include "third_party/blink/renderer/core/script_tools/dom_model_context.h"
+#include "third_party/blink/renderer/core/script_tools/dom_tool_manager.h"
+#include "third_party/blink/renderer/core/script_tools/json_helpers.h"
 #include "third_party/blink/renderer/core/script_tools/model_context_supplement.h"
 #include "third_party/blink/renderer/core/script_tools/model_context_tool_invocation.h"
 #include "third_party/blink/renderer/core/script_tools/script_tool_context.h"
 #include "third_party/blink/renderer/core/script_tools/tool.h"
+#include "third_party/blink/renderer/core/script_tools/utils.h"
 #include "third_party/blink/renderer/platform/bindings/exception_state.h"
 #include "third_party/blink/renderer/platform/bindings/source_location.h"
 #include "third_party/blink/renderer/platform/bindings/v8_binding.h"
@@ -127,31 +128,24 @@ String ValidateAndStringifyValue(ScriptState* script_state,
     return String();
   }
 
+  // `input` is an object, but its `toJSON()` can return a primitive, which
+  // `JSON.stringify()` above serializes to a non-object JSON value (e.g.,
+  // `true`, `1`, or `"str"`), captured in `value` and `result`. Consumers of
+  // the serialized value, like `getTools()`, parse it back with
+  // `JSONStringToScriptObject()` and can't use a value that isn't an object,
+  // so reject it here with that same check. That way, if registration
+  // succeeds, those consumers can always parse the value.
+  if (JSONStringToScriptObject(script_state, result).IsEmpty()) {
+    // Parsing can throw, e.g., on stack overflow, in which case `rethrow_scope`
+    // rethrows that exception.
+    if (!rethrow_scope.HasCaught()) {
+      exception_state.ThrowTypeError("invalid " + value_name +
+                                     ": does not serialize to a JSON object");
+    }
+    return String();
+  }
+
   return result;
-}
-
-ScriptObject JSONStringToScriptObject(ScriptState* script_state,
-                                      const String& json_string) {
-  v8::Local<v8::String> v8_json_string =
-      V8String(script_state->GetIsolate(), json_string);
-
-  v8::Local<v8::Value> parsed_value;
-  if (!v8::JSON::Parse(script_state->GetContext(), v8_json_string)
-           .ToLocal(&parsed_value)) {
-    return ScriptObject();
-  }
-
-  // `v8::JSON::Parse()` parses any valid JSON primitive, which means
-  // `parsed_value` could be a Number, a String, etc. We want to explicitly
-  // reject non-objects. Note that arrays are considered objects by v8 and
-  // ECMAScript; see
-  // `external/wpt/webmcp/imperative/object-arguments.https.html`.
-  if (!parsed_value->IsObject()) {
-    return ScriptObject();
-  }
-
-  v8::Local<v8::Object> v8_object = v8::Local<v8::Object>::Cast(parsed_value);
-  return ScriptObject(script_state->GetIsolate(), v8_object);
 }
 
 String ComputeScriptToolResult(const Document& document) {
@@ -188,7 +182,7 @@ String ComputeScriptToolResult(const Document& document) {
   }
 
   builder.Append("]");
-  return builder.ToString();
+  return builder.ReleaseString();
 }
 
 // Returns the key for `token` in `ModelContext::pending_resumptions_`.
@@ -398,10 +392,17 @@ void ModelContext::ForEachScriptTool(
   }
 }
 
-ScriptPromise<IDLUndefined> ModelContext::registerTool(
+ScriptPromise<IDLUndefined> ModelContext::RegisterTool(
     ScriptState* script_state,
-    ModelContextTool* tool,
-    ModelContextRegisterToolOptions* options) {
+    const String& name,
+    const String& title,
+    const String& description,
+    ScriptObject input_schema_object,
+    ScriptObject output_schema_object,
+    const ToolAnnotations* annotations,
+    V8ToolExecuteCallback* execute,
+    const Vector<String>& exposed_to,
+    AbortSignal* signal) {
   if (!document_->IsActive()) {
     return ScriptPromise<IDLUndefined>::RejectWithDOMException(
         script_state,
@@ -417,22 +418,22 @@ ScriptPromise<IDLUndefined> ModelContext::registerTool(
                           kPermissionPolicyNotEnabledErrorMessage));
   }
 
-  if (FindToolDataByName(tool->name())) {
+  if (FindToolDataByName(name)) {
     return ScriptPromise<IDLUndefined>::RejectWithDOMException(
         script_state,
         MakeGarbageCollected<DOMException>(DOMExceptionCode::kInvalidStateError,
                                            "Duplicate tool name"));
   }
 
-  if (!IsValidScriptToolName(tool->name().Utf8())) {
+  if (!IsValidScriptToolName(name.Utf8())) {
     return ScriptPromise<IDLUndefined>::RejectWithDOMException(
         script_state,
         MakeGarbageCollected<DOMException>(DOMExceptionCode::kInvalidStateError,
                                            "Invalid tool name"));
   }
 
-  if (!tool->description() ||
-      StripLeadingAndTrailingHtmlSpaces(tool->description()).empty()) {
+  if (!description.IsNull() &&
+      StripLeadingAndTrailingHtmlSpaces(description).empty()) {
     return ScriptPromise<IDLUndefined>::RejectWithDOMException(
         script_state,
         MakeGarbageCollected<DOMException>(DOMExceptionCode::kInvalidStateError,
@@ -440,10 +441,10 @@ ScriptPromise<IDLUndefined> ModelContext::registerTool(
   }
 
   String input_schema;
-  if (tool->hasInputSchema()) {
+  if (!input_schema_object.IsEmpty()) {
     input_schema = ValidateAndStringifyValue(
         script_state, PassThroughException(script_state->GetIsolate()),
-        tool->inputSchema(), "input schema");
+        input_schema_object, "input schema");
     if (!input_schema) {
       // Exception already thrown by ValidateAndStringifyValue.
       return EmptyPromise();
@@ -451,10 +452,10 @@ ScriptPromise<IDLUndefined> ModelContext::registerTool(
   }
 
   String output_schema;
-  if (tool->hasOutputSchema()) {
+  if (!output_schema_object.IsEmpty()) {
     output_schema = ValidateAndStringifyValue(
         script_state, PassThroughException(script_state->GetIsolate()),
-        tool->outputSchema(), "output schema");
+        output_schema_object, "output schema");
     if (!output_schema) {
       // Exception already thrown by ValidateAndStringifyValue.
       return EmptyPromise();
@@ -475,7 +476,7 @@ ScriptPromise<IDLUndefined> ModelContext::registerTool(
   // Likewise, that script could have registered a tool with the same name, so
   // check for a duplicate again. Otherwise, the browser would receive two tools
   // with the same name from this document, and kill the renderer.
-  if (FindToolDataByName(tool->name())) {
+  if (FindToolDataByName(name)) {
     return ScriptPromise<IDLUndefined>::RejectWithDOMException(
         script_state,
         MakeGarbageCollected<DOMException>(DOMExceptionCode::kInvalidStateError,
@@ -486,24 +487,18 @@ ScriptPromise<IDLUndefined> ModelContext::registerTool(
       MakeGarbageCollected<ScriptPromiseResolver<IDLUndefined>>(script_state);
   ScriptPromise promise = resolver->Promise();
 
-  if (options && options->hasSignal() && options->signal()->aborted()) {
-    resolver->Reject(options->signal()->reason(script_state));
+  if (signal && signal->aborted()) {
+    resolver->Reject(signal->reason(script_state));
     return promise;
   }
 
-  Vector<scoped_refptr<const SecurityOrigin>> exposed_origins;
-  if (options && options->hasExposedTo()) {
-    for (const String& origin_str : options->exposedTo()) {
-      scoped_refptr<const SecurityOrigin> origin =
-          SecurityOrigin::CreateFromString(origin_str);
-      if (!origin->IsPotentiallyTrustworthy()) {
-        resolver->RejectWithDOMException(
-            DOMExceptionCode::kSecurityError,
-            "Only secure origins are allowed in the exposedTo list.");
-        return promise;
-      }
-      exposed_origins.push_back(origin);
-    }
+  std::optional<OriginList> exposed_origins =
+      ParseScriptToolOriginList(exposed_to);
+  if (!exposed_origins) {
+    resolver->RejectWithDOMException(
+        DOMExceptionCode::kSecurityError,
+        "Only secure origins are allowed in the exposedTo list.");
+    return promise;
   }
 
   // Mint the tool's identity up-front, so that the unregistration abort
@@ -511,8 +506,7 @@ ScriptPromise<IDLUndefined> ModelContext::registerTool(
   const ScriptToolToken tool_id;
 
   AbortSignal::AlgorithmHandle* abort_handle = nullptr;
-  if (options && options->hasSignal()) {
-    AbortSignal* signal = options->signal();
+  if (signal) {
     CHECK(!signal->aborted());
 
     // Grab the `AlgorithmHandle` and tie its lifetime to `ToolData` farther
@@ -522,40 +516,42 @@ ScriptPromise<IDLUndefined> ModelContext::registerTool(
             this, tool_id, resolver, signal));
   }
 
-  auto natural_language_properties =
-      mojom::blink::NaturalLanguageProperties::New();
-  // If `tool` is not provided, the null string fallback is treated as a
-  // nullable member by mojo.
-  natural_language_properties->title =
-      tool->hasTitle() ? tool->title() : String();
-  natural_language_properties->description = tool->description();
-  natural_language_properties->input_schema = input_schema;
-  natural_language_properties->output_schema = output_schema;
-
-  if (tool->hasAnnotations()) {
-    auto annotations = mojom::blink::ScriptToolAnnotations::New();
-    CHECK(tool->annotations()->hasReadOnlyHint());
-    annotations->read_only = tool->annotations()->readOnlyHint();
-    CHECK(tool->annotations()->hasUntrustedContentHint());
-    annotations->untrusted_content =
-        tool->annotations()->untrustedContentHint();
-    CHECK(tool->annotations()->hasConsequentialHint());
-    annotations->consequential = tool->annotations()->consequentialHint();
-    CHECK(tool->annotations()->hasDebugging());
-    annotations->debugging = tool->annotations()->debugging();
-    natural_language_properties->annotations = std::move(annotations);
-  }
-
   auto script_tool = mojom::blink::ScriptTool::New();
   script_tool->tool_id = tool_id;
-  script_tool->name = tool->name();
-  script_tool->natural_language_properties =
-      std::move(natural_language_properties);
-  script_tool->exposed_origins = std::move(exposed_origins);
+  script_tool->name = name;
+  script_tool->exposed_origins = std::move(*exposed_origins);
+
+  if (!description.IsNull()) {
+    auto natural_language_properties =
+        mojom::blink::NaturalLanguageProperties::New();
+    // If `title` is not provided, the null string is treated as a nullable
+    // member by mojo.
+    natural_language_properties->title = title;
+    natural_language_properties->description = description;
+    natural_language_properties->input_schema = input_schema;
+    natural_language_properties->output_schema = output_schema;
+
+    if (annotations) {
+      auto script_tool_annotations = mojom::blink::ScriptToolAnnotations::New();
+      CHECK(annotations->hasReadOnlyHint());
+      script_tool_annotations->read_only = annotations->readOnlyHint();
+      CHECK(annotations->hasUntrustedContentHint());
+      script_tool_annotations->untrusted_content =
+          annotations->untrustedContentHint();
+      CHECK(annotations->hasConsequentialHint());
+      script_tool_annotations->consequential = annotations->consequentialHint();
+      CHECK(annotations->hasDebugging());
+      script_tool_annotations->debugging = annotations->debugging();
+      natural_language_properties->annotations =
+          std::move(script_tool_annotations);
+    }
+    script_tool->natural_language_properties =
+        std::move(natural_language_properties);
+  }
 
   auto* tool_data = MakeGarbageCollected<ToolData>(
       base::PassKey<ModelContext>(), std::move(script_tool),
-      /*v8_tool_function=*/tool->execute(),
+      /*v8_tool_function=*/execute,
       CaptureSourceLocation(ExecutionContext::From(script_state)),
       abort_handle);
 
@@ -748,11 +744,7 @@ bool ModelContext::ExecuteTool(ToolInvocationToken invocation_id,
   // ExecuteDeclarativeTool(), so by the time the event is fired, the form will
   // be populated.
   // This is a synchronous, non-cancelable event.
-  if (DOMModelContext* dom_model_context =
-          ModelContextSupplement::DOMModelContextIfExists(*document_)) {
-    dom_model_context->DispatchEvent(
-        *ToolActivatedEvent::Create(event_type_names::kToolactivated, name));
-  }
+  DispatchToolActivatedEvent(name);
 
   return success;
 }
@@ -822,11 +814,7 @@ bool ModelContext::CancelTool(ToolInvocationToken invocation_id) {
   }
 
   // Dispatch the synchronous toolcancel event for both types of tools.
-  if (DOMModelContext* dom_model_context =
-          ModelContextSupplement::DOMModelContextIfExists(*document_)) {
-    dom_model_context->DispatchEvent(
-        *ToolCancelEvent::Create(event_type_names::kToolcancel, tool_name));
-  }
+  DispatchToolCancelEvent(tool_name);
 
   return true;
 }
@@ -1183,10 +1171,32 @@ void ModelContext::RunResumedScriptTool(
                     },
                     std::move(callback)));
 
+  DispatchToolActivatedEvent(tool_name);
+}
+
+void ModelContext::DispatchToolActivatedEvent(const String& tool_name) {
   if (DOMModelContext* dom_model_context =
           ModelContextSupplement::DOMModelContextIfExists(*document_)) {
     dom_model_context->DispatchEvent(*ToolActivatedEvent::Create(
         event_type_names::kToolactivated, tool_name));
+  }
+  if (DOMToolManager* dom_tool_manager =
+          ModelContextSupplement::DOMToolManagerIfExists(*document_)) {
+    dom_tool_manager->DispatchEvent(*ToolActivatedEvent::Create(
+        event_type_names::kToolactivated, tool_name));
+  }
+}
+
+void ModelContext::DispatchToolCancelEvent(const String& tool_name) {
+  if (DOMModelContext* dom_model_context =
+          ModelContextSupplement::DOMModelContextIfExists(*document_)) {
+    dom_model_context->DispatchEvent(
+        *ToolCancelEvent::Create(event_type_names::kToolcancel, tool_name));
+  }
+  if (DOMToolManager* dom_tool_manager =
+          ModelContextSupplement::DOMToolManagerIfExists(*document_)) {
+    dom_tool_manager->DispatchEvent(
+        *ToolCancelEvent::Create(event_type_names::kToolcancel, tool_name));
   }
 }
 
@@ -1248,20 +1258,18 @@ ScriptPromise<IDLSequence<Tool>> ModelContext::getTools(
                           kPermissionPolicyNotEnabledErrorMessage));
   }
 
-  Vector<scoped_refptr<const SecurityOrigin>> from_origins;
+  OriginList from_origins;
   if (options && options->hasFromOrigins()) {
-    for (const String& origin_str : options->fromOrigins()) {
-      scoped_refptr<const SecurityOrigin> origin =
-          SecurityOrigin::CreateFromString(origin_str);
-      if (!origin->IsPotentiallyTrustworthy()) {
-        return ScriptPromise<IDLSequence<Tool>>::RejectWithDOMException(
-            script_state, MakeGarbageCollected<DOMException>(
-                              DOMExceptionCode::kSecurityError,
-                              "Only secure origins are allowed in the "
-                              "fromOrigins list."));
-      }
-      from_origins.push_back(origin);
+    std::optional<OriginList> parsed_origins =
+        ParseScriptToolOriginList(options->fromOrigins());
+    if (!parsed_origins) {
+      return ScriptPromise<IDLSequence<Tool>>::RejectWithDOMException(
+          script_state, MakeGarbageCollected<DOMException>(
+                            DOMExceptionCode::kSecurityError,
+                            "Only secure origins are allowed in the "
+                            "fromOrigins list."));
     }
+    from_origins = std::move(*parsed_origins);
   }
 
   auto* resolver =
@@ -1288,50 +1296,10 @@ void ModelContext::OnGetScriptToolsCompleted(
   ScriptState* script_state = resolver->GetScriptState();
   ScriptState::Scope scope(script_state);
 
-  for (auto& exposed_tool : tools) {
-    mojom::blink::ScriptToolPtr& t = exposed_tool->tool;
-    Frame* frame = Frame::ResolveFrame(exposed_tool->tool_owner_frame_token);
-    // If we can't resolve the token into a concrete frame, that means the
-    // document could have been discarded by the time the response IPC comes
-    // back to the renderer. In that case, the tool is unusable from our
-    // perspective, so exclude it from `result_tools`.
-    if (!frame) {
-      continue;
+  for (const auto& exposed_tool : tools) {
+    if (Tool* tool = Tool::TryCreate(*script_state, *exposed_tool)) {
+      result_tools.push_back(tool);
     }
-
-    const mojom::blink::NaturalLanguageProperties* natural_language_properties =
-        t->natural_language_properties.get();
-    const String input_schema_json =
-        natural_language_properties ? natural_language_properties->input_schema
-                                    : String();
-    ScriptValue input_schema;
-    if (!input_schema_json.IsNull()) {
-      v8::TryCatch try_catch(script_state->GetIsolate());
-      auto script_object =
-          JSONStringToScriptObject(script_state, input_schema_json);
-      input_schema = script_object;
-      if (try_catch.HasCaught() || input_schema.IsEmpty()) {
-        continue;
-      }
-    }
-
-    const String output_schema_json =
-        natural_language_properties ? natural_language_properties->output_schema
-                                    : String();
-    ScriptValue output_schema;
-    if (!output_schema_json.IsNull()) {
-      v8::TryCatch try_catch(script_state->GetIsolate());
-      auto script_object =
-          JSONStringToScriptObject(script_state, output_schema_json);
-      output_schema = script_object;
-      if (try_catch.HasCaught() || output_schema.IsEmpty()) {
-        continue;
-      }
-    }
-
-    result_tools.push_back(MakeGarbageCollected<Tool>(
-        frame->DomWindow(), std::move(exposed_tool->origin), std::move(t),
-        input_schema, output_schema));
   }
 
   resolver->Resolve(result_tools);

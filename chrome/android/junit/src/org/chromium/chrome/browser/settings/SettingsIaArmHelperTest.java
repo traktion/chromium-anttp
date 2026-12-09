@@ -14,7 +14,6 @@ import android.content.res.XmlResourceParser;
 
 import androidx.test.core.app.ApplicationProvider;
 
-import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -51,15 +50,8 @@ public class SettingsIaArmHelperTest {
     @Before
     public void setUp() {
         mContext = ApplicationProvider.getApplicationContext();
-        SettingsIndexData.reset();
-        mIndexData = SettingsIndexData.createInstance();
+        mIndexData = new SettingsIndexData();
         mProvider = new BaseSearchIndexProvider(MAIN_SETTINGS);
-    }
-
-    @After
-    public void tearDown() {
-        // The index is a singleton; don't leak it into other tests.
-        SettingsIndexData.reset();
     }
 
     @Test
@@ -78,6 +70,32 @@ public class SettingsIaArmHelperTest {
     @EnableFeatures(ChromeFeatureList.SETTINGS_IA_REORGANIZATION + ":arm/direction_3")
     public void testGetArm_direction3() {
         assertEquals(SettingsIaArmHelper.Arm.DIRECTION_3, SettingsIaArmHelper.getArm());
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.SETTINGS_IA_REORGANIZATION + ":arm/direction_1")
+    public void testGetGroupNameRes_direction1() {
+        assertGroupNamesResolve();
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.SETTINGS_IA_REORGANIZATION + ":arm/direction_2")
+    public void testGetGroupNameRes_direction2() {
+        assertGroupNamesResolve();
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.SETTINGS_IA_REORGANIZATION + ":arm/direction_3")
+    public void testGetGroupNameRes_direction3() {
+        assertGroupNamesResolve();
+    }
+
+    /** Asserts every group of the current arm resolves to its name, and unknown ids to 0. */
+    private void assertGroupNamesResolve() {
+        for (SettingsIaArmHelper.Group group : SettingsIaArmHelper.getGroups()) {
+            assertEquals(group.id, group.nameRes, SettingsIaArmHelper.getGroupNameRes(group.id));
+        }
+        assertEquals(0, SettingsIaArmHelper.getGroupNameRes("not_a_group"));
     }
 
     @Test

@@ -119,7 +119,6 @@ source_set("internal") {
       "//chrome/browser/ui/performance_controls",
       "//chrome/browser/ui/send_tab_to_self",
       "//chrome/browser/ui/sessions",
-      "//chrome/browser/ui/sharing_hub",
       "//chrome/browser/ui/signin",
       "//chrome/browser/ui/sync",
       "//chrome/browser/ui/tabs",
@@ -226,7 +225,11 @@ source_set("internal") {
     }
 
     if (enable_extensions_core) {
-      deps += [ "//chrome/browser/extensions" ]
+      deps += [
+        "//chrome/browser/agents",
+        "//chrome/browser/agents:window_controller",
+        "//chrome/browser/extensions",
+      ]
     }
 
     if (is_chrome_branded && use_on_device_model_service) {

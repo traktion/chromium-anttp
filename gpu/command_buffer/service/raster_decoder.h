@@ -48,15 +48,17 @@ class GPU_GLES2_EXPORT RasterDecoder : public DecoderContext,
       scoped_refptr<MemoryTracker> memory_tracker,
       SharedImageManager* shared_image_manager,
       scoped_refptr<SharedContextState> shared_context_state,
-      bool is_priviliged);
+      bool is_privileged);
 
   RasterDecoder(const RasterDecoder&) = delete;
   RasterDecoder& operator=(const RasterDecoder&) = delete;
 
   ~RasterDecoder() override;
 
+  virtual QueryManager* GetQueryManager() = 0;
+
   // DecoderContext implementation.
-  bool initialized() const override;
+  bool initialized() const;
   TextureBase* GetTextureBase(uint32_t client_id) override;
   void SetLevelInfo(uint32_t client_id,
                     int level,

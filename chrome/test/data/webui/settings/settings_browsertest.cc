@@ -84,6 +84,10 @@ using SettingsTest = SettingsBrowserTest;
 // Note: Keep tests below in alphabetical ordering.
 
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC)
+IN_PROC_BROWSER_TEST_F(SettingsTest, A11yCaptionsPage) {
+  RunTest("settings/a11y_captions_page_test.js", "mocha.run()");
+}
+
 IN_PROC_BROWSER_TEST_F(SettingsTest, A11yPage) {
   RunTest("settings/a11y_page_test.js", "mocha.run()");
 }
@@ -125,7 +129,14 @@ IN_PROC_BROWSER_TEST_F(SettingsTest, ContactInfoAddressValidation) {
           "mocha.run()");
 }
 
-IN_PROC_BROWSER_TEST_F(SettingsTest, ContactInfoPage) {
+// TODO(https://crbug.com/593502937): Flaky timeouts on Linux and ChromeOS debug
+// builds.
+#if (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS)) && !defined(NDEBUG)
+#define MAYBE_ContactInfoPage DISABLED_ContactInfoPage
+#else
+#define MAYBE_ContactInfoPage ContactInfoPage
+#endif
+IN_PROC_BROWSER_TEST_F(SettingsTest, MAYBE_ContactInfoPage) {
   RunTest("settings/contact_info_page_test.js", "mocha.run()");
 }
 
@@ -139,10 +150,6 @@ IN_PROC_BROWSER_TEST_F(SettingsTest, AutofillAiAddOrEditDialog) {
 
 IN_PROC_BROWSER_TEST_F(SettingsTest, WalletablePassDetectionToggle) {
   RunTest("settings/walletable_pass_detection_toggle_test.js", "mocha.run()");
-}
-
-IN_PROC_BROWSER_TEST_F(SettingsTest, WebUiListenerMixin) {
-  RunTest("settings/web_ui_listener_mixin_test.js", "mocha.run()");
 }
 
 IN_PROC_BROWSER_TEST_F(SettingsTest, BatteryPage) {
@@ -180,10 +187,6 @@ IN_PROC_BROWSER_TEST_F(SettingsTest, ControlledButton) {
 
 IN_PROC_BROWSER_TEST_F(SettingsTest, ControlledRadioButton) {
   RunTest("settings/controlled_radio_button_test.js", "mocha.run()");
-}
-
-IN_PROC_BROWSER_TEST_F(SettingsTest, CrLazyRender) {
-  RunTest("settings/cr_lazy_render_test.js", "mocha.run()");
 }
 
 IN_PROC_BROWSER_TEST_F(SettingsTest, CrPolicyPrefIndicator) {
@@ -297,16 +300,16 @@ IN_PROC_BROWSER_TEST_F(SettingsTest, HelpPage) {
   RunTest("settings/help_page_test.js", "mocha.run()");
 }
 
+IN_PROC_BROWSER_TEST_F(SettingsTest, HomePage) {
+  RunTest("settings/home_page_test.js", "mocha.run()");
+}
+
 IN_PROC_BROWSER_TEST_F(SettingsTest, HomePageIndex) {
   RunTest("settings/home_page_index_test.js", "mocha.run()");
 }
 
 IN_PROC_BROWSER_TEST_F(SettingsTest, HomeUrlInput) {
   RunTest("settings/home_url_input_test.js", "mocha.run()");
-}
-
-IN_PROC_BROWSER_TEST_F(SettingsTest, ListPropertyUpdateMixin) {
-  RunTest("settings/list_property_update_mixin_test.js", "mocha.run()");
 }
 
 #if !BUILDFLAG(IS_CHROMEOS)
@@ -356,6 +359,12 @@ IN_PROC_BROWSER_TEST_F(SettingsTest, MetricsConsentRestructureDisabled) {
           "runMochaSuite('MetricsConsentRestructureDisabled')");
 }
 #endif
+
+#if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC)
+IN_PROC_BROWSER_TEST_F(SettingsTest, PageContentPage) {
+  RunTest("settings/page_content_page_test.js", "mocha.run()");
+}
+#endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_MAC)
 
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC)
 IN_PROC_BROWSER_TEST_F(SettingsTest, PasskeysPage) {
@@ -465,10 +474,6 @@ IN_PROC_BROWSER_TEST_F(SettingsTest, PrefKeyObserverMixinLit) {
 
 IN_PROC_BROWSER_TEST_F(SettingsTest, PrefService) {
   RunTest("settings/pref_service_test.js", "mocha.run()");
-}
-
-IN_PROC_BROWSER_TEST_F(SettingsTest, PrefServiceObserverMixin) {
-  RunTest("settings/pref_service_observer_mixin_test.js", "mocha.run()");
 }
 
 IN_PROC_BROWSER_TEST_F(SettingsTest, PrefServiceObserverMixinLit) {
@@ -610,6 +615,10 @@ IN_PROC_BROWSER_TEST_F(SettingsGlicSubpageLearnMoreTest,
 
 IN_PROC_BROWSER_TEST_F(SettingsTest, GeicAssistantSwitcher) {
   RunTest("settings/geic_assistant_switcher_test.js", "mocha.run()");
+}
+
+IN_PROC_BROWSER_TEST_F(SettingsTest, GlicWebActuationSection) {
+  RunTest("settings/glic_web_actuation_section_test.js", "mocha.run()");
 }
 
 IN_PROC_BROWSER_TEST_F(SettingsTest, GeicSubpage) {
@@ -1161,6 +1170,10 @@ IN_PROC_BROWSER_TEST_F(SettingsTest, RecentSitePermissions) {
   RunTest("settings/recent_site_permissions_test.js", "mocha.run()");
 }
 
+IN_PROC_BROWSER_TEST_F(SettingsTest, RelatedSettings) {
+  RunTest("settings/related_settings_test.js", "mocha.run()");
+}
+
 #if !BUILDFLAG(IS_CHROMEOS)
 IN_PROC_BROWSER_TEST_F(SettingsTest, RelaunchConfirmationDialog) {
   RunTest("settings/relaunch_confirmation_dialog_test.js", "mocha.run()");
@@ -1177,10 +1190,6 @@ IN_PROC_BROWSER_TEST_F(SettingsTest, ResetProfileBanner) {
 
 IN_PROC_BROWSER_TEST_F(SettingsTest, Search) {
   RunTest("settings/search_settings_test.js", "mocha.run()");
-}
-
-IN_PROC_BROWSER_TEST_F(SettingsTest, SearchableViewContainerMixin) {
-  RunTest("settings/searchable_view_container_mixin_test.js", "mocha.run()");
 }
 
 IN_PROC_BROWSER_TEST_F(SettingsTest, SearchableViewContainerMixinLit) {
@@ -1321,10 +1330,6 @@ IN_PROC_BROWSER_TEST_F(SettingsTest, DISABLED_SiteListChromeOS) {
 
 IN_PROC_BROWSER_TEST_F(SettingsTest, SiteListEntry) {
   RunTest("settings/site_list_entry_test.js", "mocha.run()");
-}
-
-IN_PROC_BROWSER_TEST_F(SettingsTest, SiteSettingsMixin) {
-  RunTest("settings/site_settings_mixin_test.js", "mocha.run()");
 }
 
 IN_PROC_BROWSER_TEST_F(SettingsTest, SiteSettingsMixinLit) {

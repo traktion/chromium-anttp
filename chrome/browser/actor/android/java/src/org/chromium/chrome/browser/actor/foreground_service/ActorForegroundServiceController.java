@@ -17,6 +17,7 @@ import org.chromium.build.annotations.Nullable;
 import org.chromium.chrome.browser.actor.ActorKeyedService;
 import org.chromium.chrome.browser.actor.ActorKeyedServiceFactory;
 import org.chromium.chrome.browser.actor.ActorTask;
+import org.chromium.chrome.browser.actor.ActorTaskState;
 import org.chromium.chrome.browser.glic.GlicIntentConstants;
 import org.chromium.chrome.browser.notifications.NotificationConstants;
 import org.chromium.chrome.browser.profiles.Profile;
@@ -134,6 +135,16 @@ public interface ActorForegroundServiceController {
     }
 
     /**
+     * Explicitly tears down an unattached offscreen tab provisioned for the specified task ID when
+     * the requesting tool was cancelled or destroyed before accepting the tab.
+     *
+     * @param profile The profile to use.
+     * @param taskId The task ID.
+     * @param tab The unattached offscreen tab to discard.
+     */
+    default void discardBackgroundTabForTask(Profile profile, int taskId, Tab tab) {}
+
+    /**
      * Returns the window holding the tab handed off to background actuation for the given task.
      * Such a tab is detached from every window's tab model, so it cannot be found by tab ID alone.
      *
@@ -149,10 +160,17 @@ public interface ActorForegroundServiceController {
      * Creates an Intent that tells Chrome to bring an Activity for a particular Tab back to the
      * foreground and show the actor control bottom sheet.
      *
-     * @param task The {@link ActorTask} to bring to front.
-     * @return Created Intent.
+     * @param taskId The ID of the task to route to.
+     * @param targetTabId The ID of the tab to bring to front.
+     * @param glicConversationId The Glic conversation of the task, if any.
+     * @param taskState The current {@link ActorTaskState} of the task.
+     * @return Created Intent, or null if this controller cannot route to tabs.
      */
-    @Nullable Intent createTrustedBringTabToFrontIntent(ActorTask task);
+    @Nullable Intent createTrustedBringTabToFrontIntent(
+            int taskId,
+            @TabId int targetTabId,
+            @Nullable String glicConversationId,
+            @ActorTaskState int taskState);
 
     /**
      * Creates a trusted Intent to open a new tab on the New Tab Page in Chrome and mark it with

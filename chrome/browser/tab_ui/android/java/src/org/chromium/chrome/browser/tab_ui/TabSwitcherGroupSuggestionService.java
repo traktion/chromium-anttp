@@ -12,7 +12,6 @@ import androidx.annotation.IntDef;
 
 import org.chromium.base.Callback;
 import org.chromium.base.CallbackUtils;
-import org.chromium.base.Token;
 import org.chromium.base.ValueChangedCallback;
 import org.chromium.base.metrics.RecordHistogram;
 import org.chromium.base.supplier.MonotonicObservableSupplier;
@@ -206,18 +205,18 @@ public class TabSwitcherGroupSuggestionService {
                 }
 
                 @Override
-                public void onTabGroupCreated(Token tabGroupId) {
+                public void onTabGroupCreated(TabGroupId tabGroupId) {
                     clearSuggestions();
                 }
 
                 @Override
                 public void didRemoveTabGroup(
-                        Token oldTabGroupId, @DidRemoveTabGroupReason int removalReason) {
+                        TabGroupId oldTabGroupId, @DidRemoveTabGroupReason int removalReason) {
                     clearSuggestions();
                 }
 
                 @Override
-                public void willCloseTabGroup(Token tabGroupId, boolean isHiding) {
+                public void willCloseTabGroup(TabGroupId tabGroupId, boolean isHiding) {
                     clearSuggestions();
                 }
             };

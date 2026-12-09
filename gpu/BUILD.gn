@@ -367,7 +367,10 @@ test("gl_tests") {
     # Simply loading the Vulkan driver leaks crbug.com/1134681
     # CFI error in third_party/vulkan_memory_allocator crbug.com/1139916
     if (enable_vulkan && !is_lsan && !is_cfi) {
-      sources += [ "command_buffer/service/shared_image/external_vk_image_backing_factory_unittest.cc" ]
+      sources += [
+        "command_buffer/service/shared_image/external_vk_image_backing_factory_unittest.cc",
+        "command_buffer/service/shared_image/wrapped_sk_image_backing_vulkan_unittest.cc",
+      ]
     }
   }
 
@@ -529,6 +532,7 @@ test("gpu_unittests") {
     "ipc/host/gpu_disk_cache_unittest.cc",
     "ipc/host/shader_cache_metrics_unittest.cc",
     "ipc/service/gpu_watchdog_thread_unittest.cc",
+    "ipc/service/shared_image_stub_validation_unittest.cc",
   ]
 
   if (enable_validating_command_decoder) {
@@ -701,6 +705,7 @@ test("gpu_unittests") {
   }
 
   if (use_ozone) {
+    sources += [ "ipc/service/gpu_init_ozone_unittest.cc" ]
     deps += [ "//ui/ozone" ]
   }
 

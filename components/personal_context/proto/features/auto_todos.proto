@@ -91,13 +91,13 @@ message AutoTodoItem {
     repeated SourceReference references = 1;
   }
 
-  // Next-step agentic browser action executed via AutoBrowse.
-  message AutoBrowseAction {
-    // Resolved safe http(s) URL where AutoBrowse should start.
+  // Next-step agentic browser task action.
+  message BrowserTaskAction {
+    // Resolved safe http(s) URL where the browser task should start.
     string target_url = 1;
 
-    // Self-contained natural-language instruction prompt for AutoBrowse to
-    // execute the task.
+    // Self-contained natural-language instruction prompt for executing the
+    // task.
     string action_prompt = 2;
   }
 
@@ -115,12 +115,30 @@ message AutoTodoItem {
       ViewReferencesAction view_references_action = 3;
 
       // Agentic browser action starting from a URL with an instruction prompt.
-      AutoBrowseAction auto_browse_action = 4;
+      BrowserTaskAction browser_task_action = 4;
     }
   }
 
   // Structured next-step actions for completing or continuing this Todo.
   repeated Action actions = 8;
+
+  // Deadline after which this Todo is past due or no longer relevant.
+  message Deadline {
+    oneof deadline {
+      // Timezone-independent calendar date, evaluated against the user's local
+      // calendar date at render time so date-only deadlines do not shift
+      // weekdays across time zones.
+      Date date = 1;
+
+      // Absolute UTC instant after which the Todo is past due or no longer
+      // relevant.
+      Timestamp time = 2;
+    }
+  }
+
+  // Optional deadline after which this Todo is past due or no longer relevant.
+  // Unset when no confident deadline was extracted from the user's activity.
+  Deadline deadline = 9;
 }
 
 message TaskStatusMutation {

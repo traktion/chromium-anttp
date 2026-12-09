@@ -4,8 +4,9 @@
 
 #include "extensions/browser/extension_function_dispatcher.h"
 
-#include <algorithm>
+#include <memory>
 #include <optional>
+#include <string>
 #include <utility>
 
 #include "base/debug/crash_logging.h"
@@ -29,9 +30,7 @@
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_process_host.h"
 #include "content/public/browser/render_process_host_observer.h"
-#include "content/public/browser/security_principal.h"
 #include "content/public/browser/service_worker_context.h"
-#include "content/public/browser/site_instance.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "content/public/common/child_process_id.h"
@@ -177,11 +176,6 @@ void ExtensionFunctionDispatcher::Dispatch(
               ExtensionIdForTracing(params->extension_id));
 
   ScopedRequestParamsCrashKeys request_params_crash_keys(*params);
-  SCOPED_CRASH_KEY_STRING256("extensions", "frame.GetSiteInstance()",
-                             frame.GetSiteInstance()
-                                 ->GetSecurityPrincipal()
-                                 .GetDeprecatedSiteURL()
-                                 .possibly_invalid_spec());
 
   if (auto bad_message_code = ValidateRequest(*params, &frame, process)) {
     // Kill the renderer if it's an invalid request.
@@ -519,25 +513,6 @@ void ExtensionFunctionDispatcher::OnExtensionFunctionCompleted(
 
 WindowController* ExtensionFunctionDispatcher::GetExtensionWindowController() {
   return delegate_ ? delegate_->GetExtensionWindowController() : nullptr;
-}
-
-void ExtensionFunctionDispatcher::AddResponseTarget(ExtensionFunction* func) {
-  response_targets_.insert(func);
-}
-
-void ExtensionFunctionDispatcher::ProcessResponseAck(
-    const base::Uuid& request_uuid) {
-  auto iter = std::ranges::find_if(
-      response_targets_, [request_uuid](ExtensionFunction* function) {
-        return function->request_uuid() == request_uuid;
-      });
-  if (iter == response_targets_.end()) {
-    return;
-  }
-  // Calling this may cause the instance to delete itself, so no
-  // referencing it after this!
-  (*iter)->OnResponseAck();
-  response_targets_.erase(iter);
 }
 
 scoped_refptr<ExtensionFunction>

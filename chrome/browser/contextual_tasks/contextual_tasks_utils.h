@@ -5,6 +5,7 @@
 #ifndef CHROME_BROWSER_CONTEXTUAL_TASKS_CONTEXTUAL_TASKS_UTILS_H_
 #define CHROME_BROWSER_CONTEXTUAL_TASKS_CONTEXTUAL_TASKS_UTILS_H_
 
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -125,6 +126,13 @@ bool ShouldUseContextualTasksContextMenuSubmenu(Profile* profile);
 // the given profile.
 bool CanShareTabContext(Profile* profile);
 
+// Resolves `tab_id` via `tabs::TabHandle` and returns the tab only if
+// `expected_profile` is non-null and matches `tab->GetProfile()` exactly (so
+// regular and OTR profiles never match each other). `tabs::TabHandle` values
+// are process-global; use this instead of `Get()` for renderer-supplied IDs.
+tabs::TabInterface* GetTabForProfile(int32_t tab_id,
+                                     const Profile* expected_profile);
+
 // Creates the image encoding options used for uploading images and tab
 // viewports.
 lens::ImageEncodingOptions CreateImageEncodingOptions();
@@ -219,11 +227,15 @@ bool IsContextualTasksUrl(const GURL& url);
 std::optional<std::string> GetAiModeThreadId(const GURL& url);
 
 // Adds the AI Mode thread `thread_id` to `task_id`, along with the thread's
-// latest turn (`mstk`) and title (`q`) from `url`, the thread's AI Mode URL.
-void UpdateAiModeThreadForTask(ContextualTasksService& service,
-                               const base::Uuid& task_id,
-                               const std::string& thread_id,
-                               const GURL& url);
+// latest turn (`mstk`) from `url` and its title (preferring `synced_title`,
+// preserving an existing thread title in `service`, and falling back to `q`
+// from `url`).
+void UpdateAiModeThreadForTask(
+    ContextualTasksService& service,
+    const base::Uuid& task_id,
+    const std::string& thread_id,
+    const GURL& url,
+    std::optional<std::string> synced_title = std::nullopt);
 
 // Returns true if the given URL is valid for sharing as tab context with AI
 // Mode (matches the composebox '+' menu tab picker eligibility).

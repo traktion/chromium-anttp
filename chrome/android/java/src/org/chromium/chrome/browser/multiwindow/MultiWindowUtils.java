@@ -43,6 +43,7 @@ import org.chromium.base.ContextUtils;
 import org.chromium.base.DeviceInfo;
 import org.chromium.base.IntentUtils;
 import org.chromium.base.ResettersForTesting;
+import org.chromium.base.ThreadUtils;
 import org.chromium.base.TimeUtils;
 import org.chromium.base.TriState;
 import org.chromium.base.metrics.RecordHistogram;
@@ -593,7 +594,11 @@ public class MultiWindowUtils implements ActivityStateListener {
         return count;
     }
 
-    /* package */ static boolean isWindowManagerDeprecated() {
+    /**
+     * Returns whether the in-app window manager is deprecated and closed windows are surfaced in
+     * Recent Tabs instead.
+     */
+    public static boolean isWindowManagerDeprecated() {
         return ChromeFeatureList.isEnabled(ChromeFeatureList.IN_APP_WINDOW_MANAGER_DEPRECATION)
                 || DeviceInfo.isDesktop();
     }
@@ -1650,21 +1655,12 @@ public class MultiWindowUtils implements ActivityStateListener {
     }
 
     /**
-     * Returns whether the new startup window policy feature is enabled.
+     * Returns whether the on-startup window policy is supported on the current device.
      *
-     * @return {@code true} if the feature is enabled; {@code false} otherwise.
+     * @return {@code true} if supported; {@code false} otherwise.
      */
-    public static boolean isNewStartupWindowPolicyEnabled() {
-        return ChromeFeatureList.sOnStartupWindowPolicy.isEnabled() && DeviceInfo.isDesktop();
-    }
-
-    /**
-     * Returns whether syncing the session restore-on-startup user preference is enabled.
-     *
-     * @return {@code true} if the feature is enabled; {@code false} otherwise.
-     */
-    public static boolean isRestoreOnStartupPrefSyncEnabled() {
-        return ChromeFeatureList.sSyncRestoreOnStartupPref.isEnabled() && DeviceInfo.isDesktop();
+    public static boolean isOnStartupWindowPolicySupported() {
+        return DeviceInfo.isDesktop();
     }
 
     /**
@@ -1683,7 +1679,7 @@ public class MultiWindowUtils implements ActivityStateListener {
      * @return {@code true} if supported; {@code false} otherwise.
      */
     public static boolean isRestoreOnStartupPrefSupported() {
-        return isRestoreOnStartupPrefSyncEnabled() || isOnStartupSettingsUiDesktopEnabled();
+        return DeviceInfo.isDesktop();
     }
 
     /**
@@ -1727,19 +1723,34 @@ public class MultiWindowUtils implements ActivityStateListener {
         Map<Integer, @Nullable RecentTaskInfo> results = new HashMap<>();
         for (AppTask task : appTasks) {
             ActivityManager.RecentTaskInfo info = AndroidTaskUtils.getTaskInfoFromTask(task);
-            if (info != null) results.put(info.taskId, info);
+            if (info != null && info.taskId != INVALID_TASK_ID) {
+                results.put(info.taskId, info);
+            }
         }
         // ActivityManager#getAppTasks() can omit the task of a tabbed activity that was launched
         // into split-screen mode or just created. Treat the tasks of running, non-finishing tabbed
         // activities as live so their persisted instance-task mappings are not dropped as invalid.
-        for (Activity activity : ApplicationStatus.getRunningActivities()) {
-            if (!(activity instanceof ChromeTabbedActivity) || activity.isFinishing()) continue;
-            int taskId = activity.getTaskId();
-            if (taskId != INVALID_TASK_ID && !results.containsKey(taskId)) {
+        for (int taskId : getRunningTabbedActivityTaskIds()) {
+            if (!results.containsKey(taskId)) {
                 results.put(taskId, null);
             }
         }
         return results;
+    }
+
+    // Uses cached ApplicationStatus#getTaskId() on the UI thread to avoid Binder IPCs, falling
+    // back to Activity#getTaskId() off-thread to avoid its race with ActivityState.DESTROYED.
+    private static Set<Integer> getRunningTabbedActivityTaskIds() {
+        Set<Integer> taskIds = new HashSet<>();
+        boolean onUiThread = ThreadUtils.runningOnUiThread();
+        for (Activity activity : ApplicationStatus.getRunningActivities()) {
+            if (!(activity instanceof ChromeTabbedActivity) || activity.isFinishing()) continue;
+            int taskId = onUiThread ? ApplicationStatus.getTaskId(activity) : activity.getTaskId();
+            if (taskId != INVALID_TASK_ID) {
+                taskIds.add(taskId);
+            }
+        }
+        return taskIds;
     }
 
     /* package */ static boolean hasNoNormalTabs(int windowId) {
@@ -1853,7 +1864,9 @@ public class MultiWindowUtils implements ActivityStateListener {
         List<AppTask> appTasks = activityManager.getAppTasks();
         for (AppTask task : appTasks) {
             ActivityManager.RecentTaskInfo info = AndroidTaskUtils.getTaskInfoFromTask(task);
-            if (info != null) results.put(info.taskId, task);
+            if (info != null && info.taskId != INVALID_TASK_ID) {
+                results.put(info.taskId, task);
+            }
         }
         return results;
     }

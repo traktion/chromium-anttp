@@ -31,7 +31,6 @@
 
 #include "base/check.h"
 #include "base/no_destructor.h"
-#include "third_party/blink/public/common/dom/dom_node_id.h"
 #include "third_party/blink/public/mojom/input/focus_type.mojom-blink.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_get_root_node_options.h"
 #include "third_party/blink/renderer/bindings/core/v8/v8_union_node_string_trustedscript.h"
@@ -74,6 +73,7 @@
 #include "third_party/blink/renderer/core/dom/shadow_root.h"
 #include "third_party/blink/renderer/core/dom/slot_assignment.h"
 #include "third_party/blink/renderer/core/dom/slot_assignment_engine.h"
+#include "third_party/blink/renderer/core/dom/slot_assignment_recalc_forbidden_scope.h"
 #include "third_party/blink/renderer/core/dom/slot_assignment_recalc_in_progress_scope.h"
 #include "third_party/blink/renderer/core/dom/static_node_list.h"
 #include "third_party/blink/renderer/core/dom/template_content_document_fragment.h"
@@ -112,6 +112,7 @@
 #include "third_party/blink/renderer/core/html/forms/html_form_control_element.h"
 #include "third_party/blink/renderer/core/html/forms/html_form_element.h"
 #include "third_party/blink/renderer/core/html/forms/html_input_element.h"
+#include "third_party/blink/renderer/core/html/forms/html_range_group_element.h"
 #include "third_party/blink/renderer/core/html/forms/html_select_element.h"
 #include "third_party/blink/renderer/core/html/forms/text_control_element.h"
 #include "third_party/blink/renderer/core/html/html_body_element.h"
@@ -809,6 +810,14 @@ void Node::moveBefore(Node* new_child,
   }
 
   insertBefore(new_child, ref_child, exception_state);
+  if (!exception_state.HadException() && moved_element &&
+      RuntimeEnabledFeatures::RangeGroupEnabled()) {
+    CHECK(old_parent);
+    // Keep disabled-state updates inside the atomic move so controls do not
+    // synchronously dispatch focus or change events.
+    HTMLRangeGroupElement::ReconcileDisabledStateAfterMove(*moved_element,
+                                                           *old_parent);
+  }
   GetDocument().SetStatePreservingAtomicMoveType(
       Document::AtomicMoveType::kNone);
 
@@ -1100,6 +1109,7 @@ ContainerNode* ParentForHTMLInsertion(Node* self,
                                     "Invalid parent for HTML insertion");
   return nullptr;
 }
+
 }  // namespace
 
 void Node::replaceWithHTML(const String& html,
@@ -1220,6 +1230,18 @@ WritableStream* Node::streamBeforeHTMLUnsafe(
   if (!resolved_options) {
     return nullptr;
   }
+  // Script must never have access to a PseudoElement. Most DOM mutation
+  // methods only reach the tree through
+  // ContainerNode::EnsurePreInsertionValidity() and related checks, which
+  // CHECK against PseudoElements, so they don't need CHECKs of their own. HTML
+  // streaming bypasses those checks, because the streaming parser inserts
+  // nodes directly. HTMLStream::Create() CHECKs its target and reference node,
+  // but the stream{Before,After,ReplaceWith}HTML() methods pass it parentNode()
+  // and, for After and ReplaceWith, nextSibling() rather than `this`, so it
+  // can't always see a PseudoElement here. A PseudoElement's parentNode() is
+  // its originating element, but it isn't in that element's child list, so
+  // streaming relative to one would corrupt the tree.
+  CHECK(!IsPseudoElement());
   ContainerNode* parent = parentNode();
   if (parent && !parent->CheckValidParentForPartialInsertion(exception_state)) {
     return nullptr;
@@ -1232,6 +1254,8 @@ WritableStream* Node::streamBeforeHTMLUnsafe(
 WritableStream* Node::streamBeforeHTML(ScriptState* script_state,
                                        SetHTMLOptions* options,
                                        ExceptionState& exception_state) {
+  // See the comment in streamBeforeHTMLUnsafe().
+  CHECK(!IsPseudoElement());
   ContainerNode* parent = parentNode();
   if (parent && !parent->CheckValidParentForPartialInsertion(exception_state)) {
     return nullptr;
@@ -1252,6 +1276,8 @@ WritableStream* Node::streamAfterHTMLUnsafe(
   if (!resolved_options) {
     return nullptr;
   }
+  // See the comment in streamBeforeHTMLUnsafe().
+  CHECK(!IsPseudoElement());
   ContainerNode* parent = parentNode();
   if (parent && !parent->CheckValidParentForPartialInsertion(exception_state)) {
     return nullptr;
@@ -1264,6 +1290,8 @@ WritableStream* Node::streamAfterHTMLUnsafe(
 WritableStream* Node::streamAfterHTML(ScriptState* script_state,
                                       SetHTMLOptions* options,
                                       ExceptionState& exception_state) {
+  // See the comment in streamBeforeHTMLUnsafe().
+  CHECK(!IsPseudoElement());
   ContainerNode* parent = parentNode();
   if (parent && !parent->CheckValidParentForPartialInsertion(exception_state)) {
     return nullptr;
@@ -1285,6 +1313,8 @@ WritableStream* Node::streamReplaceWithHTMLUnsafe(
   if (!resolved_options) {
     return nullptr;
   }
+  // See the comment in streamBeforeHTMLUnsafe().
+  CHECK(!IsPseudoElement());
   ContainerNode* parent = parentNode();
   if (parent && !parent->CheckValidParentForPartialInsertion(exception_state)) {
     return nullptr;
@@ -1298,6 +1328,8 @@ WritableStream* Node::streamReplaceWithHTMLUnsafe(
 WritableStream* Node::streamReplaceWithHTML(ScriptState* script_state,
                                             SetHTMLOptions* options,
                                             ExceptionState& exception_state) {
+  // See the comment in streamBeforeHTMLUnsafe().
+  CHECK(!IsPseudoElement());
   ContainerNode* parent = parentNode();
   if (parent && !parent->CheckValidParentForPartialInsertion(exception_state)) {
     return nullptr;
@@ -1609,7 +1641,15 @@ void Node::MarkAncestorsWithChildNeedsStyleRecalc() {
   }
   // If the parent node is already dirty, we can keep the same recalc root. The
   // early return here is a performance optimization.
-  if (parent_dirty) {
+  // However, if `this` already has ChildNeedsStyleRecalc() (e.g., when
+  // reconnecting dirty bits kept below a display lock or moved via
+  // moveBefore()), clean descendants of `this` may already have
+  // ChildNeedsStyleRecalc() set. In that case, we must still update the recalc
+  // root so a single root at or above `style_parent` becomes a common root;
+  // otherwise, a later invalidation stopping at such a clean descendant would
+  // replace the single root and leave `style_parent` dirty without a pending
+  // recalc.
+  if (parent_dirty && !ChildNeedsStyleRecalc()) {
     return;
   }
   // If we are outside the flat tree we should not update the recalc root
@@ -1640,13 +1680,11 @@ Element* Node::FlatTreeParentForChildDirty() const {
     return ParentOrShadowHostElement();
   }
   if (IsChildOfShadowHost()) {
-    if (auto* data = GetFlatTreeNodeData()) {
-      return data->AssignedSlot();
-    }
-    return nullptr;
+    return AssignedSlotWithoutRecalc();
   }
   Element* parent = ParentOrShadowHostElement();
-  if (HTMLSlotElement* slot = DynamicTo<HTMLSlotElement>(parent)) {
+  if (HTMLSlotElement* slot =
+          ToHTMLSlotElementIfSupportsAssignmentOrNull(parent)) {
     if (slot->HasAssignedNodesNoRecalc()) {
       return nullptr;
     }
@@ -1834,9 +1872,12 @@ void Node::ClearFlatTreeNodeData() {
 
 void Node::ClearFlatTreeNodeDataIfHostChanged(const ContainerNode& parent) {
   if (FlatTreeNodeData* data = GetFlatTreeNodeData()) {
-    if (data->AssignedSlot() &&
-        data->AssignedSlot()->OwnerShadowHost() != &parent) {
-      data->Clear();
+    if (HTMLSlotElement* slot = data->AssignedSlot()) {
+      ShadowRoot* shadow_root = parent.GetShadowRoot();
+      if (!shadow_root || !slot->SupportsAssignment() ||
+          slot->ContainingShadowRoot() != shadow_root) {
+        data->Clear();
+      }
     }
   }
 }
@@ -2872,7 +2913,7 @@ String Node::ToString() const {
     DumpAttributeDesc(*this, html_names::kStyleAttr, builder);
   }
 #if DCHECK_IS_ON()
-  if (!GetDocument().IsSlotAssignmentRecalcForbidden() &&
+  if (!SlotAssignmentRecalcForbiddenScope::IsForbidden() &&
       !SlotAssignmentRecalcInProgressScope::IsActive() && IsEditable(*this)) {
     builder.Append(" (editable)");
   }
@@ -3832,22 +3873,27 @@ HTMLSlotElement* Node::AssignedSlot() const {
 // Returned assignedSlot is not guaranteed up to date (see "Stale accessors" in
 // slot_assignment.h). It is accurate during pass 2 of slot assignment recalc.
 HTMLSlotElement* Node::AssignedSlotWithoutRecalc() const {
-  if (!GetSlotAssignmentRoot()) {
+  ShadowRoot* root = GetSlotAssignmentRoot();
+  if (!root) {
     return nullptr;
   }
 
   if (FlatTreeNodeData* data = GetFlatTreeNodeData()) {
-    return data->AssignedSlot();
+    HTMLSlotElement* slot = data->AssignedSlot();
+    if (slot && slot->SupportsAssignment() &&
+        slot->ContainingShadowRoot() == root) {
+      return slot;
+    }
   }
 
   return nullptr;
 }
 
 HTMLSlotElement* Node::assignedSlotForBinding() {
-  // assignedSlot doesn't need to recalc slot assignment
+  // assignedSlot doesn't need to recalc slot assignment.
   if (ShadowRoot* root = ShadowRootOfParent()) {
     if (root->GetMode() == ShadowRootMode::kOpen) {
-      return AssignedSlot();
+      return root->AssignedSlotFor(*this);
     }
   }
   return nullptr;
@@ -4171,8 +4217,7 @@ void Node::AddConsoleMessage(mojom::blink::ConsoleMessageSource source,
                              const String& message) {
   auto* console_message =
       MakeGarbageCollected<ConsoleMessage>(source, level, message);
-  console_message->SetNodes(GetDocument().GetFrame(),
-                            {DOMNodeIdType(GetDomNodeId())});
+  console_message->SetNodes(GetDocument().GetFrame(), {GetTypedDomNodeId()});
   GetDocument().AddConsoleMessage(console_message);
 }
 

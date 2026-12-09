@@ -75,6 +75,7 @@ import org.chromium.chrome.browser.content.WebContentsFactory;
 import org.chromium.chrome.browser.customtabs.ClientManager.CalledWarmup;
 import org.chromium.chrome.browser.customtabs.HiddenTabHolder.HiddenTab;
 import org.chromium.chrome.browser.customtabs.HiddenTabHolder.SpeculationParams;
+import org.chromium.chrome.browser.customtabs.apptabs.TabbedCctServiceApi;
 import org.chromium.chrome.browser.customtabs.content.EngagementSignalsHandler;
 import org.chromium.chrome.browser.customtabs.features.branding.MismatchNotificationData;
 import org.chromium.chrome.browser.device.DeviceClassManager;
@@ -790,6 +791,9 @@ public class CustomTabsConnection {
             final @Nullable Bundle extras,
             final @Nullable List<Bundle> otherLikelyBundles) {
         ThreadUtils.assertOnUiThread();
+        // mWarmupTasks may have been canceled by onHandledIntent() before browser initialization
+        // ran, so drop this speculative task if full browser initialization has not completed.
+        if (!ChromeBrowserInitializer.getInstance().isFullBrowserInitialized()) return;
         try (TraceEvent e = TraceEvent.scoped("CustomTabsConnection.mayLaunchUrlOnUiThread")) {
             enableExperimentIdsIfNecessary(extras);
 
@@ -814,7 +818,7 @@ public class CustomTabsConnection {
             bundle.putBoolean(AUTH_TAB_SUPPORTED_KEY, true);
             return bundle;
         }
-        return null;
+        return TabbedCctServiceApi.handleExtraCommand(commandName, args);
     }
 
     public boolean updateVisuals(
@@ -2092,6 +2096,16 @@ public class CustomTabsConnection {
     public void cancelSpeculation(@Nullable SessionHolder session) {
         ThreadUtils.assertOnUiThread();
         mHiddenTabHolder.destroyHiddenTab(session);
+    }
+
+    /**
+     * Cancels any preloaded hidden tab owned by {@code clientPackageName} whose account scope does
+     * not match {@code activeAccountId}.
+     */
+    public void cancelSpeculationIfAccountMismatch(
+            String clientPackageName, @Nullable String activeAccountId) {
+        ThreadUtils.assertOnUiThread();
+        mHiddenTabHolder.destroyHiddenTabIfAccountMismatch(clientPackageName, activeAccountId);
     }
 
     /*

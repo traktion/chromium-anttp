@@ -5,6 +5,7 @@
 #include "chrome/browser/android/omnibox/composebox_query_controller_bridge.h"
 
 #include <memory>
+#include <optional>
 #include <utility>
 
 #include "base/android/callback_android.h"
@@ -34,9 +35,11 @@
 #include "chrome/browser/ui/contextual_search/tab_contextualization_controller.h"
 #include "chrome/browser/ui/tabs/public/tab_features.h"
 #include "chrome/common/channel_info.h"
+#include "components/contextual_search/contextual_search_context_controller.h"
 #include "components/contextual_search/contextual_search_metrics_recorder.h"
 #include "components/contextual_search/contextual_search_service.h"
 #include "components/contextual_search/contextual_search_types.h"
+#include "components/contextual_search/input_state_model.h"
 #include "components/contextual_search/input_state_model_routing.h"
 #include "components/contextual_search/internal/composebox_query_controller.h"
 #include "components/contextual_tasks/public/account_utils.h"
@@ -49,6 +52,7 @@
 #include "components/omnibox/browser/aim_eligibility_service.h"
 #include "components/omnibox/browser/omnibox_field_trial.h"
 #include "components/omnibox/common/composebox_features.h"
+#include "components/omnibox/common/input_state.h"
 #include "components/omnibox/common/omnibox_features.h"
 #include "components/page_content_annotations/content/page_content_extraction_service.h"
 #include "components/page_content_annotations/core/page_content_annotations_features.h"
@@ -60,7 +64,9 @@
 #include "mojo/public/cpp/base/big_buffer.h"
 #include "net/base/url_util.h"
 #include "third_party/jni_zero/default_conversions.h"
+#include "third_party/omnibox_proto/aim_eligibility_response.pb.h"
 #include "third_party/omnibox_proto/chrome_aim_entry_point.pb.h"
+#include "third_party/omnibox_proto/searchbox_config.pb.h"
 #include "third_party/omnibox_proto/tool_config.pb.h"
 #include "ui/base/unowned_user_data/user_data_factory.h"
 #include "ui/gfx/codec/png_codec.h"
@@ -100,6 +106,36 @@ bool IsFuseboxEligibleForProfileInternal(Profile* profile) {
   AimEligibilityService* aim_service =
       AimEligibilityServiceFactory::GetForProfile(profile);
   return aim_service && aim_service->IsFuseboxEligible();
+}
+
+struct IdentityState {
+  bool is_signed_in = false;
+  bool browser_identity_matches_aim_identity = false;
+};
+
+IdentityState GetIdentityState(Profile* profile) {
+  IdentityState identity;
+  if (auto* ui_service =
+          profile ? contextual_tasks::ContextualTasksUiServiceFactory::
+                        GetForBrowserContext(profile)
+                  : nullptr) {
+    identity.is_signed_in =
+        ui_service->IsSignedInToBrowserWithValidCredentials();
+    identity.browser_identity_matches_aim_identity =
+        identity.is_signed_in && ui_service->IsUrlForPrimaryAccount(GURL());
+  } else if (profile && omnibox::kComposeboxDriveIdentityFallback.Get()) {
+    // `ContextualTasksUiService` is null when the Contextual Tasks UI is
+    // disabled. Fall back to `IdentityManager`.
+    signin::IdentityManager* identity_manager =
+        IdentityManagerFactory::GetForProfile(profile);
+    identity.is_signed_in =
+        contextual_tasks::IsSignedInToBrowserWithValidCredentials(
+            identity_manager);
+    identity.browser_identity_matches_aim_identity =
+        identity.is_signed_in &&
+        contextual_tasks::IsUrlForPrimaryAccount(identity_manager, GURL());
+  }
+  return identity;
 }
 }  // namespace
 
@@ -155,6 +191,14 @@ ComposeboxQueryControllerBridge::ComposeboxQueryControllerBridge(
     return;
   }
 
+  if (AimEligibilityService* aim_service =
+          AimEligibilityServiceFactory::GetForProfile(profile_)) {
+    aim_eligibility_subscription_ =
+        aim_service->RegisterEligibilityChangedCallback(base::BindRepeating(
+            &ComposeboxQueryControllerBridge::OnAimEligibilityChanged,
+            weak_ptr_factory_.GetWeakPtr()));
+  }
+
   InitializeInputStateModel();
 
   contextual_tasks::ContextualTasksService* tasks_service =
@@ -163,14 +207,14 @@ ComposeboxQueryControllerBridge::ComposeboxQueryControllerBridge(
       std::make_unique<contextual_tasks::QueryContextualizer>(tasks_service,
                                                               this);
 
-  query_controller()->AddObserver(this);
+  session_handle_->GetController()->AddObserver(this);
 }
 
 ComposeboxQueryControllerBridge::~ComposeboxQueryControllerBridge() {
   // Query controller is accessed through a weak ptr, possible that during
   // shutdown it's already gone.
   contextual_search::ContextualSearchContextController* controller =
-      query_controller();
+      session_handle_->GetController();
   if (controller) {
     controller->RemoveObserver(this);
   }
@@ -247,8 +291,6 @@ std::string ComposeboxQueryControllerBridge::AddFile(
     const std::string& file_name,
     const std::string& file_type,
     const jni_zero::JavaRef<jbyteArray>& file_data) {
-  base::UnguessableToken file_token = session_handle_->CreateContextToken();
-
   std::optional<lens::ImageEncodingOptions> image_options;
   if (file_type.find("image") != std::string::npos) {
     image_options = lens::ImageEncodingOptions{
@@ -260,7 +302,7 @@ std::string ComposeboxQueryControllerBridge::AddFile(
              lens::features::IsLensSendRawFileMediaTypesEnabled()) {
     AimEligibilityService* aim_service =
         AimEligibilityServiceFactory::GetForProfile(profile_);
-    if (!aim_service->IsPdfUploadEligible()) {
+    if (!aim_service || !aim_service->IsPdfUploadEligible()) {
       return {};
     }
   } else {
@@ -272,6 +314,7 @@ std::string ComposeboxQueryControllerBridge::AddFile(
   mojo_base::BigBuffer file_buffer(file_data.GetSize(env));
   base::android::JavaByteArrayToByteSpan(env, file_data,
                                          base::span(file_buffer));
+  base::UnguessableToken file_token = session_handle_->CreateContextToken();
   session_handle_->StartFileContextUploadFlow(file_token, file_name, file_type,
                                               std::move(file_buffer),
                                               std::move(image_options));
@@ -469,12 +512,46 @@ void ComposeboxQueryControllerBridge::ApplyInputStateToRequest(
   }
 }
 
+// static
+void ComposeboxQueryControllerBridge::EnableDynamicAimFulfillment(
+    contextual_search::InputStateModel& model,
+    const omnibox::AimEligibilityResponse& response) {
+  model.EnableDynamicAimFulfillment();
+  UpdateServerSrpInputMode(model, &response);
+}
+
+// static
+void ComposeboxQueryControllerBridge::UpdateServerSrpInputMode(
+    contextual_search::InputStateModel& model,
+    const omnibox::AimEligibilityResponse* response) {
+  if (!model.dynamic_aim_fulfillment_enabled()) {
+    return;
+  }
+  model.SetServerSrpInputMode(
+      response ? contextual_search::ServerSrpInputModeFromResponse(*response)
+               : std::nullopt);
+}
+
+// static
+void ComposeboxQueryControllerBridge::RemoveAttachmentFromSession(
+    contextual_search::ContextualSearchSessionHandle& session_handle,
+    const base::UnguessableToken& token) {
+  if (session_handle.DeleteFile(token)) {
+    return;
+  }
+  contextual_search::ContextualSearchContextController* controller =
+      session_handle.GetController();
+  if (!controller || !controller->GetFileInfo(token)) {
+    session_handle.RemoveUploadedContextToken(token);
+  }
+}
+
 void ComposeboxQueryControllerBridge::RemoveAttachment(
     const std::string& token) {
   std::optional<base::UnguessableToken> unguessable_token =
       base::UnguessableToken::DeserializeFromString(token);
   if (unguessable_token.has_value()) {
-    session_handle_->DeleteFile(unguessable_token.value());
+    RemoveAttachmentFromSession(*session_handle_, unguessable_token.value());
     if (input_state_model_) {
       input_state_model_->OnContextChanged();
     }
@@ -486,14 +563,14 @@ bool ComposeboxQueryControllerBridge::IsFuseboxEligible() {
 }
 
 void ComposeboxQueryControllerBridge::SetActiveTool(
-    omnibox::ToolMode tool_mode) {
+    omnibox::ToolKey tool_mode) {
   if (input_state_model_) {
     input_state_model_->SetActiveTool(tool_mode);
   }
 }
 
 void ComposeboxQueryControllerBridge::SetActiveModel(
-    omnibox::ModelMode model_mode) {
+    omnibox::ModelKey model_mode) {
   if (input_state_model_) {
     input_state_model_->SetActiveModel(model_mode);
   }
@@ -690,6 +767,24 @@ void ComposeboxQueryControllerBridge::OnInputStateChanged(
       base::TimeTicks::Now() - start_time);
 }
 
+void ComposeboxQueryControllerBridge::OnAimEligibilityChanged() {
+  if (!input_state_model_) {
+    return;
+  }
+  IdentityState identity = GetIdentityState(profile_);
+  input_state_model_->SetIdentityState(
+      identity.is_signed_in, identity.browser_identity_matches_aim_identity);
+  AimEligibilityService* aim_service =
+      AimEligibilityServiceFactory::GetForProfile(profile_);
+  if (const omnibox::SearchboxConfig* config =
+          aim_service ? aim_service->GetSearchboxConfig() : nullptr) {
+    input_state_model_->UpdateConfig(*config);
+  }
+  UpdateServerSrpInputMode(
+      *input_state_model_,
+      aim_service ? &aim_service->GetMostRecentResponse() : nullptr);
+}
+
 void ComposeboxQueryControllerBridge::ResetInputStateModel() {
   input_state_model_.reset();
 }
@@ -717,35 +812,20 @@ void ComposeboxQueryControllerBridge::OnTaskChanged() {
 void ComposeboxQueryControllerBridge::InitializeInputStateModel() {
   AimEligibilityService* aim_service =
       AimEligibilityServiceFactory::GetForProfile(profile_);
-  auto* ui_service = profile_
-                         ? contextual_tasks::ContextualTasksUiServiceFactory::
-                               GetForBrowserContext(profile_)
-                         : nullptr;
-  bool is_signed_in = false;
-  bool browser_identity_matches_aim_identity = false;
-  if (ui_service) {
-    is_signed_in = ui_service->IsSignedInToBrowserWithValidCredentials();
-    browser_identity_matches_aim_identity =
-        is_signed_in && ui_service->IsUrlForPrimaryAccount(GURL());
-  } else if (profile_ && omnibox::kComposeboxDriveIdentityFallback.Get()) {
-    // ContextualTasksUiService is null when the Contextual Tasks UI is
-    // disabled. Fall back to IdentityManager.
-    signin::IdentityManager* identity_manager =
-        IdentityManagerFactory::GetForProfile(profile_);
-    is_signed_in = contextual_tasks::IsSignedInToBrowserWithValidCredentials(
-        identity_manager);
-    browser_identity_matches_aim_identity =
-        is_signed_in &&
-        contextual_tasks::IsUrlForPrimaryAccount(identity_manager, GURL());
-  }
+  IdentityState identity = GetIdentityState(profile_);
   const omnibox::SearchboxConfig* config_ptr =
-      aim_service->GetSearchboxConfig();
+      aim_service ? aim_service->GetSearchboxConfig() : nullptr;
   input_state_model_ = std::make_unique<contextual_search::InputStateModel>(
       *session_handle_, config_ptr ? *config_ptr : omnibox::SearchboxConfig(),
-      GURL(), profile_ ? profile_->IsOffTheRecord() : false, is_signed_in,
-      browser_identity_matches_aim_identity);
+      GURL(), profile_ ? profile_->IsOffTheRecord() : false,
+      identity.is_signed_in, identity.browser_identity_matches_aim_identity);
   if (omnibox::IsDynamicAimFulfillmentEnabledForAndroidOmnibox()) {
-    input_state_model_->EnableDynamicAimFulfillment();
+    if (aim_service) {
+      EnableDynamicAimFulfillment(*input_state_model_,
+                                  aim_service->GetMostRecentResponse());
+    } else {
+      input_state_model_->EnableDynamicAimFulfillment();
+    }
   }
   input_state_subscription_ = input_state_model_->Subscribe(
       base::BindRepeating(&ComposeboxQueryControllerBridge::OnInputStateChanged,

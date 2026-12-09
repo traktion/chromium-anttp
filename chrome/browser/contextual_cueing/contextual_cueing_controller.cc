@@ -102,8 +102,6 @@ std::optional<CueTargetType> GetTargetType(
   switch (fulfillment_surface_case) {
     case kGeminiInChromeSurface:
       return CueTargetType::kGlic;
-    case kContextualSearchSurface:
-      return CueTargetType::kContextualSearch;
     default:
       return std::nullopt;
   }
@@ -465,6 +463,12 @@ void ContextualCueingController::OnAllEligibilityChecksComplete(
   }
 
   // Select the winner via UCB scoring.
+  auto* window = tab_->GetBrowserWindowInterface();
+  auto* side_panel_ui = window ? SidePanelUI::From(window) : nullptr;
+  const bool side_panel_showing =
+      side_panel_ui && side_panel_ui->IsSidePanelShowing();
+  bool eligible_blocked_by_side_panel = false;
+
   CueTargetType best_type = CueTargetType::kGlic;  // default fallback
   double best_score = -std::numeric_limits<double>::infinity();
   CueTarget::ContentGenerator winning_generator;
@@ -475,8 +479,8 @@ void ContextualCueingController::OnAllEligibilityChecksComplete(
       CUEING_LOG(base::StringPrintf("target %s not eligible", GetName(r.type)));
       continue;
     }
+    CueTarget* target = GetTarget(r.type);
     if (!tab_activated) {
-      CueTarget* target = GetTarget(r.type);
       if (!target || !target->SupportsIntrusiveness(CueIntrusiveness::kQuiet)) {
         CUEING_LOG(base::StringPrintf(
             "target %s gone or does not support intrusiveness",
@@ -484,9 +488,16 @@ void ContextualCueingController::OnAllEligibilityChecksComplete(
         continue;
       }
     }
+    if (side_panel_showing && target && !target->IsPersistent()) {
+      CUEING_LOG(base::StringPrintf(
+          "Not attempting to show/generate cue for '%s' because side panel is "
+          "visible.",
+          GetName(r.type)));
+      eligible_blocked_by_side_panel = true;
+      continue;
+    }
     any_eligible = true;
 
-    CueTarget* target = GetTarget(r.type);
     if (base::FeatureList::IsEnabled(
             kContextualCueingV2AllowOverridingUcbScoring) &&
         target && target->OverridesUcbScoring()) {
@@ -510,22 +521,18 @@ void ContextualCueingController::OnAllEligibilityChecksComplete(
   }
 
   if (!any_eligible) {
+    if (eligible_blocked_by_side_panel) {
+      CUEING_LOG(
+          "Not attempting to show/generate cue because side panel is visible.");
+      RecordContextualCueingDecision(
+          ContextualCueingDecision::kSidePanelShowing);
+      return;
+    }
     CUEING_LOG("OnAllEligibilityChecksComplete: no targets eligible.");
     RecordContextualCueingDecision(
         tab_activated ? ContextualCueingDecision::kTargetFeatureNotEligible
                       : ContextualCueingDecision::
                             kNoLongerActiveTabAfterEligibilityCheck);
-    return;
-  }
-
-  CueTarget* target = GetTarget(best_type);
-  auto* window = tab_->GetBrowserWindowInterface();
-  if (auto* side_panel_ui = window ? SidePanelUI::From(window) : nullptr;
-      side_panel_ui && side_panel_ui->IsSidePanelShowing() && target &&
-      !target->IsPersistent()) {
-    CUEING_LOG(
-        "Not attempting to show/generate cue because side panel is visible.");
-    RecordContextualCueingDecision(ContextualCueingDecision::kSidePanelShowing);
     return;
   }
 
@@ -1004,12 +1011,7 @@ ContextualCueingController::GetTabsToShow(
   CueTabMetrics tab_metrics;
   auto& tab_handle_factory = tabs::SessionMappedTabHandleFactory::GetInstance();
   auto* window = tab_->GetBrowserWindowInterface();
-  const auto& proto_tabs =
-      (!cue.anchored_message_cue().tabs_to_show().empty() ||
-       !cue.has_contextual_search_surface())
-          ? cue.anchored_message_cue().tabs_to_show()
-          : cue.contextual_search_surface().tabs_to_share();
-  for (const auto& tab : proto_tabs) {
+  for (const auto& tab : cue.anchored_message_cue().tabs_to_show()) {
     SessionID session_id = SessionID::FromSerializedValue(
         static_cast<SessionID::id_type>(tab.tab_id()));
     if (!session_id.is_valid()) {
@@ -1179,9 +1181,6 @@ void ContextualCueingController::ShowCue(
   if (cue.has_gemini_in_chrome_surface() &&
       cue.gemini_in_chrome_surface().has_prompt()) {
     cue_log->prompt = cue.gemini_in_chrome_surface().prompt();
-  } else if (cue.has_contextual_search_surface() &&
-             cue.contextual_search_surface().has_query()) {
-    cue_log->prompt = cue.contextual_search_surface().query();
   }
   contextual_cueing_service_->LogCueShownMetadata(std::move(cue_log));
 

@@ -191,6 +191,8 @@ inline constexpr char kChromeUIGlicExperimentalOptInHost[] =
     "glic-experimental-opt-in";
 inline constexpr char kChromeUIGlicExperimentalOptInURL[] =
     "chrome://glic-experimental-opt-in";
+inline constexpr char kChromeUIGlicTabPickerHost[] = "glic-tab-picker";
+inline constexpr char kChromeUIGlicTabPickerURL[] = "chrome://glic-tab-picker/";
 inline constexpr char kChromeUIHangUIHost[] = "uithreadhang";
 inline constexpr char kChromeUIHelpHost[] = "help";
 inline constexpr char kChromeUIHelpURL[] = "chrome://help/";
@@ -394,6 +396,9 @@ inline constexpr char kChromeUIWebApksHost[] = "webapks";
 #else
 inline constexpr char kChromeUIActorTaskSidePanelHost[] =
     "actor-task-side-panel.top-chrome";
+inline constexpr char kChromeUIActorTaskSidePanelURL[] =
+    "chrome://actor-task-side-panel.top-chrome/";
+inline constexpr char kChromeUIAgentsFlyoutHost[] = "agents-flyout.top-chrome";
 inline constexpr char kChromeUIAppServiceInternalsHost[] =
     "app-service-internals";
 inline constexpr char kChromeUIAutofillMlInternalsHost[] =
@@ -406,10 +411,6 @@ inline constexpr char kChromeUICommentsSidePanelHost[] =
     "comments-side-panel.top-chrome";
 inline constexpr char kChromeUICommentsSidePanelURL[] =
     "chrome://comments-side-panel.top-chrome/";
-inline constexpr char kChromeUIHistorySidePanelHost[] =
-    "history-side-panel.top-chrome";
-inline constexpr char kChromeUIHistorySidePanelURL[] =
-    "chrome://history-side-panel.top-chrome/";
 inline constexpr char kChromeUIHistoryClustersSidePanelHost[] =
     "history-clusters-side-panel.top-chrome";
 inline constexpr char kChromeUIHistoryClustersSidePanelURL[] =
@@ -585,7 +586,7 @@ inline constexpr char kPaymentsSubPage[] = "payments";
 inline constexpr char kIdentityDocsSubPage[] = "identityDocs";
 inline constexpr char kTravelSubPage[] = "travel";
 inline constexpr char kShoppingSubPage[] = "shopping";
-inline constexpr char kOffersAndLoyaltyCardsSubPage[] = "offersAndLoyaltyCards";
+inline constexpr char kOffersAndLoyaltyCardsSubPage[] = "dealsAndRewards";
 inline constexpr char kPeopleSubPage[] = "people";
 inline constexpr char kPerformanceSubPage[] = "performance";
 inline constexpr char kPrivacyGuideSubPage[] = "privacy/guide";
@@ -610,6 +611,53 @@ inline constexpr char kSiteDetailsSubpage[] = "content/siteDetails";
 // sync with the route registered in SettingsFragmentRegistry.java.
 inline constexpr char kAndroidSiteDetailsSubpage[] = "siteDetails";
 #endif  // BUILDFLAG(IS_ANDROID)
+inline constexpr char kSiteSettingsArSubPage[] = "content/ar";
+inline constexpr char kSiteSettingsAutomaticDownloadsSubPage[] =
+    "content/automaticDownloads";
+inline constexpr char kSiteSettingsBackgroundSyncSubPage[] =
+    "content/backgroundSync";
+inline constexpr char kSiteSettingsBluetoothDevicesSubPage[] =
+    "content/bluetoothDevices";
+inline constexpr char kSiteSettingsBluetoothScanningSubPage[] =
+    "content/bluetoothScanning";
+inline constexpr char kSiteSettingsCameraSubPage[] = "content/camera";
+inline constexpr char kSiteSettingsCapturedSurfaceControlSubPage[] =
+    "content/capturedSurfaceControl";
+inline constexpr char kSiteSettingsClipboardSubPage[] = "content/clipboard";
+inline constexpr char kSiteSettingsFileSystemWriteSubPage[] =
+    "content/filesystem";
+inline constexpr char kSiteSettingsHandTrackingSubPage[] =
+    "content/handTracking";
+inline constexpr char kSiteSettingsHidDevicesSubPage[] = "content/hidDevices";
+inline constexpr char kSiteSettingsIdleDetectionSubPage[] =
+    "content/idleDetection";
+inline constexpr char kSiteSettingsKeyboardLockSubPage[] =
+    "content/keyboardLock";
+inline constexpr char kSiteSettingsLocalFontsSubPage[] = "content/localFonts";
+inline constexpr char kSiteSettingsLocalNetworkSubPage[] =
+    "content/localNetwork";
+inline constexpr char kSiteSettingsLocationSubPage[] = "content/location";
+inline constexpr char kSiteSettingsLoopbackNetworkSubPage[] =
+    "content/loopbackNetwork";
+inline constexpr char kSiteSettingsMicrophoneSubPage[] = "content/microphone";
+inline constexpr char kSiteSettingsMidiDevicesSubPage[] = "content/midiDevices";
+inline constexpr char kSiteSettingsNotificationsSubPage[] =
+    "content/notifications";
+inline constexpr char kSiteSettingsPaymentHandlerSubPage[] =
+    "content/paymentHandler";
+inline constexpr char kSiteSettingsSensorsSubPage[] = "content/sensors";
+inline constexpr char kSiteSettingsSerialPortsSubPage[] = "content/serialPorts";
+inline constexpr char kSiteSettingsSmartCardReadersSubPage[] =
+    "content/smartCardReaders";
+inline constexpr char kSiteSettingsStorageAccessSubPage[] =
+    "content/storageAccess";
+inline constexpr char kSiteSettingsUsbDevicesSubPage[] = "content/usbDevices";
+inline constexpr char kSiteSettingsVrSubPage[] = "content/vr";
+inline constexpr char kSiteSettingsWebAppInstallationSubPage[] =
+    "content/webAppInstallations";
+inline constexpr char kSiteSettingsWebPrintingSubPage[] = "content/webPrinting";
+inline constexpr char kSiteSettingsWindowManagementSubPage[] =
+    "content/windowManagement";
 inline constexpr char kSuggestionsFromGeminiSubPage[] = "enhancedAutofill";
 inline constexpr char kSuggestionsSubPage[] = "ai/suggestions";
 inline constexpr char kSyncSetupSubPage[] = "syncSetup";

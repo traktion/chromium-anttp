@@ -21,6 +21,7 @@
 #include "base/i18n/number_formatting.h"
 #include "base/json/json_reader.h"
 #include "base/lazy_instance.h"
+#include "base/notreached.h"
 #include "base/time/time.h"
 #include "base/values.h"
 #include "build/build_config.h"
@@ -29,6 +30,7 @@
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/printing/background_printing_manager.h"
 #include "chrome/browser/printing/prefs_util.h"
+#include "chrome/browser/printing/print_attribution.h"
 #include "chrome/browser/printing/print_error_dialog.h"
 #include "chrome/browser/printing/print_job_manager.h"
 #include "chrome/browser/printing/print_preview_dialog_controller.h"
@@ -38,6 +40,7 @@
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_tabstrip.h"
 #include "chrome/browser/ui/chrome_pages.h"
+#include "chrome/browser/ui/pdf/edit_pdf_cuj_controller.h"
 #include "chrome/browser/ui/ui_features.h"
 #include "chrome/browser/ui/webui/print_preview/pdf_printer_handler.h"
 #include "chrome/browser/ui/webui/print_preview/policy_settings.h"
@@ -118,6 +121,24 @@ mojom::PrinterType GetPrinterTypeForUserAction(UserActionBuckets user_action) {
     default:
       NOTREACHED();
   }
+}
+
+bool IsPrintInitiatedUserAction(UserActionBuckets user_action) {
+  switch (user_action) {
+    case UserActionBuckets::kPrintToPrinter:
+    case UserActionBuckets::kPrintWithExtension:
+    case UserActionBuckets::kOpenInMacPreview:
+    case UserActionBuckets::kPrintToPdf:
+    case UserActionBuckets::kPrintToGoogleDriveCros:
+      return true;
+    case UserActionBuckets::kCancel:
+    case UserActionBuckets::kFallbackToAdvancedSettingsDialog:
+    case UserActionBuckets::kPreviewFailed:
+    case UserActionBuckets::kPreviewStarted:
+    case UserActionBuckets::kInitiatorClosed:
+      return false;
+  }
+  NOTREACHED();
 }
 
 // Dictionary Fields for Print Preview initial settings. Keep in sync with
@@ -626,13 +647,19 @@ void PrintPreviewHandler::HandleGetPreview(const base::ListValue& args) {
   if (display_header_footer_opt.value_or(false)) {
     settings.Set(kSettingHeaderFooterTitle, initiator->GetTitle());
 
-    GURL::Replacements url_sanitizer;
-    url_sanitizer.ClearUsername();
-    url_sanitizer.ClearPassword();
-    const GURL& initiator_url = initiator->GetLastCommittedURL();
-    settings.Set(kSettingHeaderFooterURL,
-                 url_formatter::FormatUrl(
-                     initiator_url.ReplaceComponents(url_sanitizer)));
+    // Use the attributed tab's URL when printing a non-tab `WebContents`
+    // associated with a tab; leave the URL empty if the attributed tab is gone.
+    std::u16string footer_url;
+    if (WebContents* attribution_contents =
+            GetPrintAttributionContents(*initiator)) {
+      GURL::Replacements url_sanitizer;
+      url_sanitizer.ClearUsername();
+      url_sanitizer.ClearPassword();
+      footer_url = url_formatter::FormatUrl(
+          attribution_contents->GetLastCommittedURL().ReplaceComponents(
+              url_sanitizer));
+    }
+    settings.Set(kSettingHeaderFooterURL, std::move(footer_url));
   }
 
   VLOG(1) << "Print preview request start";
@@ -869,6 +896,10 @@ void PrintPreviewHandler::HandleGetInitialSettings(
   CHECK(!callback_id.empty());
 
   AllowJavascript();
+  // Start CUJ tracking here rather than in the constructor:
+  // `PrintPreviewHandler`'s ctor does not have `web_ui()` yet, and
+  // `PrintPreviewUI`'s ctor runs before `PrintPreviewDialogController` maps
+  // the preview dialog to its initiator, so `GetInitiator()` is null there.
   print_preview_ui()->MaybeStartCujSession(GetInitiator());
 
   PrinterHandler* handler = GetPrinterHandler(mojom::PrinterType::kLocal);
@@ -1187,17 +1218,13 @@ void PrintPreviewHandler::OnPrintResult(const std::string& callback_id,
                                         UserActionBuckets user_action,
                                         const base::Value& error) {
   if (error.is_none()) {
-    switch (user_action) {
-      case UserActionBuckets::kPrintToPrinter:
-      case UserActionBuckets::kPrintWithExtension:
-      case UserActionBuckets::kOpenInMacPreview:
-      case UserActionBuckets::kPrintToPdf:
-      case UserActionBuckets::kPrintToGoogleDriveCros:
-        print_preview_ui()->RecordCujOutcome(
-            PrintPreviewUI::CujOutcome::kPrintInitiated);
-        break;
-      default:
-        break;
+    // Record `kPrintInitiated` here rather than in `HandleDoPrint()` because
+    // `HandleDoPrint()` runs before async enterprise DLP scanning and the
+    // Save-as-PDF file picker, both of which can reject or cancel printing.
+    if (IsPrintInitiatedUserAction(user_action)) {
+      pdf::EditPdfCujController::OnPrintSucceeded(GetInitiator());
+      print_preview_ui()->RecordCujOutcome(
+          PrintPreviewUI::CujOutcome::kPrintInitiated);
     }
     ResolveJavascriptCallback(base::Value(callback_id), error);
   } else {

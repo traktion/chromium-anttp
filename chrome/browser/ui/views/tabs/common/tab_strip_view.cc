@@ -10,9 +10,11 @@
 #include "base/check_deref.h"
 #include "base/check_op.h"
 #include "base/functional/bind.h"
+#include "base/location.h"
 #include "base/memory/raw_ptr.h"
 #include "base/metrics/histogram_macros.h"
 #include "base/scoped_multi_source_observation.h"
+#include "base/time/time.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -41,7 +43,6 @@
 #include "chrome/browser/ui/views/tabs/vertical/vertical_tab_strip_scroll_bar.h"
 #include "chrome/common/pref_names.h"
 #include "components/prefs/pref_service.h"
-#include "components/tabs/public/tab_collection_types.h"
 #include "components/tabs/public/tab_group.h"
 #include "content/public/browser/navigation_controller.h"
 #include "ui/accessibility/ax_enums.mojom.h"
@@ -61,6 +62,7 @@
 #include "ui/views/view_targeter.h"
 #include "ui/views/view_targeter_delegate.h"
 #include "ui/views/view_utils.h"
+#include "ui/views/widget/widget.h"
 
 // Excludes visible leading and seam overflow indicator overlaps from
 // scroll view hit-testing so events pass through to the overlapping view.
@@ -310,6 +312,11 @@ TabStripView::~TabStripView() {
 void TabStripView::Layout(PassKey) {
   LayoutSuperclass<views::View>(this);
   UpdateScrollViewLayers();
+  if (tab_scroll_button_container_) {
+    // ScrollView layout can update the scroll range or clamp the offset without
+    // firing scroll callbacks.
+    tab_scroll_button_container_->UpdateButtonStates();
+  }
 }
 
 views::View::Views TabStripView::GetChildrenInZOrder() {
@@ -335,6 +342,7 @@ void TabStripView::AddedToWidget() {
 }
 
 void TabStripView::RemovedFromWidget() {
+  scroll_hover_refresh_timer_.Stop();
   widget_observation_.Reset();
 }
 
@@ -344,10 +352,17 @@ void TabStripView::OnMouseEntered(const ui::MouseEvent& event) {
 }
 
 void TabStripView::OnMouseExited(const ui::MouseEvent& event) {
+  scroll_hover_refresh_timer_.Stop();
   if (TabHoverCardController* hover_card_controller =
           collection_node_->GetController()->GetHoverCardController()) {
     hover_card_controller->UpdateHoverCard(nullptr,
                                            HoverCardUpdateType::kHover);
+  }
+}
+
+void TabStripView::OnBoundsChanged(const gfx::Rect& previous_bounds) {
+  if (previous_bounds.size() != size()) {
+    collection_node_->GetController()->InvalidateHoverState();
   }
 }
 
@@ -388,6 +403,12 @@ void TabStripView::OnWidgetVisibilityChanged(views::Widget* widget,
     // Only scroll-in the active tab for the first window presentation.
     OnActiveTabChanged(collection_node_->GetController()->GetActiveTab());
   }
+}
+
+void TabStripView::OnWidgetBoundsChanged(views::Widget* widget,
+                                         const gfx::Rect& new_bounds) {
+  SynthesizeMouseMoveWithoutHoverCardUpdate(widget,
+                                            collection_node_->GetController());
 }
 
 void TabStripView::OnChildrenAdded(const tabs::TabCollectionNodes& handles) {
@@ -432,10 +453,7 @@ void TabStripView::OnChildMoved(TabCollectionNode* moved_node) {
   bool is_active_tab = false;
   if (active_tab) {
     if (moved_node->type() == TabCollectionNode::Type::TAB) {
-      const tabs::TabInterface* tab =
-          std::get<tabs::ConstDanglingUntriagedTabInterface>(
-              moved_node->GetNodeData());
-      is_active_tab = (tab == active_tab);
+      is_active_tab = (moved_node->GetTabInterface() == active_tab);
     } else if (moved_node->type() == TabCollectionNode::Type::SPLIT) {
       is_active_tab = moved_node->Contains(active_tab->GetHandle());
     }
@@ -449,10 +467,7 @@ void TabStripView::OnChildMoved(TabCollectionNode* moved_node) {
   if (is_active_tab || has_focus) {
     switch (moved_node->type()) {
       case TabCollectionNode::Type::TAB: {
-        const tabs::TabInterface* tab =
-            std::get<tabs::ConstDanglingUntriagedTabInterface>(
-                moved_node->GetNodeData());
-        OnActiveTabChanged(tab);
+        OnActiveTabChanged(moved_node->GetTabInterface());
         break;
       }
       case TabCollectionNode::Type::SPLIT:
@@ -498,6 +513,17 @@ void TabStripView::OnActiveTabChanged(const tabs::TabInterface* active_tab) {
         collection_node_->GetNodeForHandle(active_tab->GetHandle());
     CHECK(activated_node);
     ScrollToFitViews(activated_node->view(), nullptr);
+  }
+}
+
+void TabStripView::OnTabDragEnded() {
+  ScrollToFitTabs(collection_node_->GetController()->GetActiveTab(), nullptr);
+  if (views::View* primary_view = target_views_tracker_->primary_view()) {
+    if (pinned_tabs_container_view_->Contains(primary_view)) {
+      pinned_tabs_scroll_view_->InvalidateLayout();
+    } else if (unpinned_tabs_container_view_->Contains(primary_view)) {
+      unpinned_tabs_scroll_view_->InvalidateLayout();
+    }
   }
 }
 
@@ -1007,7 +1033,9 @@ void TabStripView::EnsureViewsVisibleInViewportPostLayout(
   } else {
     // Request a final scroll to ensure the tracked views are moved beyond the
     // overflow gradient if necessary.
-    scroll_view->ScrollByOffset(scroll_offset);
+    if (!scroll_offset.IsOrigin()) {
+      scroll_view->ScrollByOffset(scroll_offset);
+    }
     EnableOverflowVisuals(scroll_view);
   }
 }
@@ -1194,12 +1222,31 @@ void TabStripView::UpdateScrollViewLayers() {
 void TabStripView::OnContentsScrolled() {
   UpdateScrollViewLayers();
   HideHoverCardOnScroll();
+  ScheduleHoverStateRefreshAfterScroll();
+}
+
+void TabStripView::ScheduleHoverStateRefreshAfterScroll() {
+  if (!IsMouseHovered()) {
+    scroll_hover_refresh_timer_.Stop();
+    return;
+  }
+  constexpr base::TimeDelta kScrollHoverRefreshDelay = base::Milliseconds(100);
+  scroll_hover_refresh_timer_.Start(
+      FROM_HERE, kScrollHoverRefreshDelay,
+      base::BindOnce(&TabStripView::RefreshHoverStateAfterScroll,
+                     base::Unretained(this)));
+}
+
+void TabStripView::RefreshHoverStateAfterScroll() {
+  if (IsMouseHovered()) {
+    SynthesizeMouseMoveWithoutHoverCardUpdate(
+        GetWidget(), collection_node_->GetController());
+  }
 }
 
 void TabStripView::HideHoverCardOnScroll() {
   if (TabHoverCardController* hover_card_controller =
-          collection_node_->GetController()->GetHoverCardController();
-      hover_card_controller && hover_card_controller->IsHoverCardVisible()) {
+          collection_node_->GetController()->GetHoverCardController()) {
     hover_card_controller->UpdateHoverCard(nullptr,
                                            HoverCardUpdateType::kAnimating);
   }

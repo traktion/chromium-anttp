@@ -32,7 +32,6 @@ import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
 import org.robolectric.shadows.ShadowLooper;
 
-import org.chromium.base.Token;
 import org.chromium.base.supplier.ObservableSuppliers;
 import org.chromium.base.supplier.SettableNullableObservableSupplier;
 import org.chromium.base.test.BaseRobolectricTestRunner;
@@ -42,6 +41,7 @@ import org.chromium.chrome.browser.app.tabmodel.ModelTrackingOrchestrator.Collec
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.tab.MockTab;
+import org.chromium.chrome.browser.tab.ScopedStorageBatch;
 import org.chromium.chrome.browser.tab.StorageCollectionSynchronizer;
 import org.chromium.chrome.browser.tab.StorageLoadedData;
 import org.chromium.chrome.browser.tab.Tab;
@@ -87,6 +87,7 @@ public class ModelTrackingOrchestratorUnitTest {
     @Mock private StorageLoadedData mRegularData;
     @Mock private StorageLoadedData mStorageLoadedData;
     @Mock private TabStateStorageService mTabStateStorageService;
+    @Mock private ScopedStorageBatch mScopedStorageBatch;
 
     @Mock private CollectionKeyedFactory<StorageCollectionSynchronizer> mSynchronizerFactory;
     @Mock private StorageCollectionSynchronizer mRegularSynchronizer;
@@ -104,6 +105,7 @@ public class ModelTrackingOrchestratorUnitTest {
     @Before
     public void setUp() {
         TabStateStorageServiceFactory.setForTesting(mTabStateStorageService);
+        when(mTabStateStorageService.createBatch()).thenReturn(mScopedStorageBatch);
 
         when(mTabModelSelector.getModel(false)).thenReturn(mRegularTabModel);
         when(mTabModelSelector.getModel(true)).thenReturn(mIncognitoTabModel);
@@ -262,6 +264,42 @@ public class ModelTrackingOrchestratorUnitTest {
         ShadowLooper.runUiThreadTasks();
 
         // Shadow store catching up complete.
+        verify(mMigrationManager).onShadowStoreCaughtUp();
+    }
+
+    @Test
+    public void testFullSaveAndInitTracking_BatchesSnapshotAndDefersCaughtUp() {
+        ScopedStorageBatch outerBatch = mock(ScopedStorageBatch.class);
+        ScopedStorageBatch innerBatch = mock(ScopedStorageBatch.class);
+        when(mTabStateStorageService.createBatch()).thenReturn(outerBatch, innerBatch);
+
+        createOrchestrator(/* hasCipherFactory= */ true, /* isAuthoritative= */ false);
+        mOrchestrator.onAuthoritativeStateLoaded();
+        mOrchestrator.setLoadIncognitoTabsOnStart(false);
+
+        MockTab tab = createTab(1, mProfile, /* hasParentCollection= */ true);
+        TabStateAttributesRegistry.createAttributesForTab(
+                tab, TabStateStore.class, TabCreationState.FROZEN_ON_RESTORE);
+        when(mRegularTabModel.iterator())
+                .thenAnswer(inv -> Collections.singletonList((Tab) tab).iterator());
+
+        mOrchestrator.onRestoredForModel(/* incognito= */ false);
+
+        ArgumentCaptor<Runnable> callbackCaptor = ArgumentCaptor.forClass(Runnable.class);
+        InOrder inOrder =
+                inOrder(mTabStateStorageService, outerBatch, innerBatch, mRegularSynchronizer);
+        inOrder.verify(mTabStateStorageService, times(2)).createBatch();
+        inOrder.verify(mTabStateStorageService).saveTabData(eq(tab));
+        inOrder.verify(innerBatch).close();
+        inOrder.verify(mRegularSynchronizer)
+                .saveStructureSnapshot(eq(true), callbackCaptor.capture());
+        inOrder.verify(mRegularSynchronizer).flushPendingStructureSnapshot();
+        inOrder.verify(outerBatch).close();
+
+        verify(mMigrationManager, never()).onShadowStoreCaughtUp();
+
+        callbackCaptor.getValue().run();
+        ShadowLooper.runUiThreadTasks();
         verify(mMigrationManager).onShadowStoreCaughtUp();
     }
 
@@ -555,7 +593,7 @@ public class ModelTrackingOrchestratorUnitTest {
         verify(mRegularTabModel).addTabGroupObserver(mTabGroupObserverCaptor.capture());
         TabGroupObserver observer = mTabGroupObserverCaptor.getValue();
 
-        Token groupId = Token.createRandom();
+        TabGroupId groupId = TabGroupId.generateNew();
         observer.didChangeTabGroupColor(groupId, 0);
 
         verify(mRegularSynchronizer).saveStructureSnapshot(eq(false), any());
@@ -571,7 +609,7 @@ public class ModelTrackingOrchestratorUnitTest {
         verify(mRegularTabModel).addTabGroupObserver(mTabGroupObserverCaptor.capture());
         TabGroupObserver observer = mTabGroupObserverCaptor.getValue();
 
-        Token groupId = Token.createRandom();
+        TabGroupId groupId = TabGroupId.generateNew();
         observer.didChangeTabGroupCollapsed(groupId, true, false);
         observer.didChangeTabGroupTitle(groupId, "New Title");
 

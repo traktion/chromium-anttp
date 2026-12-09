@@ -10,6 +10,7 @@
 
 #import "base/functional/bind.h"
 #import "base/functional/callback_helpers.h"
+#import "base/memory/weak_ptr.h"
 #import "base/strings/sys_string_conversions.h"
 #import "base/test/metrics/histogram_tester.h"
 #import "base/test/scoped_feature_list.h"
@@ -27,9 +28,11 @@
 #import "components/sync/test/test_sync_service.h"
 #import "components/sync_preferences/testing_pref_service_syncable.h"
 #import "google_apis/gaia/core_account_id.h"
+#import "ios/chrome/browser/intelligence/actor/public/enterprise_policy_checker.h"
 #import "ios/chrome/browser/intelligence/bwg/metrics/gemini_metrics.h"
 #import "ios/chrome/browser/intelligence/bwg/model/gemini_service_factory.h"
 #import "ios/chrome/browser/intelligence/bwg/utils/gemini_constants.h"
+#import "ios/chrome/browser/intelligence/contextual_cueing/features.h"
 #import "ios/chrome/browser/intelligence/features/features.h"
 #import "ios/chrome/browser/optimization_guide/model/optimization_guide_service.h"
 #import "ios/chrome/browser/optimization_guide/model/optimization_guide_service_factory.h"
@@ -594,4 +597,69 @@ TEST_F(GeminiServiceImplTest,
   EXPECT_EQ(gemini_service_->GetModelQualityClientID(),
             optimization_guide::GetOrCreateGlicModelQualityClientId(
                 GetApplicationContext()->GetLocalState()));
+}
+
+// Tests that creating a `GeminiServiceImpl` records the state of the Gemini
+// suggestions preference when contextual cues are enabled.
+TEST_F(GeminiServiceImplTest, RecordsSuggestionsSettingWhenCuesEnabled) {
+  scoped_feature_list_.InitWithFeatures(
+      {kPageActionMenu, contextual_cueing::kGeminiContextualSuggestionsCues},
+      {});
+
+  base::HistogramTester enabled_histogram_tester;
+  GeminiServiceImpl enabled_service(
+      auth_service_, identity_manager_, pref_service_,
+      optimization_guide_service_,
+      policy::BrowserManagementServiceFactory::GetForProfile(profile_.get()),
+      policy::BrowserManagementServiceFactory::GetForPlatform(),
+      GetApplicationContext()->GetLocalState());
+  enabled_histogram_tester.ExpectUniqueSample(
+      kGeminiSuggestionsSettingEnabledHistogram, true, 1);
+  enabled_service.Shutdown();
+
+  pref_service_->SetBoolean(prefs::kIOSGeminiSuggestionsSetting, false);
+  base::HistogramTester disabled_histogram_tester;
+  GeminiServiceImpl disabled_service(
+      auth_service_, identity_manager_, pref_service_,
+      optimization_guide_service_,
+      policy::BrowserManagementServiceFactory::GetForProfile(profile_.get()),
+      policy::BrowserManagementServiceFactory::GetForPlatform(),
+      GetApplicationContext()->GetLocalState());
+  disabled_histogram_tester.ExpectUniqueSample(
+      kGeminiSuggestionsSettingEnabledHistogram, false, 1);
+  disabled_service.Shutdown();
+}
+
+// Tests that creating a `GeminiServiceImpl` does not record the state of the
+// Gemini suggestions preference when contextual cues are disabled.
+TEST_F(GeminiServiceImplTest, DoesNotRecordSuggestionsSettingWhenCuesDisabled) {
+  scoped_feature_list_.InitWithFeatures(
+      {kPageActionMenu}, {contextual_cueing::kGeminiContextualSuggestionsCues});
+
+  base::HistogramTester histogram_tester;
+  GeminiServiceImpl service(
+      auth_service_, identity_manager_, pref_service_,
+      optimization_guide_service_,
+      policy::BrowserManagementServiceFactory::GetForProfile(profile_.get()),
+      policy::BrowserManagementServiceFactory::GetForPlatform(),
+      GetApplicationContext()->GetLocalState());
+  histogram_tester.ExpectTotalCount(kGeminiSuggestionsSettingEnabledHistogram,
+                                    0);
+  service.Shutdown();
+}
+
+// Tests that `GetActuationPolicyChecker()` returns a live policy checker before
+// `Shutdown()` and resets it (invalidating weak pointers) on `Shutdown()`.
+TEST_F(GeminiServiceImplTest, ActuationPolicyCheckerResetsOnShutdown) {
+  actor::EnterprisePolicyChecker* policy_checker =
+      gemini_service_->GetActuationPolicyChecker();
+  ASSERT_NE(nullptr, policy_checker);
+  base::WeakPtr<actor::EnterprisePolicyChecker> weak_checker =
+      policy_checker->GetWeakPtr();
+  ASSERT_TRUE(weak_checker);
+
+  gemini_service_->Shutdown();
+
+  EXPECT_EQ(nullptr, gemini_service_->GetActuationPolicyChecker());
+  EXPECT_FALSE(weak_checker);
 }

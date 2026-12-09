@@ -423,10 +423,6 @@ bool ContentBrowserClient::ShouldUrlUseApplicationIsolationLevel(
   return false;
 }
 
-bool ContentBrowserClient::IsInitialWebUIURL(const GURL& url) {
-  return false;
-}
-
 bool ContentBrowserClient::IsTopChromeWebUIURL(const GURL& url) {
   return false;
 }
@@ -453,6 +449,11 @@ ContentBrowserClient::GetWebContentsFromWindowIfCaptureHandleAllowed(
 }
 
 size_t ContentBrowserClient::GetMaxRendererProcessCountOverride() {
+  return 0u;
+}
+
+size_t ContentBrowserClient::GetMaxRendererProcessCountPerShardOverride(
+    BrowserContext* browser_context) {
   return 0u;
 }
 

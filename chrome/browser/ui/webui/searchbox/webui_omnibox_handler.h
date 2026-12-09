@@ -64,12 +64,14 @@ class WebuiOmniboxHandler : public ContextualSearchboxHandler,
   // - When the WebUI Omnibox full popup is enabled:
   //   - If targeting the active tab (or if `tab_id` is nullopt), triggers
   //     autocomplete and syncs the active native view text/caret.
-  //   - If targeting a background tab (e.g., an in-flight IPC arriving after a
-  //     tab switch), updates that background tab's saved draft state via
-  //     `SetUserTextForTab` without running autocomplete or mutating the active
-  //     view.
-  // - When the full popup is disabled, requires `!tab_id.has_value()` and
-  //   forwards directly to `SearchboxHandler::QueryAutocomplete`.
+  //   - If targeting a background tab in the same profile and attached browser
+  //     window (e.g., an in-flight IPC arriving after a tab switch), updates
+  //     that background tab's saved draft state via `SetUserTextForTab` without
+  //     running autocomplete or mutating the active view. Other or detached
+  //     `tab_id` values are ignored.
+  // - When the full popup is disabled, ignores requests carrying an explicit
+  //   `tab_id` and otherwise forwards directly to
+  //   `SearchboxHandler::QueryAutocomplete`.
   void QueryAutocomplete(int32_t query_id,
                          std::optional<int32_t> tab_id,
                          const std::u16string& input,
@@ -129,13 +131,6 @@ class WebuiOmniboxHandler : public ContextualSearchboxHandler,
                           tabs::TabInterface* tab) override;
 
  private:
-  // When the omnibox is hosted in a tab, e.g. for debug, it must remain
-  // connected with the host window's OmniboxController. These methods
-  // support disconnect and reconnect as the window changes to avoid UAF.
-  void OnTabWillDetach(tabs::TabInterface* tab,
-                       tabs::TabInterface::DetachReason reason);
-  void OnTabDidInsert(tabs::TabInterface* tab);
-
   void UpdateAimButtonVisibility();
 
   // Delegate to observe WebContents.
@@ -171,8 +166,6 @@ class WebuiOmniboxHandler : public ContextualSearchboxHandler,
   PrefChangeRegistrar pref_change_registrar_;
   base::CallbackListSubscription aim_eligibility_subscription_;
   base::CallbackListSubscription ai_mode_config_subscription_;
-  base::CallbackListSubscription tab_will_detach_subscription_;
-  base::CallbackListSubscription tab_did_insert_subscription_;
 
   raw_ptr<MetricsReporter> metrics_reporter_;
 

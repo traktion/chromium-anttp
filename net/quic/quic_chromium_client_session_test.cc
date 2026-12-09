@@ -4,6 +4,10 @@
 
 #include "net/quic/quic_chromium_client_session.h"
 
+#include <optional>
+#include <string>
+#include <string_view>
+
 #include "base/base64.h"
 #include "base/files/file_path.h"
 #include "base/functional/bind.h"
@@ -60,6 +64,7 @@
 #include "net/quic/quic_session_key.h"
 #include "net/quic/quic_socket_config_step.h"
 #include "net/quic/quic_test_packet_maker.h"
+#include "net/quic/quic_zero_rtt_no_ticket_reason.h"
 #include "net/quic/test_quic_crypto_client_config_handle.h"
 #include "net/socket/datagram_client_socket.h"
 #include "net/socket/socket_test_util.h"
@@ -253,6 +258,40 @@ class QuicChromiumClientSessionTest
   }
 
  protected:
+  void SetSessionKeyHost(std::string_view host) {
+    session_key_ = QuicSessionKey(
+        std::string(host), kServerPort, PRIVACY_MODE_DISABLED,
+        ProxyChain::Direct(), SessionUsage::kDestination, SocketTag(),
+        NetworkAnonymizationKey(), SecureDnsPolicy::kAllow,
+        /*require_dns_https_alpn=*/false,
+        /*disable_cert_verification_network_fetches=*/false,
+        handles::kInvalidNetworkHandle);
+  }
+
+  // Configures a 0-RTT mock handshake with the given ticket creation time and
+  // early-data reason, returning the mock crypto stream after Initialize().
+  // Caller owns `quic_data`, which must outlive `session_`.
+  MockCryptoClientStream* InitializeZeroRttSession(
+      MockQuicData& quic_data,
+      quic::QuicWallTime ticket_creation_time,
+      ssl_early_data_reason_t early_data_reason) {
+    crypto_client_stream_factory_.set_handshake_mode(
+        MockCryptoClientStream::ZERO_RTT);
+    client_maker_.SetEncryptionLevel(quic::ENCRYPTION_ZERO_RTT);
+
+    quic_data.AddWrite(SYNCHRONOUS, client_maker_.MakeInitialSettingsPacket(1));
+    quic_data.AddRead(ASYNC, ERR_IO_PENDING);
+    quic_data.AddRead(ASYNC, ERR_CONNECTION_CLOSED);
+    quic_data.AddSocketDataToFactory(&socket_factory_);
+
+    Initialize();
+
+    auto* crypto_stream = crypto_client_stream_factory_.last_stream();
+    crypto_stream->SetTicketCreationTime(ticket_creation_time);
+    crypto_stream->SetEarlyDataReason(early_data_reason);
+    return crypto_stream;
+  }
+
   void Initialize() {
     InitializeInternal(&crypto_client_stream_factory_,
                        /*migrate_session_on_network_change_v2=*/false,
@@ -340,7 +379,8 @@ class QuicChromiumClientSessionTest
         kMaxMigrationsToNonDefaultNetworkOnPathDegrading, yield_after_packets,
         yield_after_duration,
         /*cert_verify_flags=*/0, config_,
-        std::make_unique<TestQuicCryptoClientConfigHandle>(&crypto_config_),
+        std::make_unique<TestQuicCryptoClientConfigHandle>(&crypto_config_,
+                                                           no_ticket_reason_),
         "CONNECTION_UNKNOWN", base::TimeTicks::Now(), base::TimeTicks::Now(),
         /*resolution_details=*/std::nullopt, tick_clock_,
         base::SingleThreadTaskRunner::GetCurrentDefault().get(),
@@ -457,6 +497,8 @@ class QuicChromiumClientSessionTest
   quic::test::QuicFlagSaver flags_;  // Save/restore all QUIC flag values.
   quic::QuicConfig config_;
   quic::QuicCryptoClientConfig crypto_config_;
+  // Handed to the session through its crypto config handle by Initialize().
+  std::optional<QuicZeroRttNoTicketReason> no_ticket_reason_;
   NetLogWithSource net_log_with_source_{
       NetLogWithSource::Make(NetLog::Get(), NetLogSourceType::NONE)};
   MockClientSocketFactory socket_factory_;
@@ -4249,32 +4291,19 @@ TEST_P(QuicChromiumClientSessionTest, ResumedTicketAgeAccepted) {
   // MockClock starts at 0. Advance it to 10000.
   clock_.AdvanceTime(quic::QuicTime::Delta::FromSeconds(10000));
 
-  crypto_client_stream_factory_.set_handshake_mode(
-      MockCryptoClientStream::ZERO_RTT);
-
-  // Since we are in ZERO_RTT, we MUST configure client_maker_ for ZERO_RTT.
-  client_maker_.SetEncryptionLevel(quic::ENCRYPTION_ZERO_RTT);
-
   MockQuicData quic_data(version_);
-  quic_data.AddWrite(SYNCHRONOUS, client_maker_.MakeInitialSettingsPacket(1));
-  quic_data.AddRead(ASYNC, ERR_IO_PENDING);
-  quic_data.AddRead(ASYNC, ERR_CONNECTION_CLOSED);
-  quic_data.AddSocketDataToFactory(&socket_factory_);
-
-  Initialize();
-
-  auto* crypto_stream = crypto_client_stream_factory_.last_stream();
-  crypto_stream->SetTicketCreationTime(
-      quic::QuicWallTime::FromUNIXSeconds(2800));  // 2 hours in the past
-  crypto_stream->SetEarlyDataReason(ssl_early_data_accepted);
+  auto* crypto_stream = InitializeZeroRttSession(
+      quic_data, quic::QuicWallTime::FromUNIXSeconds(2800),
+      ssl_early_data_accepted);
 
   base::HistogramTester histogram_tester;
-
   CompleteCryptoHandshake();
 
   // The handshake is not complete yet, so no histograms should be logged.
   histogram_tester.ExpectTotalCount(
       "Net.QuicSession.ResumeAttemptTicketAge.All", 0);
+  histogram_tester.ExpectTotalCount(
+      "Net.QuicSession.ResumeAttemptTicketAge.NonGoogle.All", 0);
 
   // Now, notify the session that 1-RTT keys are available (completing the
   // handshake).
@@ -4287,6 +4316,18 @@ TEST_P(QuicChromiumClientSessionTest, ResumedTicketAgeAccepted) {
       1);
   histogram_tester.ExpectTotalCount(
       "Net.QuicSession.ResumeAttemptTicketAge.Rejected", 0);
+  histogram_tester.ExpectUniqueTimeSample(
+      "Net.QuicSession.ResumeAttemptTicketAge.NonGoogle.All",
+      base::Seconds(7200), 1);
+  histogram_tester.ExpectUniqueTimeSample(
+      "Net.QuicSession.ResumeAttemptTicketAge.NonGoogle.Accepted",
+      base::Seconds(7200), 1);
+  histogram_tester.ExpectTotalCount(
+      "Net.QuicSession.ResumeAttemptTicketAge.NonGoogle.Rejected", 0);
+  histogram_tester.ExpectTotalCount(
+      "Net.QuicSession.ResumeAttemptTicketAge.Google.All", 0);
+  histogram_tester.ExpectTotalCount(
+      "Net.QuicSession.ResumeAttemptTicketAge.GoogleWithAlpnH3.All", 0);
 }
 
 TEST_P(QuicChromiumClientSessionTest, ResumedTicketAgeRejected) {
@@ -4316,7 +4357,6 @@ TEST_P(QuicChromiumClientSessionTest, ResumedTicketAgeRejected) {
 
   CompleteCryptoHandshake();
 
-  // Handshake is not complete yet.
   histogram_tester.ExpectTotalCount(
       "Net.QuicSession.ResumeAttemptTicketAge.All", 0);
 
@@ -4331,6 +4371,139 @@ TEST_P(QuicChromiumClientSessionTest, ResumedTicketAgeRejected) {
       1);
   histogram_tester.ExpectTotalCount(
       "Net.QuicSession.ResumeAttemptTicketAge.Accepted", 0);
+}
+
+// When the handshake offers no session ticket, the reason provided by the
+// crypto config is logged once the handshake completes.
+TEST_P(QuicChromiumClientSessionTest, NoTicketReasonLoggedWhenNoTicketOffered) {
+  no_ticket_reason_ = QuicZeroRttNoTicketReason::kColdStart;
+
+  // The mock crypto stream reports the early data reason set below regardless
+  // of the handshake mode. ZERO_RTT is used so that the handshake completes
+  // after CryptoConnect() returns, like a real handshake does.
+  crypto_client_stream_factory_.set_handshake_mode(
+      MockCryptoClientStream::ZERO_RTT);
+  client_maker_.SetEncryptionLevel(quic::ENCRYPTION_ZERO_RTT);
+
+  MockQuicData quic_data(version_);
+  quic_data.AddWrite(SYNCHRONOUS, client_maker_.MakeInitialSettingsPacket(1));
+  quic_data.AddRead(ASYNC, ERR_IO_PENDING);
+  quic_data.AddRead(ASYNC, ERR_CONNECTION_CLOSED);
+  quic_data.AddSocketDataToFactory(&socket_factory_);
+
+  Initialize();
+
+  auto* crypto_stream = crypto_client_stream_factory_.last_stream();
+  ASSERT_TRUE(crypto_stream);
+  crypto_stream->SetEarlyDataReason(ssl_early_data_no_session_offered);
+
+  base::HistogramTester histogram_tester;
+
+  CompleteCryptoHandshake();
+  histogram_tester.ExpectTotalCount("Net.QuicSession.ZeroRttNoTicketReason", 0);
+
+  crypto_stream->NotifySessionOneRttKeyAvailable();
+
+  histogram_tester.ExpectUniqueSample("Net.QuicSession.ZeroRttNoTicketReason",
+                                      QuicZeroRttNoTicketReason::kColdStart, 1);
+  histogram_tester.ExpectTotalCount(
+      "Net.QuicSession.ZeroRttNoTicketReason.Google", 0);
+}
+
+// When the handshake did not attempt 0-RTT for another reason than having no
+// session ticket to offer, no reason is logged even if the crypto config
+// provides one.
+TEST_P(QuicChromiumClientSessionTest,
+       NoTicketReasonNotLoggedForOtherEarlyDataReasons) {
+  no_ticket_reason_ = QuicZeroRttNoTicketReason::kColdStart;
+
+  crypto_client_stream_factory_.set_handshake_mode(
+      MockCryptoClientStream::ZERO_RTT);
+  client_maker_.SetEncryptionLevel(quic::ENCRYPTION_ZERO_RTT);
+
+  MockQuicData quic_data(version_);
+  quic_data.AddWrite(SYNCHRONOUS, client_maker_.MakeInitialSettingsPacket(1));
+  quic_data.AddRead(ASYNC, ERR_IO_PENDING);
+  quic_data.AddRead(ASYNC, ERR_CONNECTION_CLOSED);
+  quic_data.AddSocketDataToFactory(&socket_factory_);
+
+  Initialize();
+
+  auto* crypto_stream = crypto_client_stream_factory_.last_stream();
+  ASSERT_TRUE(crypto_stream);
+  crypto_stream->SetEarlyDataReason(ssl_early_data_unsupported_for_session);
+
+  base::HistogramTester histogram_tester;
+
+  CompleteCryptoHandshake();
+  crypto_stream->NotifySessionOneRttKeyAvailable();
+
+  histogram_tester.ExpectUniqueSample("Net.QuicSession.ZeroRttReason",
+                                      ssl_early_data_unsupported_for_session,
+                                      1);
+  histogram_tester.ExpectTotalCount("Net.QuicSession.ZeroRttNoTicketReason", 0);
+}
+
+// The reason is also logged separately for Google hosts.
+TEST_P(QuicChromiumClientSessionTest, NoTicketReasonLoggedForGoogleHost) {
+  no_ticket_reason_ = QuicZeroRttNoTicketReason::kOther;
+
+  crypto_client_stream_factory_.set_handshake_mode(
+      MockCryptoClientStream::ZERO_RTT);
+  client_maker_.SetEncryptionLevel(quic::ENCRYPTION_ZERO_RTT);
+
+  MockQuicData quic_data(version_);
+  quic_data.AddWrite(SYNCHRONOUS, client_maker_.MakeInitialSettingsPacket(1));
+  quic_data.AddRead(ASYNC, ERR_IO_PENDING);
+  quic_data.AddRead(ASYNC, ERR_CONNECTION_CLOSED);
+  quic_data.AddSocketDataToFactory(&socket_factory_);
+
+  Initialize();
+  QuicChromiumClientSessionPeer::SetHostname(session_.get(), "www.google.com");
+
+  auto* crypto_stream = crypto_client_stream_factory_.last_stream();
+  ASSERT_TRUE(crypto_stream);
+  crypto_stream->SetEarlyDataReason(ssl_early_data_no_session_offered);
+
+  base::HistogramTester histogram_tester;
+
+  CompleteCryptoHandshake();
+  crypto_stream->NotifySessionOneRttKeyAvailable();
+
+  histogram_tester.ExpectUniqueSample("Net.QuicSession.ZeroRttNoTicketReason",
+                                      QuicZeroRttNoTicketReason::kOther, 1);
+  histogram_tester.ExpectUniqueSample(
+      "Net.QuicSession.ZeroRttNoTicketReason.Google",
+      QuicZeroRttNoTicketReason::kOther, 1);
+}
+
+// When the crypto config cannot tell why there was no session ticket, nothing
+// is logged.
+TEST_P(QuicChromiumClientSessionTest, NoTicketReasonNotLoggedWhenUnknown) {
+  crypto_client_stream_factory_.set_handshake_mode(
+      MockCryptoClientStream::ZERO_RTT);
+  client_maker_.SetEncryptionLevel(quic::ENCRYPTION_ZERO_RTT);
+
+  MockQuicData quic_data(version_);
+  quic_data.AddWrite(SYNCHRONOUS, client_maker_.MakeInitialSettingsPacket(1));
+  quic_data.AddRead(ASYNC, ERR_IO_PENDING);
+  quic_data.AddRead(ASYNC, ERR_CONNECTION_CLOSED);
+  quic_data.AddSocketDataToFactory(&socket_factory_);
+
+  Initialize();
+
+  auto* crypto_stream = crypto_client_stream_factory_.last_stream();
+  ASSERT_TRUE(crypto_stream);
+  crypto_stream->SetEarlyDataReason(ssl_early_data_no_session_offered);
+
+  base::HistogramTester histogram_tester;
+
+  CompleteCryptoHandshake();
+  crypto_stream->NotifySessionOneRttKeyAvailable();
+
+  histogram_tester.ExpectUniqueSample("Net.QuicSession.ZeroRttReason",
+                                      ssl_early_data_no_session_offered, 1);
+  histogram_tester.ExpectTotalCount("Net.QuicSession.ZeroRttNoTicketReason", 0);
 }
 
 TEST_P(QuicChromiumClientSessionTest, ResumedTicketAgeNotAttempted) {
@@ -4376,6 +4549,129 @@ TEST_P(QuicChromiumClientSessionTest, ResumedTicketAgeNotAttempted) {
       "Net.QuicSession.ResumeAttemptTicketAge.Accepted", 0);
   histogram_tester.ExpectTotalCount(
       "Net.QuicSession.ResumeAttemptTicketAge.Rejected", 0);
+  histogram_tester.ExpectTotalCount(
+      "Net.QuicSession.ResumeAttemptTicketAge.NonGoogle.All", 0);
+  histogram_tester.ExpectTotalCount(
+      "Net.QuicSession.ResumeAttemptTicketAge.Google.All", 0);
+  histogram_tester.ExpectTotalCount(
+      "Net.QuicSession.ResumeAttemptTicketAge.GoogleWithAlpnH3.All", 0);
+}
+
+TEST_P(QuicChromiumClientSessionTest, ResumedTicketAgeGoogleHost) {
+  // "mail.google.com" matches IsGoogleHost() but not IsGoogleHostWithAlpnH3().
+  SetSessionKeyHost("mail.google.com");
+  clock_.AdvanceTime(quic::QuicTime::Delta::FromSeconds(10000));
+
+  MockQuicData quic_data(version_);
+  auto* crypto_stream = InitializeZeroRttSession(
+      quic_data, quic::QuicWallTime::FromUNIXSeconds(2800),
+      ssl_early_data_accepted);
+
+  base::HistogramTester histogram_tester;
+  CompleteCryptoHandshake();
+
+  // Ticket age histograms are only recorded once 1-RTT keys
+  // arrive.
+  histogram_tester.ExpectTotalCount(
+      "Net.QuicSession.ResumeAttemptTicketAge.Google.All", 0);
+
+  crypto_stream->NotifySessionOneRttKeyAvailable();
+
+  histogram_tester.ExpectUniqueTimeSample(
+      "Net.QuicSession.ResumeAttemptTicketAge.All", base::Seconds(7200), 1);
+  histogram_tester.ExpectUniqueTimeSample(
+      "Net.QuicSession.ResumeAttemptTicketAge.Accepted", base::Seconds(7200),
+      1);
+  histogram_tester.ExpectUniqueTimeSample(
+      "Net.QuicSession.ResumeAttemptTicketAge.Google.All", base::Seconds(7200),
+      1);
+  histogram_tester.ExpectUniqueTimeSample(
+      "Net.QuicSession.ResumeAttemptTicketAge.Google.Accepted",
+      base::Seconds(7200), 1);
+  histogram_tester.ExpectTotalCount(
+      "Net.QuicSession.ResumeAttemptTicketAge.Google.Rejected", 0);
+  histogram_tester.ExpectTotalCount(
+      "Net.QuicSession.ResumeAttemptTicketAge.GoogleWithAlpnH3.All", 0);
+  histogram_tester.ExpectTotalCount(
+      "Net.QuicSession.ResumeAttemptTicketAge.NonGoogle.All", 0);
+}
+
+TEST_P(QuicChromiumClientSessionTest, ResumedTicketAgeGoogleHostWithAlpnH3) {
+  // "www.google.com" matches both IsGoogleHost() and IsGoogleHostWithAlpnH3().
+  SetSessionKeyHost("www.google.com");
+  clock_.AdvanceTime(quic::QuicTime::Delta::FromSeconds(10000));
+
+  MockQuicData quic_data(version_);
+  auto* crypto_stream = InitializeZeroRttSession(
+      quic_data, quic::QuicWallTime::FromUNIXSeconds(6400),
+      ssl_early_data_peer_declined);
+
+  base::HistogramTester histogram_tester;
+  CompleteCryptoHandshake();
+
+  // Ticket age histograms are only recorded once 1-RTT keys
+  // arrive.
+  histogram_tester.ExpectTotalCount(
+      "Net.QuicSession.ResumeAttemptTicketAge.GoogleWithAlpnH3.All", 0);
+
+  crypto_stream->NotifySessionOneRttKeyAvailable();
+
+  histogram_tester.ExpectUniqueTimeSample(
+      "Net.QuicSession.ResumeAttemptTicketAge.All", base::Seconds(3600), 1);
+  histogram_tester.ExpectUniqueTimeSample(
+      "Net.QuicSession.ResumeAttemptTicketAge.Rejected", base::Seconds(3600),
+      1);
+  histogram_tester.ExpectUniqueTimeSample(
+      "Net.QuicSession.ResumeAttemptTicketAge.Google.All", base::Seconds(3600),
+      1);
+  histogram_tester.ExpectUniqueTimeSample(
+      "Net.QuicSession.ResumeAttemptTicketAge.Google.Rejected",
+      base::Seconds(3600), 1);
+  histogram_tester.ExpectUniqueTimeSample(
+      "Net.QuicSession.ResumeAttemptTicketAge.GoogleWithAlpnH3.All",
+      base::Seconds(3600), 1);
+  histogram_tester.ExpectUniqueTimeSample(
+      "Net.QuicSession.ResumeAttemptTicketAge.GoogleWithAlpnH3.Rejected",
+      base::Seconds(3600), 1);
+  histogram_tester.ExpectTotalCount(
+      "Net.QuicSession.ResumeAttemptTicketAge.Google.Accepted", 0);
+  histogram_tester.ExpectTotalCount(
+      "Net.QuicSession.ResumeAttemptTicketAge.GoogleWithAlpnH3.Accepted", 0);
+  histogram_tester.ExpectTotalCount(
+      "Net.QuicSession.ResumeAttemptTicketAge.NonGoogle.All", 0);
+}
+
+TEST_P(QuicChromiumClientSessionTest, ResumedTicketAgeTruncatesSubSecondAge) {
+  // Advance by 1.9s from ticket creation: with 50 exponential buckets over
+  // [1s, 14d], 1000ms and 1900ms fall in distinct buckets, so this verifies
+  // whole-second truncation is preserved.
+  const quic::QuicWallTime ticket_creation_time = clock_.WallNow();
+  clock_.AdvanceTime(quic::QuicTime::Delta::FromMilliseconds(1900));
+
+  MockQuicData quic_data(version_);
+  auto* crypto_stream = InitializeZeroRttSession(
+      quic_data, ticket_creation_time, ssl_early_data_accepted);
+
+  base::HistogramTester histogram_tester;
+  CompleteCryptoHandshake();
+
+  // No samples recorded before 1-RTT keys become available.
+  histogram_tester.ExpectTotalCount(
+      "Net.QuicSession.ResumeAttemptTicketAge.All", 0);
+
+  crypto_stream->NotifySessionOneRttKeyAvailable();
+
+  histogram_tester.ExpectUniqueTimeSample(
+      "Net.QuicSession.ResumeAttemptTicketAge.All", base::Seconds(1), 1);
+  histogram_tester.ExpectUniqueTimeSample(
+      "Net.QuicSession.ResumeAttemptTicketAge.NonGoogle.All", base::Seconds(1),
+      1);
+  histogram_tester.ExpectTimeBucketCount(
+      "Net.QuicSession.ResumeAttemptTicketAge.All", base::Milliseconds(1900),
+      0);
+  EXPECT_EQ(histogram_tester.GetTotalSum(
+                "Net.QuicSession.ResumeAttemptTicketAge.All"),
+            base::Seconds(1).InMilliseconds());
 }
 TEST_P(QuicChromiumClientSessionTest, ReadMultiplePackets) {
   base::test::ScopedFeatureList scoped_feature_list;

@@ -442,6 +442,7 @@ test("device_unittests") {
       sources += [
         "vr/openxr/fb/openxr_frame_rate_handler_fb_unittest.cc",
         "vr/openxr/openxr_hand_utils_unittest.cc",
+        "vr/openxr/openxr_util_unittest.cc",
         "vr/openxr/openxr_view_configuration_unittest.cc",
       ]
       deps += [ "//third_party/openxr:openxr_core_headers" ]
@@ -463,6 +464,7 @@ test("device_unittests") {
       "//device/vr:vr_util",
       "//device/vr/orientation",
       "//device/vr/public/mojom:isolated_xr_service",
+      "//services/device/public/cpp:device_features",
       "//services/device/public/cpp/generic_sensor",
       "//ui/display",
       "//ui/display:test_support",
@@ -525,6 +527,7 @@ if (is_android) {
     enable_android_resources = false
     sources = [
       "gamepad/android/junit/src/org/chromium/device/gamepad/GamepadDeviceTest.java",
+      "gamepad/android/junit/src/org/chromium/device/gamepad/GamepadListTest.java",
       "gamepad/android/junit/src/org/chromium/device/gamepad/GamepadMappingsTest.java",
       "vr/public/junit/src/org/chromium/device/vr/XrFeatureStatusTest.java",
     ]

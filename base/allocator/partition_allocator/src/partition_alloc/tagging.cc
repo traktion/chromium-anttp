@@ -6,7 +6,6 @@
 
 #include <stdint.h>
 
-#include "partition_alloc/aarch64_support.h"
 #include "partition_alloc/build_config.h"
 #include "partition_alloc/buildflags.h"
 #include "partition_alloc/partition_alloc_base/compiler_specific.h"
@@ -14,11 +13,7 @@
 #include "partition_alloc/partition_alloc_check.h"
 #include "partition_alloc/partition_alloc_config.h"
 
-#if PA_BUILDFLAG(HAS_MEMORY_TAGGING)
-#include <arm_acle.h>
-#include <asm/hwcap.h>
-#include <sys/auxv.h>
-#include <sys/ifunc.h>
+#if PA_BUILDFLAG(HAS_MEMORY_TAGGING) && !PA_BUILDFLAG(IS_APPLE)
 #include <sys/prctl.h>
 #define PR_SET_TAGGED_ADDR_CTRL 55
 #define PR_GET_TAGGED_ADDR_CTRL 56
@@ -41,7 +36,6 @@
 #define PR_MTE_TCF_MASK (3UL << PR_MTE_TCF_SHIFT)
 #define PR_MTE_TAG_SHIFT 3
 #define PR_MTE_TAG_MASK (0xffffUL << PR_MTE_TAG_SHIFT)
-#define HWCAP2_MTE (1 << 18)
 #endif
 #endif
 
@@ -55,16 +49,11 @@
 
 namespace partition_alloc {
 
-namespace {
-
-void ChangeMemoryTaggingModeForCurrentThreadNoOp(TagViolationReportingMode) {}
-
-#if PA_BUILDFLAG(HAS_MEMORY_TAGGING)
-using ChangeMemoryTaggingModeForCurrentThreadInternalFn =
-    void(TagViolationReportingMode);
-
-void ChangeMemoryTaggingModeForCurrentThreadForMte(
-    TagViolationReportingMode m) {
+void ChangeMemoryTaggingModeForCurrentThread(TagViolationReportingMode m) {
+#if PA_BUILDFLAG(HAS_MEMORY_TAGGING) && !PA_BUILDFLAG(IS_APPLE)
+  if (!internal::base::CPU::GetInstanceNoAllocation().has_mte()) {
+    return;
+  }
   const auto change_memory_tagging_mode = [](unsigned long prctl_mask) {
     const int status = prctl(PR_SET_TAGGED_ADDR_CTRL, prctl_mask, 0, 0, 0);
     PA_CHECK(status == 0);
@@ -81,29 +70,14 @@ void ChangeMemoryTaggingModeForCurrentThreadForMte(
   } else {
     change_memory_tagging_mode(PR_TAGGED_ADDR_ENABLE | PR_MTE_TCF_NONE);
   }
+#endif  // PA_BUILDFLAG(HAS_MEMORY_TAGGING) && !PA_BUILDFLAG(IS_APPLE)
 }
-
-extern "C" ChangeMemoryTaggingModeForCurrentThreadInternalFn*
-ResolveChangeMemoryTaggingModeForCurrentThread(uint64_t hwcap,
-                                               struct __ifunc_arg_t* hw) {
-  return internal::IsMteEnabled(hwcap, hw)
-             ? &ChangeMemoryTaggingModeForCurrentThreadForMte
-             : &ChangeMemoryTaggingModeForCurrentThreadNoOp;
-}
-#endif  // PA_BUILDFLAG(HAS_MEMORY_TAGGING)
-
-}  // namespace
-
-void ChangeMemoryTaggingModeForCurrentThread(TagViolationReportingMode m)
-#if PA_BUILDFLAG(HAS_MEMORY_TAGGING)
-    __attribute__((ifunc("ResolveChangeMemoryTaggingModeForCurrentThread")));
-#else
-{
-  ChangeMemoryTaggingModeForCurrentThreadNoOp(m);
-}
-#endif
 
 namespace internal {
+
+#if PA_BUILDFLAG(HAS_MEMORY_TAGGING)
+constinit std::atomic<bool> g_mte_enabled{false};
+#endif  // PA_BUILDFLAG(HAS_MEMORY_TAGGING)
 
 #if PA_BUILDFLAG(IS_ANDROID)
 bool ChangeMemoryTaggingModeForAllThreadsPerProcess(
@@ -145,17 +119,11 @@ bool ChangeMemoryTaggingModeForAllThreadsPerProcess(
 }
 #endif  // PA_BUILDFLAG(IS_ANDROID)
 
-namespace {
-
-TagViolationReportingMode GetMemoryTaggingModeForCurrentThreadNoMte() {
-  return TagViolationReportingMode::kUndefined;
-}
-
-#if PA_BUILDFLAG(HAS_MEMORY_TAGGING)
-using GetMemoryTaggingModeForCurrentThreadInternalFn =
-    TagViolationReportingMode();
-
-TagViolationReportingMode GetMemoryTaggingModeForCurrentThreadMte() {
+TagViolationReportingMode GetMemoryTaggingModeForCurrentThread() {
+#if PA_BUILDFLAG(HAS_MEMORY_TAGGING) && !PA_BUILDFLAG(IS_APPLE)
+  if (!base::CPU::GetInstanceNoAllocation().has_mte()) {
+    return TagViolationReportingMode::kUndefined;
+  }
   const int status = prctl(PR_GET_TAGGED_ADDR_CTRL, 0, 0, 0, 0);
   PA_CHECK(status >= 0);
   // Check for Asynchronous first because ASYNC on Android sets both
@@ -167,26 +135,17 @@ TagViolationReportingMode GetMemoryTaggingModeForCurrentThreadMte() {
     return TagViolationReportingMode::kSynchronous;
   }
   return TagViolationReportingMode::kDisabled;
-}
-
-extern "C" GetMemoryTaggingModeForCurrentThreadInternalFn*
-ResolveGetMemoryTaggingModeForCurrentThread(uint64_t hwcap,
-                                            struct __ifunc_arg_t* hw) {
-  return IsMteEnabled(hwcap, hw) ? &GetMemoryTaggingModeForCurrentThreadMte
-                                 : &GetMemoryTaggingModeForCurrentThreadNoMte;
-}
-#endif  // PA_BUILDFLAG(HAS_MEMORY_TAGGING)
-
-}  // namespace
-
-TagViolationReportingMode GetMemoryTaggingModeForCurrentThread()
-#if PA_BUILDFLAG(HAS_MEMORY_TAGGING)
-    __attribute__((ifunc("ResolveGetMemoryTaggingModeForCurrentThread")));
+#elif PA_BUILDFLAG(HAS_MEMORY_TAGGING) && PA_BUILDFLAG(IS_APPLE)
+  // Tag check faults are synchronous on Apple platforms. (With the
+  // `checked-allocations.soft-mode` entitlement, XNU reports them instead of
+  // terminating the process, but they are still detected synchronously.)
+  return base::CPU::GetInstanceNoAllocation().has_mte()
+             ? TagViolationReportingMode::kSynchronous
+             : TagViolationReportingMode::kDisabled;
 #else
-{
-  return GetMemoryTaggingModeForCurrentThreadNoMte();
-}
+  return TagViolationReportingMode::kUndefined;
 #endif
+}
 
 }  // namespace internal
 
@@ -194,145 +153,29 @@ namespace tagging {
 
 namespace internal {
 
+#if PA_BUILDFLAG(DCHECKS_ARE_ON)
 namespace {
-
-#if PA_BUILDFLAG(HAS_MEMORY_TAGGING)
-uint8_t ChooseRandomTagForMte(uint64_t mask) {
-  // Always exclude tag 0 (reserved for untagged memory), even if the calling
-  // thread has not configured `kPrctlTagAllowList` via `prctl` yet.
-  void* tagged = __arm_mte_create_random_tag(static_cast<void*>(nullptr),
-                                             mask | uint64_t{1});
-  return ExtractTag(tagged);
-}
-
-uint8_t ChooseRandomTagNoOp(uint64_t) {
-  return 0;
-}
-
-void* AssignTagToMemoryRangeForMte(uintptr_t addr, size_t sz, uint8_t tag) {
-  PA_CHECK(CheckTagRegionParameters(addr, sz));
-  PA_CHECK((tag & ~kMteTagValueMask) == 0);
-  const uintptr_t tagged_addr = static_cast<uintptr_t>(
-      MteTagSpec::Attach(addr, static_cast<uint8_t>(tag & kMteTagValueMask)));
-  for (size_t i = 0; i < sz; i += kMemTagGranuleSize) {
-    __arm_mte_set_tag(reinterpret_cast<void*>(tagged_addr + i));
-  }
-  return reinterpret_cast<void*>(tagged_addr);
-}
-
-void* AssignTagToMemoryRangeNoOp(uintptr_t addr, size_t sz, uint8_t tag) {
-  PA_DCHECK(CheckTagRegionParameters(addr, sz));
-  PA_DCHECK((tag & ~kMteTagValueMask) == 0);
-  return reinterpret_cast<void*>(addr);
-}
-
-void* AssignRandomTagToMemoryRangeForMte(uintptr_t addr,
-                                         size_t sz,
-                                         uint64_t mask) {
-  // Randomly tag a region (MTE-enabled systems only). The first 16-byte
-  // granule is randomly tagged (always excluding tag 0, reserved for untagged
-  // memory), and all granules in the region are assigned that initial tag via
-  // `__arm_mte_set_tag`.
-  PA_CHECK(CheckTagRegionParameters(addr, sz));
-  const uintptr_t tagged_addr =
-      reinterpret_cast<uintptr_t>(__arm_mte_create_random_tag(
-          reinterpret_cast<void*>(addr), mask | uint64_t{1}));
-  for (size_t i = 0; i < sz; i += kMemTagGranuleSize) {
-    __arm_mte_set_tag(reinterpret_cast<void*>(tagged_addr + i));
-  }
-  return reinterpret_cast<void*>(tagged_addr);
-}
-
-void* AssignRandomTagToMemoryRangeNoOp(uintptr_t addr, size_t sz, uint64_t) {
-  PA_DCHECK(CheckTagRegionParameters(addr, sz));
-  return reinterpret_cast<void*>(addr);
-}
-#endif  // PA_BUILDFLAG(HAS_MEMORY_TAGGING)
-
+constinit thread_local size_t g_tag_load_count_for_dcheck = 0;
 }  // namespace
 
-#if PA_BUILDFLAG(HAS_MEMORY_TAGGING)
-using ChooseRandomTagInternalFn = uint8_t(uint64_t mask);
-using AssignTagToMemoryRangeInternalFn = void*(uintptr_t addr,
-                                               size_t size,
-                                               uint8_t tag);
-using AssignRandomTagToMemoryRangeInternalFn = void*(uintptr_t addr,
-                                                     size_t size,
-                                                     uint64_t mask);
-
-extern "C" ChooseRandomTagInternalFn* ResolveChooseRandomTag(
-    uint64_t hwcap,
-    struct __ifunc_arg_t* hw) {
-  return ::partition_alloc::internal::IsMteEnabled(hwcap, hw)
-             ? &ChooseRandomTagForMte
-             : &ChooseRandomTagNoOp;
+void IncrementTagLoadCountForDcheck() {
+  ++g_tag_load_count_for_dcheck;
 }
-
-extern "C" AssignTagToMemoryRangeInternalFn* ResolveAssignTagToMemoryRange(
-    uint64_t hwcap,
-    struct __ifunc_arg_t* hw) {
-  return ::partition_alloc::internal::IsMteEnabled(hwcap, hw)
-             ? &AssignTagToMemoryRangeForMte
-             : &AssignTagToMemoryRangeNoOp;
-}
-
-extern "C" AssignRandomTagToMemoryRangeInternalFn*
-ResolveAssignRandomTagToMemoryRange(uint64_t hwcap, struct __ifunc_arg_t* hw) {
-  return ::partition_alloc::internal::IsMteEnabled(hwcap, hw)
-             ? &AssignRandomTagToMemoryRangeForMte
-             : &AssignRandomTagToMemoryRangeNoOp;
-}
-
-uint8_t ChooseRandomTagInternal(uint64_t mask)
-    __attribute__((ifunc("ResolveChooseRandomTag")));
-void* AssignTagToMemoryRangeInternal(uintptr_t addr, size_t size, uint8_t tag)
-    __attribute__((ifunc("ResolveAssignTagToMemoryRange")));
-void* AssignRandomTagToMemoryRangeInternal(uintptr_t addr,
-                                           size_t size,
-                                           uint64_t mask)
-    __attribute__((ifunc("ResolveAssignRandomTagToMemoryRange")));
-#endif  // PA_BUILDFLAG(HAS_MEMORY_TAGGING)
+#endif  // PA_BUILDFLAG(DCHECKS_ARE_ON)
 
 }  // namespace internal
+
+#if PA_BUILDFLAG(DCHECKS_ARE_ON)
+void ResetTagLoadCountForTesting() {
+  internal::g_tag_load_count_for_dcheck = 0;
+}
+
+size_t GetTagLoadCountForTesting() {
+  return internal::g_tag_load_count_for_dcheck;
+}
+#endif  // PA_BUILDFLAG(DCHECKS_ARE_ON)
 
 }  // namespace tagging
-
-namespace internal {
-
-namespace {
-
-#if PA_BUILDFLAG(HAS_MEMORY_TAGGING)
-void* RemaskVoidPtrForMTE(void* ptr) {
-  if (ptr) [[likely]] {
-    // Can't look up the tag for a null ptr (segfaults).
-    return __arm_mte_get_tag(ptr);
-  }
-  return nullptr;
-}
-
-void* RemaskVoidPtrNoOp(void* ptr) {
-  return ptr;
-}
-#endif  // PA_BUILDFLAG(HAS_MEMORY_TAGGING)
-
-}  // namespace
-
-#if PA_BUILDFLAG(HAS_MEMORY_TAGGING)
-using RemaskPtrInternalFn = void*(void* ptr);
-
-extern "C" RemaskPtrInternalFn* ResolveRemaskPointer(uint64_t hwcap,
-                                                     struct __ifunc_arg_t* hw) {
-  if (IsMteEnabled(hwcap, hw)) {
-    return RemaskVoidPtrForMTE;
-  }
-  return RemaskVoidPtrNoOp;
-}
-
-void* RemaskPointerInternal(void* ptr)
-    __attribute__((ifunc("ResolveRemaskPointer")));
-#endif  // PA_BUILDFLAG(HAS_MEMORY_TAGGING)
-
-}  // namespace internal
 
 #if PA_BUILDFLAG(HAS_MEMORY_TAGGING) && PA_BUILDFLAG(IS_ANDROID)
 bool PermissiveMte::enabled_ = false;
@@ -381,7 +224,7 @@ SuspendTagCheckingScope::SuspendTagCheckingScope() noexcept {
 
 SuspendTagCheckingScope::~SuspendTagCheckingScope() {
 #if PA_BUILDFLAG(HAS_MEMORY_TAGGING)
-  if (internal::base::CPU::GetInstanceNoAllocation().has_mte()) [[unlikely]] {
+  if (previous_tco_ != kUnsuspendedTco) [[unlikely]] {
     // Restore previous tco value.
     __asm__ __volatile__(
         R"(

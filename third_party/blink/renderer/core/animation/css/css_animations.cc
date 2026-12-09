@@ -3071,6 +3071,16 @@ void CSSAnimations::CalculateTransitionUpdateForProperty(
       CalculateTransitionUpdateForStandardProperty(
           state, transition_property, transition_index, writing_direction);
       break;
+    case CSSTransitionData::kTransitionLayoutSize: {
+      // TODO(crbug.com/584989408): Decide whether `layout(...)` should also
+      // suppress regular transitions on corresponding `min-*`/`max-*`
+      // properties.
+      const CSSProperty& physical_property =
+          CSSProperty::Get(transition_property.unresolved_property)
+              .ToPhysical(writing_direction);
+      state.update.UnstartTransition(PropertyHandle(physical_property));
+      break;
+    }
     default:
       break;
   }
@@ -3407,8 +3417,12 @@ const ComputedStyle& CSSAnimations::CalculateBeforeChangeStyle(
 
       for (const auto& interpolation : sample) {
         PropertyHandle handle = interpolation->GetProperty();
-        auto interpolation_map_entry = interpolations_map.insert(
-            handle, MakeGarbageCollected<ActiveInterpolations>());
+        auto interpolation_map_entry =
+            interpolations_map.insert(handle, nullptr);
+        if (interpolation_map_entry.is_new_entry) {
+          interpolation_map_entry.stored_value->value =
+              MakeGarbageCollected<ActiveInterpolations>();
+        }
         auto& active_interpolations =
             *interpolation_map_entry.stored_value->value;
         if (!interpolation->DependsOnUnderlyingValue())

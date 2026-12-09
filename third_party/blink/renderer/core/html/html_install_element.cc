@@ -158,7 +158,7 @@ void HTMLInstallElement::UpdateIcon(mojom::blink::PermissionName permission) {
 bool HTMLInstallElement::IsURLAttribute(const Attribute& attr) const {
   return attr.GetName() == html_names::kManifestidAttr ||
          attr.GetName() == html_names::kManifestAttr ||
-         HTMLElement::IsURLAttribute(attr);
+         HTMLCapabilityElementBase::IsURLAttribute(attr);
 }
 
 void HTMLInstallElement::DidChangeIsInCanvasSubtree(
@@ -270,7 +270,10 @@ HTMLInstallElement::GetCheckedManifestInstallOptions() {
   // Read the raw attribute, strip surrounding whitespace, and resolve the URL
   // if possible.
   KURL manifest_url = GetNonEmptyURLAttribute(html_names::kManifestAttr);
-  if (!manifest_url.IsValid()) {
+  // The dangling-markup state does not survive serialization over Mojo, so the
+  // browser process cannot detect it. Reject here, before the URL is sent, to
+  // keep injected markup from being captured in the manifest request URL.
+  if (!manifest_url.IsValid() || manifest_url.PotentiallyDanglingMarkup()) {
     return nullptr;
   }
 

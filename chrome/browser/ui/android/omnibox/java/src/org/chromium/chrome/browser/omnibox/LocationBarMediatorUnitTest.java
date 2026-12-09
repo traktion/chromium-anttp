@@ -174,6 +174,7 @@ import org.chromium.url.JUnitTestGURLs;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /** Unit tests for LocationBarMediator. */
 @RunWith(BaseRobolectricTestRunner.class)
@@ -370,7 +371,7 @@ public class LocationBarMediatorUnitTest {
         mOmniboxResourceProvider =
                 new OmniboxResourceProvider(mContext, BrandedColorScheme.APP_DEFAULT);
 
-        UserPrefs.setPrefServiceForTesting(mPrefService);
+        UserPrefs.setPrefServiceForTesting(mProfile, mPrefService);
         PrefChangeRegistrarJni.setInstanceForTesting(mPrefChangeRegistrarJni);
         lenient().doReturn(1L).when(mPrefChangeRegistrarJni).init(any(), any());
         lenient().doReturn(mProfile).when(mProfile).getOriginalProfile();
@@ -381,6 +382,10 @@ public class LocationBarMediatorUnitTest {
         ComposeboxQueryControllerBridge.setInstanceForTesting(mComposeboxBridge);
         ComposeboxQueryControllerBridgeJni.setInstanceForTesting(mComposeboxBridgeJni);
         lenient().doReturn(true).when(mComposeboxBridgeJni).isFuseboxEligibleForProfile(any());
+        lenient()
+                .doReturn(ObservableSuppliers.createMonotonic())
+                .when(mComposeboxBridge)
+                .getInputStateSupplier();
 
         mUrlBarData =
                 UrlBarData.create(
@@ -2877,16 +2882,20 @@ public class LocationBarMediatorUnitTest {
     public void testBeginOrResumeInput_updatesModeImmediately() {
         mMediator.onFinishNativeInitialization();
         mMediator.setProfile(mProfile);
+        AtomicInteger callbackMode = new AtomicInteger(FulfillmentMode.SRP);
+        mMediator.setOnFulfillmentModeChangedListener(callbackMode::set);
         FuseboxSessionState state = mSessionState;
 
         state.getAutocompleteInput().setRequestType(AutocompleteRequestType.IMAGE_GENERATION);
         mMediator.onUrlFocusChange(/* hasFocus= */ true);
-        verify(mLocationBarLayout).onSpecializedFuseboxModeActivated(true);
+        assertEquals(FulfillmentMode.AIM, callbackMode.get());
+        verify(mLocationBarLayout).onFulfillmentModeChanged(FulfillmentMode.AIM);
 
         mMediator.onUrlFocusChange(/* hasFocus= */ false);
         state.getAutocompleteInput().setRequestType(AutocompleteRequestType.SEARCH);
         mMediator.onUrlFocusChange(/* hasFocus= */ true);
-        verify(mLocationBarLayout).onSpecializedFuseboxModeActivated(false);
+        assertEquals(FulfillmentMode.SRP, callbackMode.get());
+        verify(mLocationBarLayout).onFulfillmentModeChanged(FulfillmentMode.SRP);
     }
 
     @Test

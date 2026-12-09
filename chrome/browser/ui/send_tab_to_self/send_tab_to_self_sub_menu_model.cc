@@ -4,7 +4,9 @@
 
 #include "chrome/browser/ui/send_tab_to_self/send_tab_to_self_sub_menu_model.h"
 
+#include <cstddef>
 #include <memory>
+#include <string>
 #include <string_view>
 #include <utility>
 
@@ -127,6 +129,7 @@ bool IsSubmenuEnabledForEntryPoint(ShareEntryPoint entry_point) {
     case ShareEntryPoint::kOmniboxMenu:
     case ShareEntryPoint::kShareSheet:
     case ShareEntryPoint::kShareSheetDirectShare:
+    case ShareEntryPoint::kGlic:
       return false;
   }
   NOTREACHED();
@@ -143,12 +146,10 @@ bool ShouldShowSubmenu(ShareEntryPoint entry_point,
       return true;
     case EntryPointDisplayReason::kOfferSignIn:
     case EntryPointDisplayReason::kOfferReauth:
-      return base::FeatureList::IsEnabled(kSendTabToSelfSubmenuSigninPromos);
     case EntryPointDisplayReason::kInformNoTargetDevice:
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
-      return base::FeatureList::IsEnabled(kSendTabToSelfSubmenuSigninPromos) &&
-             base::FeatureList::IsEnabled(
-                 switches::kCrossDeviceSigninFromDesktopFollowup);
+      return base::FeatureList::IsEnabled(
+          switches::kCrossDeviceSigninFromDesktopFollowup);
 #else
       return false;
 #endif
@@ -263,8 +264,7 @@ void SendTabToSelfSubMenuModel::BuildMenu() {
           IDC_CONTENT_CONTEXT_SEND_TAB_TO_SELF_SIGN_IN,
           sign_in_on_phone_string_id,
           ui::ImageModel::FromVectorIcon(
-              features::IsRoundedIconsEnabled() ? kMobileIcon
-                                                : kHardwareSmartphoneOldIcon,
+              GetDeviceIcon(syncer::DeviceInfo::FormFactor::kPhone),
               ui::kColorMenuIcon, ui::SimpleMenuModel::kDefaultIconSize));
       return;
     }
@@ -273,8 +273,14 @@ void SendTabToSelfSubMenuModel::BuildMenu() {
   }
 
   for (size_t i = 0; i < devices_.size(); ++i) {
-    AddItem(IDC_CONTENT_CONTEXT_SEND_TAB_TO_SELF_DEVICE1 + i,
-            GetDeviceItemLabel(devices_[i]));
+    const std::u16string label = GetDeviceItemLabel(devices_[i]);
+    AddItem(IDC_CONTENT_CONTEXT_SEND_TAB_TO_SELF_DEVICE1 + i, label);
+    // User-defined device names may contain '&', which should not be
+    // interpreted as a menu mnemonic accelerator or stripped when computing
+    // the accessible name in Views menus.
+    const size_t item_index = GetItemCount() - 1;
+    SetMayHaveMnemonicsAt(item_index, false);
+    SetAccessibleNameAt(item_index, label);
   }
 
   AddSeparator(ui::NORMAL_SEPARATOR);
@@ -312,53 +318,54 @@ void SendTabToSelfSubMenuModel::ExecuteCommand(int command_id,
     return;
   }
 
-  if (command_id >= IDC_CONTENT_CONTEXT_SEND_TAB_TO_SELF_DEVICE1 &&
-      command_id <= IDC_CONTENT_CONTEXT_SEND_TAB_TO_SELF_DEVICE_LAST) {
-    // The command IDs are allocated sequentially. Calculate the array
-    // index of the selected device by offsetting the command ID by the base ID.
-    size_t device_index =
-        command_id - IDC_CONTENT_CONTEXT_SEND_TAB_TO_SELF_DEVICE1;
+  if (command_id < IDC_CONTENT_CONTEXT_SEND_TAB_TO_SELF_DEVICE1 ||
+      command_id > IDC_CONTENT_CONTEXT_SEND_TAB_TO_SELF_DEVICE_LAST) {
+    return;
+  }
 
-    if (device_index >= devices_.size()) {
-      return;
+  // The command IDs are allocated sequentially. Calculate the array
+  // index of the selected device by offsetting the command ID by the base ID.
+  size_t device_index =
+      command_id - IDC_CONTENT_CONTEXT_SEND_TAB_TO_SELF_DEVICE1;
+
+  if (device_index >= devices_.size()) {
+    return;
+  }
+
+  UserEducationService::MaybeNotifyNewBadgeFeatureUsed(
+      primary_web_contents_->GetBrowserContext(),
+      send_tab_to_self::kSendTabToSelfEnhancedDesktopUIv2);
+
+  RecordEntryPointInvoked(entry_point_);
+
+  bool sent_any = false;
+  for (const base::WeakPtr<content::WebContents>& web_contents :
+       web_contents_list_) {
+    if (!web_contents) {
+      continue;
     }
+    SendTabToSelfPageHandler* handler =
+        SendTabToSelfPageHandler::GetOrCreateForWebContents(web_contents.get());
 
-    UserEducationService::MaybeNotifyNewBadgeFeatureUsed(
-        primary_web_contents_->GetBrowserContext(),
-        send_tab_to_self::kSendTabToSelfEnhancedDesktopUIv2);
+    auto callback =
+        (web_contents.get() == primary_web_contents_.get())
+            ? base::BindOnce(&OnSendTabToDeviceComplete, primary_web_contents_,
+                             devices_[device_index].device_name,
+                             devices_[device_index].form_factor)
+            : base::DoNothing();
 
-    RecordEntryPointInvoked(entry_point_);
+    handler->SendTabToDevice(
+        devices_[device_index].cache_guid,
+        ResolveTargetUrl(target_url_, web_contents.get()),
+        ResolveTargetTitle(target_title_, web_contents.get()),
+        std::move(callback), entry_point_);
+    sent_any = true;
+  }
 
-    bool sent_any = false;
-    for (const base::WeakPtr<content::WebContents>& web_contents :
-         web_contents_list_) {
-      if (!web_contents) {
-        continue;
-      }
-      SendTabToSelfPageHandler* handler =
-          SendTabToSelfPageHandler::GetOrCreateForWebContents(
-              web_contents.get());
-
-      auto callback = (web_contents.get() == primary_web_contents_.get())
-                          ? base::BindOnce(&OnSendTabToDeviceComplete,
-                                           primary_web_contents_,
-                                           devices_[device_index].device_name,
-                                           devices_[device_index].form_factor)
-                          : base::DoNothing();
-
-      handler->SendTabToDevice(
-          devices_[device_index].cache_guid,
-          ResolveTargetUrl(target_url_, web_contents.get()),
-          ResolveTargetTitle(target_title_, web_contents.get()),
-          std::move(callback), entry_point_);
-      sent_any = true;
-    }
-
-    // Hyperlink context menus share an arbitrary target URL rather than the
-    // current tab's URL.
-    if (sent_any && entry_point_ != ShareEntryPoint::kLinkMenu) {
-      NotifySendTabToSelfSent(primary_web_contents_.get());
-    }
+  // Hyperlink context menus share an arbitrary target URL rather than the
+  // current tab's URL.
+  if (sent_any && entry_point_ != ShareEntryPoint::kLinkMenu) {
+    NotifySendTabToSelfSent(primary_web_contents_.get());
   }
 }
 

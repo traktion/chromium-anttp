@@ -54,7 +54,6 @@ import org.chromium.chrome.test.transit.hub.RegularTabSwitcherStation;
 import org.chromium.chrome.test.transit.page.CctPageStation;
 import org.chromium.chrome.test.transit.page.CtaPageStation;
 import org.chromium.chrome.test.transit.tabmodel.TabCountChangedCondition;
-import org.chromium.chrome.test.util.ChromeTabUtils;
 import org.chromium.chrome.test.util.MenuUtils;
 import org.chromium.components.safe_browsing.SafeBrowsingApiBridge;
 import org.chromium.content_public.browser.LoadUrlParams;
@@ -108,10 +107,15 @@ public class TabSuspensionTest {
     private EmbeddedTestServer mTestServer;
     private String mStartingUrl;
     private String mDifferentUrl;
+    private final MockSafeBrowsingApiHandler mSafeBrowsingApiHandler =
+            new MockSafeBrowsingApiHandler();
 
     @Before
     public void setUp() throws InterruptedException {
-        SafeBrowsingApiBridge.setSafeBrowsingApiHandler(new MockSafeBrowsingApiHandler());
+        ThreadUtils.runOnUiThreadBlocking(
+                () ->
+                        SafeBrowsingApiBridge.setSafeBrowsingApiHandlerForTesting(
+                                mSafeBrowsingApiHandler));
         UsageStatsBridgeJni.setInstanceForTesting(mUsageStatsNativeMock);
         doReturn(123456L).when(mUsageStatsNativeMock).init(any(), any());
         // TokenTracker and EventTracker hold a promise, and Promises can only be used on a single
@@ -163,8 +167,7 @@ public class TabSuspensionTest {
         startLoadingUrl(mTab, mStartingUrl);
         waitForSuspendedTabToShow(mTab, STARTING_FQDN);
 
-        startLoadingUrl(mTab, mDifferentUrl);
-        ChromeTabUtils.waitForTabPageLoaded(mTab, mDifferentUrl);
+        mPage = mPage.loadWebPageProgrammatically(mDifferentUrl);
         assertSuspendedTabHidden(mTab);
     }
 
@@ -350,16 +353,15 @@ public class TabSuspensionTest {
     @MediumTest
     public void testTabAddedInBackground() throws ExecutionException {
         Tab bgTab =
-                ThreadUtils.runOnUiThreadBlocking(
-                        () -> {
-                            return mActivity
-                                    .getCurrentTabCreator()
-                                    .createNewTab(
-                                            new LoadUrlParams(mStartingUrl),
-                                            TabLaunchType.FROM_LONGPRESS_BACKGROUND,
-                                            mTab);
-                        });
-        ChromeTabUtils.waitForTabPageLoaded(bgTab, mStartingUrl);
+                mPage.runOnUiThreadTo(
+                                () ->
+                                        mActivity
+                                                .getCurrentTabCreator()
+                                                .createNewTab(
+                                                        new LoadUrlParams(mStartingUrl),
+                                                        TabLaunchType.FROM_LONGPRESS_BACKGROUND,
+                                                        mTab))
+                        .reach(mPage.backgroundTabLoaded(mStartingUrl));
 
         suspendDomain(STARTING_FQDN);
         assertSuspendedTabHidden(bgTab);
@@ -396,8 +398,10 @@ public class TabSuspensionTest {
         startLoadingUrl(mTab, mStartingUrl);
         waitForSuspendedTabToShow(mTab, STARTING_FQDN);
 
-        MockSafeBrowsingApiHandler.addMockResponse(
-                mDifferentUrl, MockSafeBrowsingApiHandler.SOCIAL_ENGINEERING_CODE);
+        ThreadUtils.runOnUiThreadBlocking(
+                () ->
+                        mSafeBrowsingApiHandler.addMockResponse(
+                                mDifferentUrl, MockSafeBrowsingApiHandler.SOCIAL_ENGINEERING_CODE));
         startLoadingUrl(mTab, mDifferentUrl);
 
         waitForSuspendedTabToHide(mTab);

@@ -8,12 +8,14 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/memory/weak_ptr.h"
 #include "base/path_service.h"
 #include "base/strings/strcat.h"
+#include "base/test/bind.h"
 #include "base/test/metrics/histogram_tester.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
@@ -38,6 +40,7 @@
 #include "chrome/browser/ui/hats/mock_hats_service.h"
 #include "chrome/browser/ui/qrcode_generator/qrcode_generator_bubble_controller.h"
 #include "chrome/browser/ui/send_tab_to_self/send_tab_to_self_sub_menu_model.h"
+#include "chrome/browser/ui/tabs/features.h"
 #include "chrome/browser/ui/tabs/split_tab_menu_model.h"
 #include "chrome/browser/ui/tabs/split_tab_metrics.h"
 #include "chrome/browser/ui/tabs/split_view_cuj_controller.h"
@@ -46,12 +49,16 @@
 #include "chrome/browser/ui/toolbar/app_menu_model.h"
 #include "chrome/browser/ui/ui_features.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
+#include "chrome/browser/ui/views/incognito_clear_browsing_data_dialog_coordinator.h"
 #include "chrome/browser/ui/views/location_bar/location_bar_view.h"
 #include "chrome/browser/ui/views/omnibox/omnibox_view_views.h"
 #include "chrome/browser/ui/views/qrcode_generator/qrcode_generator_bubble.h"
 #include "chrome/browser/ui/views/send_tab_to_self/send_tab_to_self_bubble_controller.h"
+#include "chrome/browser/ui/views/test/vertical_tabs_interactive_test_mixin.h"
 #include "chrome/browser/ui/views/toolbar/toolbar_view.h"
+#include "chrome/browser/ui/views/toolbar/webui_test_utils.h"
 #include "chrome/browser/ui/webui/test_support/webui_interactive_test_mixin.h"
+#include "chrome/common/chrome_features.h"
 #include "chrome/common/chrome_paths.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/common/webui_url_constants.h"
@@ -65,11 +72,13 @@
 #include "components/send_tab_to_self/stub_send_tab_to_self_sync_service.h"
 #include "components/sync_device_info/device_info.h"
 #include "components/sync_device_info/remote_device_info.h"
+#include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/download_manager.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/download_test_observer.h"
 #include "printing/buildflags/buildflags.h"
 #include "testing/gmock/include/gmock/gmock.h"
+#include "ui/actions/actions.h"
 
 #if BUILDFLAG(ENABLE_PRINT_PREVIEW)
 #include "chrome/browser/browser_process.h"
@@ -402,7 +411,8 @@ class RealCriticalUserJourneyServiceInteractiveTest
     feature_list_.InitWithFeatures(
         {kCriticalUserJourneyService, kViewDownloadedFileJourney,
          kViewDownloadedFileFromAppMenuJourney, kClearBrowsingHistoryJourney,
-         kPrintPreviewJourney, kShareUrlJourney, kSplitViewJourney},
+         kCustomizeChromeJourney, kPrintPreviewJourney, kShareUrlJourney,
+         kSplitViewJourney},
         {});
   }
   ~RealCriticalUserJourneyServiceInteractiveTest() override = default;
@@ -488,6 +498,8 @@ IN_PROC_BROWSER_TEST_F(RealCriticalUserJourneyServiceInteractiveTest,
       result, CriticalUserJourneySession::JourneyResult::kCompleted, 1);
 }
 
+#endif  // !BUILDFLAG(IS_CHROMEOS)
+
 IN_PROC_BROWSER_TEST_F(RealCriticalUserJourneyServiceInteractiveTest,
                        ViewDownloadedFileFromAppMenuCompletion) {
   base::HistogramTester histograms;
@@ -500,48 +512,38 @@ IN_PROC_BROWSER_TEST_F(RealCriticalUserJourneyServiceInteractiveTest,
        ".Result"});
 
   RunTestSequence(
-      // Step 1: Trigger a real download and wait for it to complete.
-      DownloadTestFile(),
-
-      // Step 2: Open App Menu
       PressButton(kToolbarAppMenuButtonElementId),
-
-      // Step 3: Click Downloads Menu Item
       SelectMenuItem(AppMenuModel::kDownloadsMenuItem),
-
-      // Step 4: Trigger the custom event for opening the downloaded file.
-      Do([this]() {
+      // Close menu first to verify hiding the trigger item does not abort.
+      WaitForHide(AppMenuModel::kDownloadsMenuItem), Do([this]() {
         auto* browser_view = BrowserView::GetBrowserViewForBrowser(browser());
         auto* element =
             ui::ElementTracker::GetElementTracker()->GetUniqueElement(
-                kToolbarAppMenuButtonElementId,
-                browser_view->GetElementContext());
-        if (element) {
-          ui::ElementTracker::GetFrameworkDelegate()->NotifyCustomEvent(
-              element, kDownloadedFileOpenedCustomEventId);
-        }
-      }),
-      // Ensure the menu closes before tearing down the test fixture. This is an
-      // asynchronous process on MacOS.
-      WaitForHide(AppMenuModel::kDownloadsMenuItem));
+                kBrowserViewElementId, browser_view->GetElementContext());
+        ASSERT_TRUE(element);
+        ui::ElementTracker::GetFrameworkDelegate()->NotifyCustomEvent(
+            element, kDownloadedFileOpenedCustomEventId);
+      }));
 
-  // Verification
   EXPECT_TRUE(base::test::RunUntil([&]() {
     return histograms.GetBucketCount(
                result, CriticalUserJourneySession::JourneyResult::kCompleted) >
            0;
   }));
 
-  histograms.ExpectBucketCount(step_reached, 1, 1);  // Download Ended
-  histograms.ExpectBucketCount(step_reached, 2, 1);  // App Menu Clicked
-  histograms.ExpectBucketCount(step_reached, 3,
-                               1);  // Downloads Menu Item Clicked
-  histograms.ExpectBucketCount(step_reached, 4, 1);  // Downloaded File Opened
+  EXPECT_THAT(histograms.GetAllSamples(step_reached),
+              testing::ElementsAre(
+                  base::Bucket(static_cast<int>(
+                                   ViewDownloadedFileFromAppMenuJourneySteps::
+                                       kDownloadsMenuItemClicked),
+                               1),
+                  base::Bucket(static_cast<int>(
+                                   ViewDownloadedFileFromAppMenuJourneySteps::
+                                       kDownloadedFileClicked),
+                               1)));
   histograms.ExpectUniqueSample(
       result, CriticalUserJourneySession::JourneyResult::kCompleted, 1);
 }
-
-#endif  // !BUILDFLAG(IS_CHROMEOS)
 
 IN_PROC_BROWSER_TEST_F(RealCriticalUserJourneyServiceInteractiveTest,
                        ClearBrowsingHistoryViaAppMenu) {
@@ -581,7 +583,7 @@ IN_PROC_BROWSER_TEST_F(RealCriticalUserJourneyServiceInteractiveTest,
            0;
   }));
 
-  histograms.ExpectBucketCount(step_reached, 2, 1);  // App Menu Clicked
+  histograms.ExpectBucketCount(step_reached, 2, 0);
   histograms.ExpectBucketCount(step_reached, 3,
                                1);  // Clear browsing dialog shown
   histograms.ExpectBucketCount(step_reached, 4,
@@ -632,7 +634,7 @@ IN_PROC_BROWSER_TEST_F(RealCriticalUserJourneyServiceInteractiveTest,
            0;
   }));
 
-  histograms.ExpectBucketCount(step_reached, 1, 1);  // App Menu Clicked
+  histograms.ExpectBucketCount(step_reached, 1, 0);
   histograms.ExpectBucketCount(step_reached, 3,
                                1);  // Clear browsing dialog shown
   histograms.ExpectBucketCount(step_reached, 4,
@@ -658,12 +660,28 @@ IN_PROC_BROWSER_TEST_F(RealCriticalUserJourneyServiceInteractiveTest,
 
   // Toolbar Split View opens an NTP 2nd pane; exiting without populating it
   // routes to the exit branch (`JourneyResult::kAbandoned`).
-  RunTestSequence(WaitForShow(kToolbarSplitTabsToolbarButtonElementId),
-                  PressButton(kToolbarSplitTabsToolbarButtonElementId),
-                  PressButton(kToolbarSplitTabsToolbarButtonElementId),
-                  WaitForShow(SplitTabMenuModel::kExitSplitMenuItem),
-                  SelectMenuItem(SplitTabMenuModel::kExitSplitMenuItem),
-                  WaitForHide(SplitTabMenuModel::kExitSplitMenuItem));
+  RunTestSequence(
+      WaitForShow(kToolbarSplitTabsToolbarButtonElementId),
+      PressButton(kToolbarSplitTabsToolbarButtonElementId),
+      PollUntil(
+          [this]() {
+            tabs::TabInterface* const tab =
+                browser()->GetTabStripModel()->GetActiveTab();
+            return tab && tab->IsSplit();
+          },
+          "Wait for the active tab to be split."),
+      // The WebUI split tabs button opens its menu only once it has received
+      // the split state; pressing it earlier requests another split instead.
+      Check(
+          [this]() {
+            return !GetWebUIToolbarWebView(browser()) ||
+                   FlushWebUIToolbarPipes(browser());
+          },
+          "Flush the WebUI toolbar state."),
+      PressButton(kToolbarSplitTabsToolbarButtonElementId),
+      WaitForShow(SplitTabMenuModel::kExitSplitMenuItem),
+      SelectMenuItem(SplitTabMenuModel::kExitSplitMenuItem),
+      WaitForHide(SplitTabMenuModel::kExitSplitMenuItem));
 
   EXPECT_TRUE(base::test::RunUntil([&]() {
     return histograms.GetBucketCount(
@@ -794,7 +812,24 @@ IN_PROC_BROWSER_TEST_F(RealCriticalUserJourneyServiceInteractiveTest,
       result, CriticalUserJourneySession::JourneyResult::kCompleted, 2);
 }
 
-IN_PROC_BROWSER_TEST_F(RealCriticalUserJourneyServiceInteractiveTest,
+// TODO(crbug.com/592592997): Support WebUILocationBar in omnibox copy CUJ tests
+// and merge back into `RealCriticalUserJourneyServiceInteractiveTest`. The test
+// dereferences `GetLocationBarView()->omnibox_view()`, and `WebUILocationBar`
+// does not emit `kOmniboxUrlCopiedEventId` yet (`kWebUIToolbar` also enables
+// `IsWebUILocationBarEnabled()`).
+class ShareUrlOmniboxCopyInteractiveTest
+    : public RealCriticalUserJourneyServiceInteractiveTest {
+ public:
+  ShareUrlOmniboxCopyInteractiveTest() {
+    disabled_features_.InitWithFeatures(
+        {}, {features::kWebUILocationBar, features::kWebUIToolbar});
+  }
+
+ private:
+  base::test::ScopedFeatureList disabled_features_;
+};
+
+IN_PROC_BROWSER_TEST_F(ShareUrlOmniboxCopyInteractiveTest,
                        ShareUrlViaOmniboxCopyExcludesSearchQueries) {
   const GURL url = embedded_test_server()->GetURL("/title1.html");
   ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), url));
@@ -1093,5 +1128,275 @@ IN_PROC_BROWSER_TEST_F(RealCriticalUserJourneyServiceInteractiveTest,
   EXPECT_TRUE(base::test::RunUntil([&]() { return !weak_preview; }));
 }
 #endif  // BUILDFLAG(ENABLE_PRINT_PREVIEW)
+
+IN_PROC_BROWSER_TEST_F(RealCriticalUserJourneyServiceInteractiveTest,
+                       CustomizeChromeJourneyCompletesOnNonThemeCustomization) {
+  DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kCustomizeChromeWebContentsId);
+  const DeepQuery kShowShortcutsToggle = {
+      "customize-chrome-app", "customize-chrome-shortcuts", "#showToggle"};
+
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(),
+                                           GURL(chrome::kChromeUINewTabURL)));
+
+  base::HistogramTester histograms;
+  const std::string step_reached = base::StrCat(
+      {GetMetricJourneyPrefix(kCustomizeChromeJourney), ".StepReached"});
+  const std::string result = base::StrCat(
+      {GetMetricJourneyPrefix(kCustomizeChromeJourney), ".Result"});
+
+  RunTestSequence(
+      Do([this]() {
+        chrome::ExecuteCommand(browser(), IDC_SHOW_CUSTOMIZE_CHROME_SIDE_PANEL);
+      }),
+      WaitForShow(kCustomizeChromeSidePanelWebViewElementId),
+      InstrumentNonTabWebView(kCustomizeChromeWebContentsId,
+                              kCustomizeChromeSidePanelWebViewElementId),
+      WaitForElementToRender(kCustomizeChromeWebContentsId,
+                             kShowShortcutsToggle),
+      ExecuteJsAt(kCustomizeChromeWebContentsId, kShowShortcutsToggle,
+                  "el => el.click()"),
+      WaitForEvent(kBrowserViewElementId,
+                   kCustomizeChromeCustomizationAppliedEventId),
+      PressButton(kSidePanelCloseButtonElementId),
+      WaitForHide(kCustomizeChromeSidePanelWebViewElementId));
+
+  EXPECT_TRUE(base::test::RunUntil([&]() {
+    return histograms.GetBucketCount(
+               result, CriticalUserJourneySession::JourneyResult::kCompleted) ==
+           1;
+  }));
+
+  histograms.ExpectBucketCount(
+      step_reached,
+      static_cast<int>(CustomizeChromeJourneySteps::kSidePanelShown), 1);
+  histograms.ExpectBucketCount(
+      step_reached,
+      static_cast<int>(CustomizeChromeJourneySteps::kCustomizationApplied), 1);
+  histograms.ExpectUniqueSample(
+      result, CriticalUserJourneySession::JourneyResult::kCompleted, 1);
+  histograms.ExpectTotalCount(
+      base::StrCat({GetMetricJourneyPrefix(kCustomizeChromeJourney),
+                    ".Step1ToStep4Duration"}),
+      1);
+  histograms.ExpectTotalCount(
+      base::StrCat({GetMetricJourneyPrefix(kCustomizeChromeJourney),
+                    ".OverallDuration"}),
+      1);
+}
+
+class FocusModeCriticalUserJourneyInteractiveTest
+    : public VerticalTabsInteractiveTestMixin<InteractiveBrowserTest> {
+ public:
+  const std::vector<base::test::FeatureRefAndParams> GetEnabledFeatures()
+      override {
+    auto enabled = VerticalTabsInteractiveTestMixin<
+        InteractiveBrowserTest>::GetEnabledFeatures();
+    enabled.push_back({tabs::kTabStripUnification, {}});
+    enabled.push_back({features::kTabGroupsFocusing, {}});
+    enabled.push_back({features::kNonGroupFocus, {}});
+    enabled.push_back({kCriticalUserJourneyService, {}});
+    // Use a 0s completion dwell threshold so clicking the unfocus button
+    // deterministically completes the journey regardless of bot speed.
+    enabled.push_back(
+        {kFocusModeJourney, {{kFocusModeMinCompletionDwell.name, "0s"}}});
+    return enabled;
+  }
+
+  void VerifyCompletedViaUnfocusButton(
+      const base::HistogramTester& histograms,
+      FocusModeJourneySteps expected_entry_step) {
+    constexpr char kResult[] = "CriticalUserJourney.FocusModeJourney.Result";
+    constexpr char kStepReached[] =
+        "CriticalUserJourney.FocusModeJourney.StepReached";
+    ASSERT_TRUE(base::test::RunUntil([&]() {
+      return histograms.GetBucketCount(
+                 kResult,
+                 CriticalUserJourneySession::JourneyResult::kCompleted) == 1;
+    }));
+    histograms.ExpectUniqueSample(
+        kResult, CriticalUserJourneySession::JourneyResult::kCompleted, 1);
+    histograms.ExpectBucketCount(kStepReached,
+                                 static_cast<int>(expected_entry_step), 1);
+    histograms.ExpectBucketCount(
+        kStepReached, static_cast<int>(FocusModeJourneySteps::kCompleted), 1);
+  }
+};
+
+IN_PROC_BROWSER_TEST_F(FocusModeCriticalUserJourneyInteractiveTest,
+                       GroupFocusViaEditorBubbleAndUnfocusButton) {
+  base::HistogramTester histograms;
+  RunTestSequence(
+      ActivateSurface(kBrowserViewElementId),
+      WaitForShow(kNewTabButtonElementId), PressButton(kNewTabButtonElementId),
+      Do([this]() { browser()->GetTabStripModel()->AddToNewGroup({0, 1}); }),
+      WaitForShow(kTabGroupHeaderElementId),
+      FocusElement(kTabGroupHeaderElementId),
+      WaitForShow(kTabGroupEditorBubbleButtonElementId),
+      PressButton(kTabGroupEditorBubbleButtonElementId),
+      InAnyContext(Steps(WaitForShow(kTabGroupEditorBubbleFocusGroupButtonId),
+                         PressButton(kTabGroupEditorBubbleFocusGroupButtonId),
+                         WaitForHide(kTabGroupEditorBubbleFocusGroupButtonId))),
+      WaitForShow(kUnfocusTabGroupButtonElementId),
+      PressButton(kUnfocusTabGroupButtonElementId),
+      WaitForHide(kUnfocusTabGroupButtonElementId));
+  VerifyCompletedViaUnfocusButton(
+      histograms, FocusModeJourneySteps::kEnteredGroupViaEditorBubble);
+}
+
+IN_PROC_BROWSER_TEST_F(FocusModeCriticalUserJourneyInteractiveTest,
+                       NonGroupFocusViaTabContextMenuAndUnfocusButton) {
+  base::HistogramTester histograms;
+  RunTestSequence(ActivateSurface(kBrowserViewElementId),
+                  WaitForShow(kNewTabButtonElementId),
+                  PressButton(kNewTabButtonElementId), Do([this]() {
+                    browser()->GetTabStripModel()->ExecuteContextMenuCommand(
+                        0, TabStripModel::CommandToggleFocusGroup);
+                  }),
+                  WaitForShow(kUnfocusTabGroupButtonElementId),
+                  PressButton(kUnfocusTabGroupButtonElementId),
+                  WaitForHide(kUnfocusTabGroupButtonElementId));
+  VerifyCompletedViaUnfocusButton(histograms,
+                                  FocusModeJourneySteps::kEnteredSingleTab);
+}
+
+IN_PROC_BROWSER_TEST_F(RealCriticalUserJourneyServiceInteractiveTest,
+                       AppMenuAloneDoesNotStartClearBrowsingHistoryJourney) {
+  base::HistogramTester histograms;
+
+  const std::string step_reached = base::StrCat(
+      {GetMetricJourneyPrefix(kClearBrowsingHistoryJourney), ".StepReached"});
+  const std::string result = base::StrCat(
+      {GetMetricJourneyPrefix(kClearBrowsingHistoryJourney), ".Result"});
+
+  RunTestSequence(PressButton(kToolbarAppMenuButtonElementId),
+                  WaitForShow(AppMenuModel::kClearBrowsingDataMenuItem),
+                  SendKeyPress(kBrowserViewElementId, ui::VKEY_ESCAPE),
+                  WaitForHide(AppMenuModel::kClearBrowsingDataMenuItem));
+
+  histograms.ExpectTotalCount(step_reached, 0);
+  histograms.ExpectTotalCount(result, 0);
+}
+
+IN_PROC_BROWSER_TEST_F(RealCriticalUserJourneyServiceInteractiveTest,
+                       ClearBrowsingHistoryViaSettingsPrivacyPage) {
+  base::HistogramTester histograms;
+
+  const std::string step_reached = base::StrCat(
+      {GetMetricJourneyPrefix(kClearBrowsingHistoryJourney), ".StepReached"});
+  const std::string result = base::StrCat(
+      {GetMetricJourneyPrefix(kClearBrowsingHistoryJourney), ".Result"});
+
+  const WebContentsInteractionTestUtil::DeepQuery kClearBrowsingDataRow = {
+      "settings-ui", "settings-main", "settings-privacy-page-index",
+      "settings-privacy-page", "#clearBrowsingData"};
+  const WebContentsInteractionTestUtil::DeepQuery kDeleteBrowsingHistoryButton =
+      {"settings-ui",
+       "settings-main",
+       "settings-privacy-page-index",
+       "settings-privacy-page",
+       "settings-clear-browsing-data-dialog",
+       "#deleteButton"};
+
+  RunTestSequence(
+      InstrumentTab(kFirstTabElementId),
+      NavigateWebContents(kFirstTabElementId,
+                          chrome::GetSettingsUrl(chrome::kPrivacySubPage)),
+      ClickElement(kFirstTabElementId, kClearBrowsingDataRow),
+      ClickElement(kFirstTabElementId, kDeleteBrowsingHistoryButton),
+      WaitForEvent(kBrowserViewElementId,
+                   browsing_data_important_sites_util::
+                       kClearBrowsingDataHistoryEventId));
+
+  EXPECT_TRUE(base::test::RunUntil([&]() {
+    return histograms.GetBucketCount(
+               result, CriticalUserJourneySession::JourneyResult::kCompleted) >
+           0;
+  }));
+
+  histograms.ExpectBucketCount(step_reached, 3, 1);
+  histograms.ExpectBucketCount(step_reached, 4, 1);
+  histograms.ExpectUniqueSample(
+      result, CriticalUserJourneySession::JourneyResult::kCompleted, 1);
+}
+
+IN_PROC_BROWSER_TEST_F(RealCriticalUserJourneyServiceInteractiveTest,
+                       ClearBrowsingHistoryCancelDismissesJourney) {
+  base::HistogramTester histograms;
+
+  const std::string step_reached = base::StrCat(
+      {GetMetricJourneyPrefix(kClearBrowsingHistoryJourney), ".StepReached"});
+  const std::string result = base::StrCat(
+      {GetMetricJourneyPrefix(kClearBrowsingHistoryJourney), ".Result"});
+
+  const WebContentsInteractionTestUtil::DeepQuery kCancelButton = {
+      "settings-ui",
+      "settings-main",
+      "settings-privacy-page-index",
+      "settings-privacy-page",
+      "settings-clear-browsing-data-dialog",
+      "#cancelButton"};
+
+  RunTestSequence(InstrumentTab(kFirstTabElementId),
+                  NavigateWebContents(
+                      kFirstTabElementId,
+                      chrome::GetSettingsUrl(chrome::kClearBrowserDataSubPage)),
+                  ClickElement(kFirstTabElementId, kCancelButton));
+
+  EXPECT_TRUE(base::test::RunUntil(
+      [&]() { return !histograms.GetAllSamples(result).empty(); }));
+
+  histograms.ExpectBucketCount(step_reached, 3, 1);
+  histograms.ExpectBucketCount(step_reached, 4, 0);
+  const int abandoned = histograms.GetBucketCount(
+      result, CriticalUserJourneySession::JourneyResult::kAbandoned);
+  const int abandoned_below_dwell = histograms.GetBucketCount(
+      result, CriticalUserJourneySession::JourneyResult::kAbandonedBelowDwell);
+  EXPECT_EQ(abandoned + abandoned_below_dwell, 1);
+  histograms.ExpectTotalCount(result, 1);
+}
+
+IN_PROC_BROWSER_TEST_F(RealCriticalUserJourneyServiceInteractiveTest,
+                       ClearBrowsingHistoryInIncognitoDoesNotStartJourney) {
+  base::HistogramTester histograms;
+
+  const std::string step_reached = base::StrCat(
+      {GetMetricJourneyPrefix(kClearBrowsingHistoryJourney), ".StepReached"});
+  const std::string result = base::StrCat(
+      {GetMetricJourneyPrefix(kClearBrowsingHistoryJourney), ".Result"});
+
+  BrowserWindowInterface* const incognito_browser = CreateIncognitoBrowser();
+  auto* const coordinator =
+      IncognitoClearBrowsingDataDialogCoordinator::From(incognito_browser);
+  ASSERT_TRUE(coordinator);
+
+  int show_event_count = 0;
+  auto show_event_subscription =
+      ui::ElementTracker::GetElementTracker()
+          ->AddCustomEventInAnyContextCallback(
+              browsing_data_important_sites_util::
+                  kShowClearBrowsingDataDialogEventId,
+              base::BindLambdaForTesting(
+                  [&](ui::TrackedElement*) { ++show_event_count; }));
+
+  // Invoking Clear Browsing Data in Incognito shows the native Incognito
+  // bubble rather than the Settings WebUI dialog and must not emit the
+  // dialog-shown event or start the regular profile's journey.
+  auto* const browser_actions = BrowserActions::From(incognito_browser);
+  ASSERT_TRUE(browser_actions);
+  auto* const action_item = actions::ActionManager::Get().FindAction(
+      kActionClearBrowsingData, browser_actions->root_action_item());
+  ASSERT_TRUE(action_item);
+  action_item->InvokeAction();
+
+  ASSERT_TRUE(base::test::RunUntil([&]() { return coordinator->IsShowing(); }));
+
+  EXPECT_EQ(show_event_count, 0);
+  histograms.ExpectTotalCount(step_reached, 0);
+  histograms.ExpectTotalCount(result, 0);
+
+  CloseBrowserSynchronously(incognito_browser);
+  histograms.ExpectTotalCount(step_reached, 0);
+  histograms.ExpectTotalCount(result, 0);
+}
 
 }  // namespace metrics

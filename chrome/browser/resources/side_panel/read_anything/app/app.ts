@@ -7,6 +7,8 @@ import '/strings.m.js';
 import '//read-anything-side-panel.top-chrome/shared/sp_empty_state.js';
 import '//resources/cr_elements/cr_button/cr_button.js';
 import '//resources/cr_elements/cr_toast/cr_toast.js';
+import '../read_aloud/ai_feedback_dialog.js';
+import '../read_aloud/ai_playback_header.js';
 import '../read_aloud/language_toast.js';
 
 import {ColorChangeUpdater} from '//resources/cr_components/color_change_listener/colors_css_updater.js';
@@ -28,6 +30,10 @@ import {LineFocusType} from '../content/read_anything_types.js';
 import type {LineFocusMovement, LineFocusStyle} from '../content/read_anything_types.js';
 import {SelectionController} from '../content/selection_controller.js';
 import {RATE_OPTIONS} from '../menus/rate_menu.js';
+import type {AiFeedbackSubmittedDetail} from '../read_aloud/ai_feedback_dialog.js';
+import {AiPlaybackController} from '../read_aloud/ai_playback_controller.js';
+import type {AiPlaybackListener} from '../read_aloud/ai_playback_controller.js';
+import {AiFeedbackState} from '../read_aloud/ai_playback_types.js';
 import type {AudioBrowserProxy} from '../read_aloud/audio_browser_proxy.js';
 import {AudioBrowserProxyImpl} from '../read_aloud/audio_browser_proxy.js';
 import type {LanguageToastElement} from '../read_aloud/language_toast.js';
@@ -38,6 +44,7 @@ import {getCurrentSpeechRate} from '../read_aloud/speech_presentation_rules.js';
 import {VoiceLanguageController} from '../read_aloud/voice_language_controller.js';
 import type {VoiceLanguageListener} from '../read_aloud/voice_language_controller.js';
 import {VoiceNotificationManager} from '../read_aloud/voice_notification_manager.js';
+import {Colors, HighlightGranularity, LetterSpacing, LineSpacing, ReadAnythingWebUiOwner} from '../read_anything_webui_enums.mojom-webui.js';
 import {getWordCount, isDistilledByReadability} from '../shared/common.js';
 import {isPlayPauseShortcut} from '../shared/keyboard_util.js';
 import {ReadAloudSettingsChange, ReadAnythingSettingsChange} from '../shared/metrics_browser_proxy.js';
@@ -68,7 +75,8 @@ export interface AppElement {
 export class AppElement extends AppElementBase implements SpeechListener,
                                                           VoiceLanguageListener,
                                                           ContentListener,
-                                                          LineFocusListener {
+                                                          LineFocusListener,
+                                                          AiPlaybackListener {
   static get is() {
     return 'read-anything-app';
   }
@@ -111,6 +119,8 @@ export class AppElement extends AppElementBase implements SpeechListener,
       isReadAnythingPinned_: {type: Boolean},
       isHidingContentForTranslation_: {type: Boolean},
       isAiPlaybackActive_: {type: Boolean},
+      aiFeedbackState_: {type: String},
+      showAiFeedbackDialog_: {type: Boolean},
     };
   }
 
@@ -124,7 +134,9 @@ export class AppElement extends AppElementBase implements SpeechListener,
   protected accessor hasValidSelection_: boolean = false;
   protected accessor isReadAnythingPinned_: boolean = false;
   protected accessor isAiPlaybackActive_: boolean = false;
-  private readonly isAiPlaybackUiEnabled_: boolean;
+  protected accessor aiFeedbackState_: AiFeedbackState = AiFeedbackState.NONE;
+  protected accessor showAiFeedbackDialog_: boolean = false;
+  protected readonly isAiPlaybackUiEnabled_: boolean;
   private isReadAnythingImprovedUiEnabled_: boolean = false;
 
   // Mirrors ContentController.isHidingContentForTranslation(): content is
@@ -181,6 +193,8 @@ export class AppElement extends AppElementBase implements SpeechListener,
       BlockSelectionHighlighter.getInstance();
   private lineFocusController_: LineFocusController =
       LineFocusController.getInstance();
+  private aiPlaybackController_: AiPlaybackController =
+      AiPlaybackController.getInstance();
   // Animation frame handle for scheduling text block extraction after DOM
   // layout. Tracked so rapid consecutive calls to updateContent can cancel
   // pending frames to avoid desynchronizing text node mapping with the AXTree.
@@ -188,24 +202,24 @@ export class AppElement extends AppElementBase implements SpeechListener,
 
   // Current user settings, mirrored from the browser proxies by
   // syncSettings_() and passed down to the toolbar.
-  protected accessor theme_: number = 0;
-  protected accessor lineSpacing_: number = 0;
-  protected accessor letterSpacing_: number = 0;
+  protected accessor theme_: Colors = Colors.kDefault;
+  protected accessor lineSpacing_: LineSpacing = LineSpacing.kLoose;
+  protected accessor letterSpacing_: LetterSpacing = LetterSpacing.kStandard;
   protected accessor font_: string = '';
   protected accessor fontSize_: number = 0;
   protected accessor speechRate_: number = 1;
-  protected accessor highlightGranularity_: number = 0;
+  protected accessor highlightGranularity_: HighlightGranularity =
+      HighlightGranularity.kOn;
   protected accessor linksEnabled_: boolean = false;
   protected accessor imagesEnabled_: boolean = false;
 
   protected accessor isSpeechActive_: boolean = false;
   protected accessor isAudioCurrentlyPlaying_: boolean = false;
 
-  protected accessor presentationState_: number = 0;
+  protected accessor presentationState_: ReadAnythingWebUiOwner|null = null;
 
   isImmersiveMode(): boolean {
-    return this.presentationState_ ===
-        this.visualBrowserProxy_.getInImmersiveOverlayPresentationState();
+    return this.presentationState_ === ReadAnythingWebUiOwner.kImmersiveOverlay;
   }
 
   constructor() {
@@ -221,9 +235,8 @@ export class AppElement extends AppElementBase implements SpeechListener,
         this.contentController_.isHidingContentForTranslation();
     this.isReadAnythingImprovedUiEnabled_ =
         this.visualBrowserProxy_.isReadAnythingImprovedUiEnabled();
-    this.isAiPlaybackUiEnabled_ =
-        this.visualBrowserProxy_
-            .isReadAnythingReadAloudExperimentalPlaybackUiEnabled();
+    this.isAiPlaybackUiEnabled_ = this.aiPlaybackController_.isEnabled();
+    this.onAiPlaybackStateChange();
   }
 
   override connectedCallback() {
@@ -238,7 +251,7 @@ export class AppElement extends AppElementBase implements SpeechListener,
     setTimeout(() => this.visualBrowserProxy_.shouldShowUi(), 0);
     this.styleUpdater_.setMaxLineWidth();
     window.addEventListener('resize', this.onWindowResize_.bind(this));
-    this.$.containerParent.addEventListener('mousemove', mouseEvent => {
+    this.$.containerScroller.addEventListener('mousemove', mouseEvent => {
       this.lineFocusController_.onMouseMove(mouseEvent.clientY);
     });
     this.$.toolbar.addEventListener('mousemove', mouseEvent => {
@@ -252,6 +265,8 @@ export class AppElement extends AppElementBase implements SpeechListener,
     this.contentController_.addListener(this);
     this.speechController_.addListener(this);
     this.voiceLanguageController_.addListener(this);
+    this.aiPlaybackController_.addListener(this);
+    this.onAiPlaybackStateChange();
     this.notificationManager_.addListener(this.$.languageToast);
 
     // Clear state. We don't do this in disconnectedCallback because that's
@@ -332,6 +347,7 @@ export class AppElement extends AppElementBase implements SpeechListener,
     // it is called in tests, and the speech extension timeout can cause
     // flakiness.
     this.voiceLanguageController_.stopWaitingForSpeechExtension();
+    this.aiPlaybackController_.removeListener(this);
     this.cancelRenderedTextBlocksAnimationFrame_();
   }
 
@@ -342,6 +358,16 @@ export class AppElement extends AppElementBase implements SpeechListener,
         this.speechController_.onPlayPauseToggle(this.$.container);
       }
       this.playOnOpen_ = false;
+    }
+    const changedPrivateProperties =
+        changedProperties as Map<PropertyKey, unknown>;
+    const previousAiPlayback =
+        changedPrivateProperties.get('isAiPlaybackActive_');
+    if (previousAiPlayback !== undefined &&
+        previousAiPlayback !== this.isAiPlaybackActive_ && this.isConnected &&
+        this.computeHasContent()) {
+      // Re-measure line focus after Lit toggles <ai-playback-header> hidden.
+      this.onTextLocationsChange_();
     }
   }
 
@@ -502,11 +528,15 @@ export class AppElement extends AppElementBase implements SpeechListener,
     this.contentController_.onRenderedTextBlocksAvailable(this.$.container);
   }
 
-  private onPresentationStateReceived_(presentationState: number) {
+  private onPresentationStateReceived_(
+      presentationState: ReadAnythingWebUiOwner) {
     this.presentationState_ = presentationState;
-    this.logger_.setHidden(
-        presentationState ===
-        this.visualBrowserProxy_.getInHiddenPresentationState());
+    const isHidden = presentationState === ReadAnythingWebUiOwner.kController;
+    this.logger_.setHidden(isHidden);
+    if (isHidden) {
+      this.aiPlaybackController_.closeFeedbackDialog(
+          /*isUserInitiated=*/ false);
+    }
   }
 
   protected onLanguageMenuOpen_() {
@@ -578,7 +608,7 @@ export class AppElement extends AppElementBase implements SpeechListener,
   onScrollBufferForLineFocusChange(needsBuffer: boolean): void {
     const oldPadding = this.styleUpdater_.getPaddingForLineFocus();
     const newPadding =
-        needsBuffer ? Math.floor(this.$.containerParent.offsetHeight / 2) : 0;
+        needsBuffer ? Math.floor(this.$.containerScroller.offsetHeight / 2) : 0;
     if (oldPadding !== newPadding) {
       this.styleUpdater_.setPaddingForLineFocus(newPadding);
       const paddingDiff = newPadding - oldPadding;
@@ -592,6 +622,9 @@ export class AppElement extends AppElementBase implements SpeechListener,
 
   onContentStateChange(): void {
     this.syncContentState_();
+    if (!this.computeHasContent()) {
+      this.aiPlaybackController_.reset();
+    }
     const lineFocusTypeForStyling =
         (this.contentState_.type === ContentType.HAS_CONTENT) ?
         this.lineFocusController_.getCurrentLineFocusType() :
@@ -740,7 +773,7 @@ export class AppElement extends AppElementBase implements SpeechListener,
         this.$.appFlexParent.clientHeight);
   }
 
-  protected onLineSpacingChange_(event: CustomEvent<{data: number}>) {
+  protected onLineSpacingChange_(event: CustomEvent<{data: LineSpacing}>) {
     this.visualBrowserProxy_.onLineSpacingChange(event.detail.data);
     this.logger_.logTextSettingsChange(
         ReadAnythingSettingsChange.LINE_HEIGHT_CHANGE);
@@ -749,7 +782,7 @@ export class AppElement extends AppElementBase implements SpeechListener,
     this.onTextLocationsChange_();
   }
 
-  protected onLetterSpacingChange_(event: CustomEvent<{data: number}>) {
+  protected onLetterSpacingChange_(event: CustomEvent<{data: LetterSpacing}>) {
     this.visualBrowserProxy_.onLetterSpacingChange(event.detail.data);
     this.logger_.logTextSettingsChange(
         ReadAnythingSettingsChange.LETTER_SPACING_CHANGE);
@@ -785,14 +818,15 @@ export class AppElement extends AppElementBase implements SpeechListener,
     this.setLineFocusStyle_();
   }
 
-  protected onThemeChange_(event: CustomEvent<{data: number}>) {
+  protected onThemeChange_(event: CustomEvent<{data: Colors}>) {
     this.visualBrowserProxy_.onThemeChange(event.detail.data);
     this.logger_.logTextSettingsChange(ReadAnythingSettingsChange.THEME_CHANGE);
     this.syncSettings_();
     this.styleUpdater_.setTheme();
   }
 
-  protected onPresentationChange_(event: CustomEvent<{data: number}>) {
+  protected onPresentationChange_(
+      event: CustomEvent<{data: ReadAnythingWebUiOwner}>) {
     const presentationState = event.detail.data;
     if (presentationState !== this.presentationState_) {
       this.visualBrowserProxy_.togglePresentation();
@@ -817,15 +851,49 @@ export class AppElement extends AppElementBase implements SpeechListener,
     }
   }
 
-  protected onAiPlaybackToggle_() {
-    if (!this.isAiPlaybackUiEnabled_) {
-      return;
-    }
-    this.isAiPlaybackActive_ = !this.isAiPlaybackActive_;
-    this.audioBrowserProxy_.onAiPlaybackStateChanged(this.isAiPlaybackActive_);
+  onAiPlaybackStateChange(): void {
+    this.isAiPlaybackActive_ = this.aiPlaybackController_.isActive();
+    this.aiFeedbackState_ = this.aiPlaybackController_.getFeedbackState();
+    this.showAiFeedbackDialog_ =
+        this.aiPlaybackController_.isFeedbackDialogOpen();
   }
 
-  protected onHighlightChange_(event: CustomEvent<{data: number}>) {
+  protected onAiPlaybackToggle_() {
+    this.aiPlaybackController_.toggle(this.computeHasContent());
+  }
+
+  protected onAiThumbsUpClick_(event: Event) {
+    event.stopPropagation();
+    this.aiPlaybackController_.submitPositiveFeedback();
+  }
+
+  protected onAiThumbsDownClick_(event: Event) {
+    event.stopPropagation();
+    this.aiPlaybackController_.openFeedbackDialog();
+  }
+
+  protected onAiFeedbackDialogClose_(event: Event) {
+    event.stopPropagation();
+    if (!(event.currentTarget instanceof Element) ||
+        !event.currentTarget.isConnected) {
+      return;
+    }
+    this.aiPlaybackController_.closeFeedbackDialog(/*isUserInitiated=*/ true);
+  }
+
+  protected onAiFeedbackSubmitted_(
+      event: CustomEvent<AiFeedbackSubmittedDetail>) {
+    event.stopPropagation();
+    if (!(event.currentTarget instanceof Element) ||
+        !event.currentTarget.isConnected) {
+      return;
+    }
+    this.aiPlaybackController_.submitNegativeFeedback(
+        event.detail.reasons, event.detail.otherText);
+  }
+
+  protected onHighlightChange_(
+      event: CustomEvent<{data: HighlightGranularity}>) {
     const granularity = event.detail.data;
     this.audioBrowserProxy_.onHighlightGranularityChanged(granularity);
     this.logger_.logSpeechSettingsChange(
@@ -994,8 +1062,6 @@ export class AppElement extends AppElementBase implements SpeechListener,
         assertNotReachedCase(type);
     }
   }
-
-
 }
 
 declare global {

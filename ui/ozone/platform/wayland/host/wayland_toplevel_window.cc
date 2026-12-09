@@ -118,7 +118,7 @@ bool WaylandToplevelWindow::CreateXdgToplevel() {
   // must be done now, before the first wl_surface commit. The remaining
   // handling steps are done when the first xdg_surface.configure comes in
   // (see HandleToplevelConfigure and UpdateSessionStateIfNeeded).
-  if (IsRestoredFromSession()) {
+  if (IsRestoredFromSession() && !session_state_updated_) {
     toplevel_session_ = session_->TrackToplevel(
         this, session_data_->restore_id.value(), XdgSession::Action::kRestore);
   }
@@ -198,7 +198,8 @@ void WaylandToplevelWindow::Show(bool inactive) {
 }
 
 void WaylandToplevelWindow::Hide() {
-  if (!xdg_toplevel_ || hide_deferred_) {
+  minimize_on_map_ = false;
+  if (!IsVisible()) {
     return;
   }
 
@@ -221,21 +222,20 @@ void WaylandToplevelWindow::Hide() {
 }
 
 void WaylandToplevelWindow::HideNow() {
-  if (!xdg_toplevel_) {
+  if (!xdg_toplevel_ || hiding_) {
     return;
   }
 
   auto weak_this = AsWeakPtr();
-  // Reject bubble activation while hiding so that hiding children runs no
-  // delegate code. Cleared right before `xdg_toplevel_` is reset, which every
-  // early return below with `this` alive implies.
+  // Reject bubble activation and re-entrant hiding while hiding children so
+  // that hiding child bubbles runs no delegate code.
   hiding_ = true;
   SetActiveBubble(nullptr);
-  if (!weak_this || !xdg_toplevel_) {
+  if (!weak_this) {
     return;
   }
   HideChildPopups();
-  if (!weak_this || !xdg_toplevel_) {
+  if (!weak_this) {
     return;
   }
   set_child_popup(nullptr);
@@ -243,6 +243,7 @@ void WaylandToplevelWindow::HideNow() {
     bubble->Hide();
   }
   hiding_ = false;
+  CHECK(xdg_toplevel_);
 
   // Note that the xdg_toplevel object should be destroyed before we touch
   // anything else in order to provide the compositor a good reference point
@@ -256,6 +257,12 @@ void WaylandToplevelWindow::HideNow() {
   // makes sense only if the xdg_toplevel object is going to be reused, which is
   // not the case here.
   xdg_toplevel_.reset();
+  minimize_on_map_ = false;
+  pending_minimize_ = false;
+  // The root surface keeps its buffer state while hidden, so track the mapping
+  // of the next toplevel separately.
+  root_buffer_committed_ = false;
+  pending_configure_state_.wm_capabilities.reset();
   if (fullscreen_state_ == FullscreenState::kCompositor) {
     fullscreen_state_ = FullscreenState::kNone;
   }
@@ -287,7 +294,7 @@ void WaylandToplevelWindow::HideNow() {
 bool WaylandToplevelWindow::IsVisible() const {
   // X and Windows return true if the window is minimized. For consistency, do
   // the same.
-  return xdg_toplevel_ && !hide_deferred_;
+  return xdg_toplevel_ && !hide_deferred_ && !hiding_;
 }
 
 void WaylandToplevelWindow::OnDeferredHide() {
@@ -338,6 +345,13 @@ void WaylandToplevelWindow::SetFullscreen(bool fullscreen,
   // The `target_display_id` must be invalid if not going into fullscreen.
   CHECK(fullscreen || target_display_id == display::kInvalidDisplayId,
         base::NotFatalUntil::M163);
+  if (fullscreen) {
+    minimize_on_map_ = false;
+  }
+
+  if (fullscreen && !applied_state().wm_capabilities.fullscreen) {
+    return;
+  }
 
   if (base::FeatureList::IsEnabled(features::kAsyncFullscreenWindowState)) {
     if (!xdg_toplevel_) {
@@ -359,7 +373,7 @@ void WaylandToplevelWindow::SetFullscreen(bool fullscreen,
       }
     } else {
       SendUnsetFullscreen();
-      if (previously_maximized_) {
+      if (previously_maximized_ && applied_state().wm_capabilities.maximize) {
         xdg_toplevel_->SetMaximized();
       }
     }
@@ -374,7 +388,8 @@ void WaylandToplevelWindow::SetFullscreen(bool fullscreen,
   if (fullscreen) {
     new_state = PlatformWindowState::kFullScreen;
     display_id = target_display_id;
-  } else if (previously_maximized_) {
+  } else if (previously_maximized_ &&
+             applied_state().wm_capabilities.maximize) {
     new_state = PlatformWindowState::kMaximized;
   } else {
     new_state = PlatformWindowState::kNormal;
@@ -384,6 +399,10 @@ void WaylandToplevelWindow::SetFullscreen(bool fullscreen,
 }
 
 void WaylandToplevelWindow::Maximize() {
+  minimize_on_map_ = false;
+  if (!applied_state().wm_capabilities.maximize) {
+    return;
+  }
   if (base::FeatureList::IsEnabled(features::kAsyncFullscreenWindowState)) {
     if (!xdg_toplevel_) {
       fullscreen_state_ = FullscreenState::kNone;
@@ -400,6 +419,9 @@ void WaylandToplevelWindow::Maximize() {
 }
 
 void WaylandToplevelWindow::Minimize() {
+  if (!applied_state().wm_capabilities.minimize) {
+    return;
+  }
   if (!xdg_toplevel_) {
     // TODO(crbug.com/40276379): Store `PlatformWindowState::kMinimized` to a
     // pending state.
@@ -407,6 +429,9 @@ void WaylandToplevelWindow::Minimize() {
   }
 
   if (IsSurfaceConfigured()) {
+    // Without a buffer, the toplevel is not mapped yet, and set_minimized must
+    // be sent again once it is.
+    minimize_on_map_ = !root_buffer_committed_;
     ClearPendingBoundsSync();
     if (base::FeatureList::IsEnabled(features::kAsyncFullscreenWindowState)) {
       SendSetMinimized();
@@ -421,11 +446,16 @@ void WaylandToplevelWindow::Minimize() {
       delegate()->OnWindowStateChanged(previous_state,
                                        PlatformWindowState::kMinimized);
     }
+  } else {
+    // Not mapped yet. Do not let a launch token activate the window either.
+    minimize_on_map_ = true;
+    pending_configure_activation_token_.reset();
   }
 }
 
 void WaylandToplevelWindow::Restore() {
   CHECK(xdg_toplevel_, base::NotFatalUntil::M163);
+  minimize_on_map_ = false;
 
   // Differently from other platforms, under Wayland, unmaximizing the dragged
   // window before starting the drag loop is not needed as it is assumed to be
@@ -452,13 +482,15 @@ void WaylandToplevelWindow::Restore() {
       xdg_toplevel_->UnSetMaximized();
     }
   } else {
-    SetWindowState(previously_maximized_ ? PlatformWindowState::kMaximized
-                                         : PlatformWindowState::kNormal);
+    SetWindowState(previously_maximized_ &&
+                           applied_state().wm_capabilities.maximize
+                       ? PlatformWindowState::kMaximized
+                       : PlatformWindowState::kNormal);
   }
 }
 
 void WaylandToplevelWindow::ShowWindowControlsMenu(const gfx::Point& point) {
-  if (xdg_toplevel_) {
+  if (xdg_toplevel_ && applied_state().wm_capabilities.window_menu) {
     xdg_toplevel_->ShowWindowMenu(
         connection(),
         gfx::ScaleToRoundedPoint(point, applied_state().ui_scale));
@@ -485,6 +517,7 @@ void WaylandToplevelWindow::ActivateWithToken(std::string token) {
 }
 
 void WaylandToplevelWindow::Activate() {
+  minimize_on_map_ = false;
   if (connection()->xdg_activation()) {
     // While a session-restored toplevel is not yet configured, leave any
     // launch token in `base::nix` for a window opened for the launch itself
@@ -563,9 +596,11 @@ std::string WaylandToplevelWindow::GetWindowUniqueId() const {
 }
 
 void WaylandToplevelWindow::SetUseNativeFrame(bool use_native_frame) {
-  if (use_native_frame_ == use_native_frame) {
+  if (requested_native_frame_ == use_native_frame) {
     return;
   }
+  requested_native_frame_ = use_native_frame;
+  // Assume the compositor honors the request until it configures another mode.
   use_native_frame_ = use_native_frame;
   if (xdg_toplevel_) {
     frame_type_changed_ = true;
@@ -580,6 +615,27 @@ bool WaylandToplevelWindow::ShouldUseNativeFrame() const {
   // Returns false if there is no xdg-decoration protocol extension provided
   // even if use_native_frame_ is true.
   return use_native_frame_ && connection()->xdg_decoration_manager_v1();
+}
+
+std::optional<bool> WaylandToplevelWindow::GetCompositorEnforcedNativeFrame()
+    const {
+  if (use_native_frame_ == requested_native_frame_) {
+    return std::nullopt;
+  }
+  return use_native_frame_;
+}
+
+void WaylandToplevelWindow::OnDecorationModeConfigured(bool server_side) {
+  // The xdg-decoration protocol requires the client to follow the configured
+  // mode, which may differ from the requested one. It is adopted without
+  // requesting it, so that the request keeps the client's preference.
+  if (use_native_frame_ == server_side) {
+    return;
+  }
+  use_native_frame_ = server_side;
+  frame_type_changed_ = true;
+  UpdateWindowMask();
+  delegate()->OnCompositorEnforcedNativeFrameChanged();
 }
 
 bool WaylandToplevelWindow::ShouldUpdateWindowShape() const {
@@ -653,7 +709,7 @@ void WaylandToplevelWindow::SetActiveBubble(WaylandBubble* new_bubble) {
   // Like Aura activation, a bubble may become active within an unfocused
   // toplevel (e.g. one shown before the compositor activates the toplevel).
   const auto can_activate = [this]() {
-    return !shutting_down() && !hide_deferred_ && !hiding_;
+    return !shutting_down() && IsVisible();
   };
   if (new_bubble) {
     CHECK(new_bubble->activatable());
@@ -1012,18 +1068,12 @@ void WaylandToplevelWindow::HandleToplevelConfigureWithOrigin(
 }
 
 void WaylandToplevelWindow::SetBoundsInDIP(const gfx::Rect& bounds_dip) {
-  auto state = GetLatestRequestedState();
+  const auto state = GetLatestRequestedState();
   const bool compositor_sized =
       state.window_state == PlatformWindowState::kMaximized ||
       state.window_state == PlatformWindowState::kFullScreen ||
       (ShouldSetBounds(state.window_state) &&
        state.tiled_edges != WindowTiledEdges());
-  if (!compositor_sized || !IsSurfaceConfigured() ||
-      state.geometry_size_dip.IsEmpty()) {
-    WaylandWindow::SetBoundsInDIP(bounds_dip);
-    return;
-  }
-
   // The size of a maximized, fullscreen or tiled window is set by the
   // compositor, which may keep it at the configured size regardless of the
   // committed window geometry, and committing a different size while maximized
@@ -1031,13 +1081,23 @@ void WaylandToplevelWindow::SetBoundsInDIP(const gfx::Rect& bounds_dip) {
   // resize (e.g. window.resizeTo()) does not shrink the window inside its tile
   // or work area (crbug.com/586203821). This matches OnStateRequestApplied(),
   // which treats any tiled edge as compositor-sized.
-  state.bounds_dip.set_origin(bounds_dip.origin());
-  RequestStateFromClient(state);
+  WaylandWindow::SetBoundsInDIP(
+      compositor_sized && IsSurfaceConfigured()
+          ? gfx::Rect(bounds_dip.origin(), state.bounds_dip.size())
+          : bounds_dip);
 }
 
 void WaylandToplevelWindow::SetOrigin(const gfx::Point& origin) {
   gfx::Rect new_bounds(origin, GetBoundsInDIP().size());
   WaylandWindow::SetBoundsInDIP(new_bounds);
+}
+
+void WaylandToplevelWindow::HandleToplevelWmCapabilities(
+    const WindowManagerCapabilities& capabilities) {
+  if (hide_deferred_) {
+    return;
+  }
+  pending_configure_state_.wm_capabilities = capabilities;
 }
 
 void WaylandToplevelWindow::HandleSurfaceConfigure(uint32_t serial) {
@@ -1066,7 +1126,13 @@ void WaylandToplevelWindow::OnSequencePoint(int64_t seq) {
     return;
   }
 
+  // `ProcessSequencePoint()` may call `OnStateUpdate()`, which may destroy
+  // `this`.
+  auto weak_this = AsWeakPtr();
   ProcessSequencePoint(seq);
+  if (!weak_this) {
+    return;
+  }
   MaybeApplyLatestStateRequest(/*force=*/false);
 }
 
@@ -1076,6 +1142,33 @@ void WaylandToplevelWindow::OnFrameCommitted(int64_t seq) {
       (seq == -1 || seq >= *pending_bounds_viz_seq_)) {
     pending_bounds_viz_seq_.reset();
     SendBoundsSync();
+  }
+  if (root_surface()->has_buffer()) {
+    root_buffer_committed_ = true;
+  }
+  if (minimize_on_map_ && root_buffer_committed_) {
+    // The toplevel is now mapped. Minimize asynchronously, as Minimize() may
+    // call into the delegate, which must not happen during frame playback.
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&WaylandToplevelWindow::MaybeMinimizeOnMap,
+                                  weak_ptr_factory_.GetWeakPtr()));
+  }
+}
+
+void WaylandToplevelWindow::MaybeMinimizeOnMap() {
+  // The window may have been hidden, or hidden and shown again, since the task
+  // was posted.
+  if (!minimize_on_map_ || !IsVisible() || !IsSurfaceConfigured() ||
+      !root_buffer_committed_) {
+    return;
+  }
+  minimize_on_map_ = false;
+  if (GetPlatformWindowState() == PlatformWindowState::kMinimized ||
+      pending_minimize_) {
+    // Already minimized locally; only the request needs to be resent.
+    SendSetMinimized();
+  } else {
+    Minimize();
   }
 }
 
@@ -1198,6 +1291,40 @@ void WaylandToplevelWindow::AckConfigure(uint32_t serial) {
 
 base::WeakPtr<WaylandWindow> WaylandToplevelWindow::AsWeakPtr() {
   return weak_ptr_factory_.GetWeakPtr();
+}
+
+void WaylandToplevelWindow::OnEnteredOutputsChanged() {
+  auto weak_this = weak_ptr_factory_.GetWeakPtr();
+  OnEnteredOutputScaleChanged();
+  if (!weak_this || shutting_down()) {
+    return;
+  }
+
+  // Wayland clients don't know the window position, so moving the window to
+  // another output doesn't change the origin of its bounds. Notify the
+  // delegate as if the window moved so that it updates state that depends on
+  // the window's display, e.g. window.screen.
+  const auto preferred_output_id = GetPreferredEnteredOutputId();
+  if (!preferred_output_id) {
+    return;
+  }
+  auto previous_output_id = last_preferred_entered_output_id_;
+  if (!previous_output_id) {
+    // Until the window enters an output, its display is the primary one (see
+    // WaylandScreen::GetDisplayForAcceleratedWidget()), so entering the
+    // primary output for the first time isn't a move. Reporting it as one
+    // would, e.g., close a <select> popup opened before the enter event.
+    const auto* primary_output =
+        connection()->wayland_output_manager()->GetPrimaryOutput();
+    if (primary_output) {
+      previous_output_id = primary_output->output_id();
+    }
+  }
+  last_preferred_entered_output_id_ = preferred_output_id;
+  if (preferred_output_id == previous_output_id) {
+    return;
+  }
+  delegate()->OnBoundsChanged({/*origin_changed=*/true});
 }
 
 bool WaylandToplevelWindow::IsClientControlledWindowMovementSupported() const {
@@ -1629,7 +1756,7 @@ void WaylandToplevelWindow::SetUpShellIntegration() {
 
 void WaylandToplevelWindow::OnDecorationModeChanged() {
   CHECK(xdg_toplevel_, base::NotFatalUntil::M163);
-  if (use_native_frame_) {
+  if (requested_native_frame_) {
     // Set server-side decoration for windows using a native frame,
     // e.g. taskmanager
     xdg_toplevel_->SetDecoration(XdgToplevel::DecorationMode::kServerSide);
@@ -1654,15 +1781,18 @@ void WaylandToplevelWindow::UpdateSessionStateIfNeeded() {
   if (!session_) {
     return;
   }
-  // If we're handling the first configure sequence and a `toplevel_session_`
-  // was instantiated at window creation (see CreateXdgToplevel), it must be
-  // removed now, so the requested `new_id` can be associated to this window.
-  // Note that IsConfigured returns true only after the first ack_configure.
-  if (!xdg_toplevel_->IsConfigured()) {
+  // On the first xdg_toplevel.configure, a `toplevel_session_` instantiated at
+  // window creation (see CreateXdgToplevel) must be removed, so the requested
+  // `new_id` can be associated to this window. Compositors may send more
+  // configures before the first ack_configure, and a hidden window shown again
+  // keeps its name in the session, so do this only once per window.
+  if (!session_state_updated_) {
+    session_state_updated_ = true;
     const auto& session_data = session_data_.value();
     if (toplevel_session_) {
       CHECK(session_data.restore_id.has_value());
-      toplevel_session_->Remove();
+      session_->RemoveToplevel(std::move(toplevel_session_),
+                               session_data.restore_id.value());
     }
     if (session_data.window_id) {
       toplevel_session_ = session_->TrackToplevel(this, session_data.window_id,

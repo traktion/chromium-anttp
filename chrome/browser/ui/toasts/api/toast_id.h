@@ -49,7 +49,7 @@ enum class ToastId {
   kAutofillAiFetchEntityErrorMessage = 26,
   kTranslate = 27,
   kAutofillAiSaveToWalletErrorMessage = 28,
-  kRecordReplay = 29,
+  // kRecordReplay = 29,
   kAutoSignIn = 30,
   kMultistepFilterSuggestion = 31,        // Deprecated: Feature removed.
   kMultistepFilterSuggestionRecent = 32,  // Deprecated: Feature removed.
@@ -93,7 +93,11 @@ enum class ToastId {
   kTtcSpeakerVolumeLow = 70,
   kContextualTasksCitationNotFound = 71,
   kTtcSafetyBlockedError = 72,
-  kMaxValue = kTtcSafetyBlockedError,
+  kIndigoWebAndAppActivityOff = 73,
+  kEnterpriseNetworkRequestMonitoringDisclaimer = 74,
+  kTtcPageRestricted = 75,
+  kReadAnythingAiPlaybackFeedback = 76,
+  kMaxValue = kReadAnythingAiPlaybackFeedback,
 };
 // LINT.ThenChange(/tools/metrics/histograms/metadata/toasts/enums.xml:ToastId)
 

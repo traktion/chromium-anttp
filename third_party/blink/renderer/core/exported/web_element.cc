@@ -306,11 +306,6 @@ void WebElement::SelectText(bool select_all) {
   }
 }
 
-void WebElement::Click() {
-  auto* element = Unwrap<Element>();
-  element->DispatchSimulatedClick(nullptr);
-}
-
 std::optional<WebElementInteractionDisallowedReason>
 WebElement::InteractionDisallowedReason(bool check_aria) const {
   // Querying can update lifecycle state, but it never retargets this wrapper.
@@ -905,7 +900,7 @@ class PartialOcclusionHitTestHelper
       // interested in evaluating nodes that visually occlude the target, as
       // seen by the user.
       case HitNodeOcclusion::kZeroOpacity:
-      case HitNodeOcclusion::kNotPainted:
+      case HitNodeOcclusion::kSeeThrough:
         return kContinueHitTesting;
       case HitNodeOcclusion::kOccluding:
       case HitNodeOcclusion::kInUserAgentShadowTree:

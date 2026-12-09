@@ -8,7 +8,6 @@ mojom("mojo_bindings") {
   sources = [ "context_hub.mojom" ]
   webui_module_path = "/"
   public_deps = [
-    "//chrome/browser/launchpad/mojom:mojo_bindings",
     "//mojo/public/mojom/base",
     "//skia/public/mojom",
     "//url/mojom:url_mojom_gurl",
@@ -16,14 +15,6 @@ mojom("mojo_bindings") {
   cpp_typemaps = [
     {
       types = [
-        {
-          mojom = "browser.context_hub.mojom.AutoTodoStatus"
-          cpp = "::context_hub::AutoTodoEntry::Status"
-        },
-        {
-          mojom = "browser.context_hub.mojom.AutoTodoGroup"
-          cpp = "::context_hub::ThirdPartyData::GroupType"
-        },
         {
           mojom = "browser.context_hub.mojom.GmailReference"
           cpp = "::context_hub::GmailReference"
@@ -39,26 +30,6 @@ mojom("mojo_bindings") {
         {
           mojom = "browser.context_hub.mojom.SourceReference"
           cpp = "::context_hub::SourceReference"
-        },
-        {
-          mojom = "browser.context_hub.mojom.FirstPartyData"
-          cpp = "::context_hub::FirstPartyData"
-        },
-        {
-          mojom = "browser.context_hub.mojom.ThirdPartyData"
-          cpp = "::context_hub::ThirdPartyData"
-        },
-        {
-          mojom = "browser.context_hub.mojom.AutoTodoData"
-          cpp = "::std::variant<::context_hub::FirstPartyData, ::context_hub::ThirdPartyData>"
-        },
-        {
-          mojom = "browser.context_hub.mojom.AutoTodoItem"
-          cpp = "::context_hub::AutoTodoEntry"
-        },
-        {
-          mojom = "browser.context_hub.mojom.AutoTodosGenerationMetadata"
-          cpp = "::context_hub::AutoTodosGenerationMetadata"
         },
         {
           mojom = "browser.context_hub.mojom.EntryType"
@@ -106,7 +77,6 @@ source_set("context_hub_page_handler") {
   public_deps = [
     ":mojo_bindings",
     "//base",
-    "//chrome/browser/launchpad",
     "//content/public/browser",
     "//mojo/public/cpp/bindings",
     "//ui/webui",
@@ -176,17 +146,17 @@ source_set("context_hub") {
 
   deps = [
     "//chrome/browser/context_hub:features",
-    "//chrome/browser/launchpad",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/resources/context_hub:resources",
     "//chrome/common",
   ]
 
   if (!is_android) {
+    public_deps += [ "//chrome/browser/launchpad/mojom:mojo_bindings" ]
     deps += [
-      "//chrome/browser/glic",
-      "//chrome/browser/glic/actor",
+      "//chrome/browser/launchpad",
       "//chrome/browser/ui/webui:favicon_source",
+      "//chrome/browser/ui/webui/launchpad",
       "//chrome/browser/ui/webui/sanitized_image:sanitized_image_source",
     ]
   }
@@ -202,7 +172,6 @@ source_set("unit_tests") {
     "//chrome/browser/context_hub",
     "//chrome/browser/favicon",
     "//chrome/browser/history",
-    "//chrome/browser/launchpad",
     "//chrome/browser/optimization_guide:test_support",
     "//chrome/browser/personal_context",
     "//chrome/browser/tab_group_sync:factories",
@@ -236,6 +205,9 @@ source_set("unit_tests") {
       "//chrome/browser/context_hub/record_replay:side_panel_coordinator",
       "//chrome/browser/glic",
       "//chrome/browser/glic/test_support",
+      "//chrome/browser/launchpad",
+      "//chrome/browser/launchpad:types",
+      "//chrome/browser/launchpad/mojom:mojo_bindings",
       "//chrome/browser/speech",
       "//chrome/browser/ui:browser_manager_service",
       "//chrome/browser/ui:test_support",

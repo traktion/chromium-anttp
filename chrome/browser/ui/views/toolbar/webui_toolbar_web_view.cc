@@ -424,6 +424,9 @@ bool ShouldRestoreLocationBarFocusForTarget(
     // report DOM focus after `focusFirst_()` runs.
     case toolbar_ui_api::mojom::FocusRequestTarget::kFirstFocusable:
     case toolbar_ui_api::mojom::FocusRequestTarget::kAppMenu:
+    // The chip is in `<location-bar>`, but isn't the omnibox, so wait for the
+    // renderer to report DOM focus once the chip has it.
+    case toolbar_ui_api::mojom::FocusRequestTarget::kPermissionRequestChip:
       return false;
   }
   NOTREACHED();
@@ -574,8 +577,6 @@ WebUIToolbarWebView::WebUIToolbarWebView(
     // The BrowserWindowInterface is already attached to `web_contents` here
     // (either by `InitialWebUIManager` or `ConfigureToolbarWebContents()`), so
     // the dispatcher can resolve this window's metrics manager.
-    // TODO(crbug.com/548363252): Align `IsWebUIToolbarEnabled()` and
-    // `IsWebUIReloadButtonEnabled()` metrics gating with `ToolbarView`.
     InitialWebUIMetricsDispatcher::GetOrCreateForWebContents(web_contents)
         ->OnCreated();
   }
@@ -902,8 +903,6 @@ void WebUIToolbarWebView::HandleContextMenu(
     case toolbar_ui_api::mojom::ContextMenuType::kPinnedActionTtcToolbar:
     case toolbar_ui_api::mojom::ContextMenuType::
         kPinnedActionGlicSmartSelection:
-    case toolbar_ui_api::mojom::ContextMenuType::
-        kPinnedActionSidePanelShowHistory:
     case toolbar_ui_api::mojom::ContextMenuType::kPinnedActionShowChromeLabs:
     case toolbar_ui_api::mojom::ContextMenuType::kPinnedActionSidePanelShowGlic:
       pinned_toolbar_actions_.HandleContextMenu(menu_type, screen_rect, source);
@@ -1889,6 +1888,14 @@ void WebUIToolbarWebView::OnLhsChipPointerExited(
     toolbar_ui_api::mojom::LhsChipIdentifier identifier) {
   if (location_bar_) {
     location_bar_->OnLhsChipPointerExited(identifier);
+  }
+}
+
+void WebUIToolbarWebView::OnLhsChipFocusChanged(
+    toolbar_ui_api::mojom::LhsChipIdentifier identifier,
+    bool focused) {
+  if (location_bar_) {
+    location_bar_->OnLhsChipFocusChanged(identifier, focused);
   }
 }
 

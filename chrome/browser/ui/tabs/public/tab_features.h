@@ -88,7 +88,6 @@ class PwaInstallPageActionController;
 class QwacWebContentsObserver;
 class ReadAnythingController;
 class RecentlyAudibleHelper;
-class RecordReplayPageActionController;
 class RevokedPermissionsTabHelper;
 class SadTabHelper;
 class SearchEngineChoiceTabHelper;
@@ -102,7 +101,6 @@ class SoundContentSettingObserver;
 class StorageAccessAPITabHelper;
 class SupervisedUserNavigationObserver;
 class TabCaptureContentsBorderHelper;
-class TabContextDecryptionTokenTabHelper;
 class TabDialogs;
 class TabResourceUsageTabHelper;
 class TabUIHelper;
@@ -151,6 +149,12 @@ namespace actor::ui {
 class ActorUiTabControllerInterface;
 }  // namespace actor::ui
 
+#if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+namespace agents {
+class AgentTabController;
+}  // namespace agents
+#endif  // BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+
 namespace chrome_browser_net {
 class NetErrorTabHelper;
 }  // namespace chrome_browser_net
@@ -187,10 +191,6 @@ namespace contextual_cueing {
 class ContextualCueingController;
 class ContextualCueingWebContentsObserver;
 }  // namespace contextual_cueing
-
-namespace contextual_search {
-class ContextualSearchCueTabState;
-}  // namespace contextual_search
 
 namespace contextual_tasks {
 class ContextualTasksTabNavigationObserver;
@@ -321,12 +321,6 @@ class CollaborationMessagingTabData;
 namespace tasks {
 class TaskTabHelper;
 }  // namespace tasks
-
-#if !BUILDFLAG(IS_ANDROID)
-namespace record_replay {
-class RecordReplayClient;
-}  // namespace record_replay
-#endif
 
 namespace lens {
 class GoogleSearchSuggestionTool;
@@ -557,10 +551,6 @@ class TabFeatures {
   // Responsible for managing the "Zoom" page action and bubble.
   std::unique_ptr<zoom::ZoomViewController> zoom_view_controller_;
 
-  // Responsible for managing the "Record/Replay" page action.
-  std::unique_ptr<RecordReplayPageActionController>
-      record_replay_page_action_controller_;
-
   // Responsible for managing the "JS Optimizations" page action.
   std::unique_ptr<JsOptimizationsPageActionController>
       js_optimizations_page_action_controller_;
@@ -620,10 +610,6 @@ class TabFeatures {
 
   // Per-tab eligibility state for the glic contextual cue.
   std::unique_ptr<glic::GlicCueTabState> glic_cue_tab_state_;
-
-  // Per-tab eligibility state for the contextual search contextual cue.
-  std::unique_ptr<contextual_search::ContextualSearchCueTabState>
-      contextual_search_cue_tab_state_;
 
   std::unique_ptr<memory_saver::MemorySaverChipController>
       memory_saver_chip_controller_;
@@ -718,10 +704,6 @@ class TabFeatures {
       ask_before_http_dialog_controller_;
 
   std::unique_ptr<actor::ActorSurfaceTabHelper> actor_surface_tab_helper_;
-
-#if !BUILDFLAG(IS_ANDROID)
-  std::unique_ptr<record_replay::RecordReplayClient> record_replay_client_;
-#endif
 
   std::unique_ptr<lens::TabContextualizationController>
       tab_contextualization_controller_;
@@ -823,6 +805,7 @@ class TabFeatures {
 #endif
 
 #if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+  std::unique_ptr<agents::AgentTabController> agent_tab_controller_;
   std::unique_ptr<extensions::NavigationExtensionEnabler>
       navigation_extension_enabler_;
 #endif
@@ -865,9 +848,6 @@ class TabFeatures {
 
   std::unique_ptr<TabCaptureContentsBorderHelper>
       tab_capture_contents_border_helper_;
-
-  std::unique_ptr<TabContextDecryptionTokenTabHelper>
-      tab_context_decryption_token_tab_helper_;
 
   std::unique_ptr<v8_compile_hints::V8CompileHintsTabHelper>
       v8_compile_hints_tab_helper_;

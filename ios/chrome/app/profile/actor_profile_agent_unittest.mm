@@ -28,7 +28,9 @@
 #import "ios/chrome/browser/intelligence/actor/model/actor_service.h"
 #import "ios/chrome/browser/intelligence/actor/model/actor_service_factory.h"
 #import "ios/chrome/browser/intelligence/actor/model/actor_task_background_worker.h"
+#import "ios/chrome/browser/intelligence/actor/public/actor_task_options.h"
 #import "ios/chrome/browser/intelligence/actor/public/actor_types.h"
+#import "ios/chrome/browser/intelligence/actor/public/enterprise_policy_checker.h"
 #import "ios/chrome/browser/intelligence/actor/test/fake_actor_task_intervention_delegate.h"
 #import "ios/chrome/browser/intelligence/features/features.h"
 #import "ios/chrome/browser/shared/coordinator/scene/scene_state.h"
@@ -114,11 +116,11 @@ class ActorProfileAgentTest : public PlatformTest {
 
   // Creates a task titled `title` in the profile's actor service.
   actor::ActorTaskId CreateTask(const std::string& title) {
-    return service()->CreateTask(
+    return service()->CreateTask(actor::ActorTaskOptions(
         title,
         actor::TaskSourceInfo(actor::TaskSourceInfo::Client::kTest,
                               /*id=*/std::nullopt),
-        /*allow_incognito_web_states=*/false);
+        policy_checker_.GetWeakPtr()));
   }
 
   // Interrupts the task identified by `task_id` so that it waits on the user,
@@ -174,6 +176,7 @@ class ActorProfileAgentTest : public PlatformTest {
   base::test::ScopedFeatureList scoped_feature_list_;
   web::WebTaskEnvironment task_environment_{
       base::test::TaskEnvironment::TimeSource::MOCK_TIME};
+  actor::NullEnterprisePolicyChecker policy_checker_;
   web::ScopedTestingWebClient web_client_;
   std::unique_ptr<TestProfileIOS> profile_;
   id mock_app_state_;

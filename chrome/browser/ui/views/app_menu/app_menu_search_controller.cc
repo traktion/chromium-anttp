@@ -37,6 +37,7 @@
 #include "components/url_formatter/elide_url.h"
 #include "ui/actions/actions.h"
 #include "ui/base/accelerators/menu_label_accelerator_util.h"
+#include "ui/base/class_property.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/models/image_model.h"
 #include "ui/base/ui_base_features.h"
@@ -111,6 +112,38 @@ void RecordQueryLengthMetrics(std::string_view outcome_suffix,
   base::UmaHistogramExactLinear(
       base::StrCat({"WrenchMenu.Search.QueryLength.Words.", outcome_suffix}),
       base::saturated_cast<int>(word_count), kMaxQueryWordsExclusive);
+}
+
+WrenchMenuSearchSessionOutcome SessionOutcomeForCategory(
+    WrenchMenuSearchResultCategory category) {
+  switch (category) {
+    case WrenchMenuSearchResultCategory::kAction:
+      return WrenchMenuSearchSessionOutcome::kClickedAction;
+    case WrenchMenuSearchResultCategory::kBookmark:
+      return WrenchMenuSearchSessionOutcome::kClickedBookmark;
+    case WrenchMenuSearchResultCategory::kTabGroup:
+      return WrenchMenuSearchSessionOutcome::kClickedTabGroup;
+    case WrenchMenuSearchResultCategory::kRecentTab:
+      return WrenchMenuSearchSessionOutcome::kClickedRecentTab;
+    case WrenchMenuSearchResultCategory::kSettingsFallback:
+      return WrenchMenuSearchSessionOutcome::kClickedSettingsFallback;
+  }
+}
+
+WrenchMenuSearchResultMatchSource ToWrenchMenuSearchResultMatchSource(
+    FuzzySearchResult::MatchSource source) {
+  switch (source) {
+    case FuzzySearchResult::MatchSource::kExactTitle:
+      return WrenchMenuSearchResultMatchSource::kExactTitle;
+    case FuzzySearchResult::MatchSource::kFuzzyTitle:
+      return WrenchMenuSearchResultMatchSource::kFuzzyTitle;
+    case FuzzySearchResult::MatchSource::kSecondaryText:
+      return WrenchMenuSearchResultMatchSource::kSecondaryText;
+    case FuzzySearchResult::MatchSource::kSynonym:
+      return WrenchMenuSearchResultMatchSource::kSynonym;
+    case FuzzySearchResult::MatchSource::kMultiToken:
+      return WrenchMenuSearchResultMatchSource::kMultiToken;
+  }
 }
 
 // Maps known dynamic submenus to their corresponding search category type.
@@ -198,6 +231,16 @@ void InvokeSettingsSearch(AppMenuSearchController::Delegate* delegate,
 
 }  // namespace
 
+DEFINE_UI_CLASS_PROPERTY_TYPE(AppMenuSearchController::SearchResultMetadata*)
+
+DEFINE_OWNED_UI_CLASS_PROPERTY_KEY(
+    AppMenuSearchController::SearchResultMetadata,
+    kSearchResultMetadataInternal)
+
+const ui::ClassProperty<AppMenuSearchController::SearchResultMetadata*>* const
+    AppMenuSearchController::kSearchResultMetadataKey =
+        kSearchResultMetadataInternal;
+
 AppMenuSearchController::SearchResults::SearchResults() = default;
 AppMenuSearchController::SearchResults::SearchResults(SearchResults&&) =
     default;
@@ -275,8 +318,60 @@ std::unique_ptr<actions::ActionItem> AppMenuSearchController::Search(
   return BuildSearchResultsTree(std::move(results), trimmed_query);
 }
 
-void AppMenuSearchController::OnSearchResultSelected() {
+void AppMenuSearchController::OnSearchResultSelected(
+    WrenchMenuSearchResultCategory category) {
   RecordSettledQueryMetrics(QuerySettlement::kResultSelected);
+  RecordSessionOutcome(SessionOutcomeForCategory(category));
+}
+
+void AppMenuSearchController::OnNormalMenuItemSelected() {
+  switch (session_state_) {
+    case SessionState::kFinalized:
+      return;
+    case SessionState::kNoTextInput:
+      // Down-arrow navigation passes through the search field on the way to
+      // normal menu items; selecting a normal item without text input is not a
+      // search session.
+      session_state_ = SessionState::kFinalized;
+      return;
+    case SessionState::kQueryBelowMinLength:
+    case SessionState::kSearchedNoResults:
+    case SessionState::kSearchedWithResults: {
+      const bool query_cleared =
+          base::TrimWhitespace(search_bar_->GetText(), base::TRIM_ALL).empty();
+      RecordSessionOutcome(
+          query_cleared
+              ? WrenchMenuSearchSessionOutcome::kClearedAndSelectedMenuItem
+              : WrenchMenuSearchSessionOutcome::kQueryBelowMinLength);
+      return;
+    }
+  }
+}
+
+void AppMenuSearchController::OnMenuClosed(bool search_focused_on_close) {
+  switch (session_state_) {
+    case SessionState::kFinalized:
+      return;
+    case SessionState::kSearchedWithResults:
+      RecordSessionOutcome(
+          WrenchMenuSearchSessionOutcome::kDismissedWithResults);
+      return;
+    case SessionState::kSearchedNoResults:
+      RecordSessionOutcome(
+          WrenchMenuSearchSessionOutcome::kDismissedWithNoResults);
+      return;
+    case SessionState::kQueryBelowMinLength:
+      RecordSessionOutcome(
+          WrenchMenuSearchSessionOutcome::kQueryBelowMinLength);
+      return;
+    case SessionState::kNoTextInput:
+      if (search_bar_->was_focused_by_pointer() || search_focused_on_close) {
+        RecordSessionOutcome(WrenchMenuSearchSessionOutcome::kFocusedNoQuery);
+      } else {
+        session_state_ = SessionState::kFinalized;
+      }
+      return;
+  }
 }
 
 void AppMenuSearchController::OnQueryChanged() {
@@ -286,6 +381,10 @@ void AppMenuSearchController::OnQueryChanged() {
     // instead of previous search results.
     RestoreMenu();
     return;
+  }
+
+  if (session_state_ == SessionState::kNoTextInput) {
+    session_state_ = SessionState::kQueryBelowMinLength;
   }
 
   std::unique_ptr<actions::ActionItem> results = Search(query);
@@ -303,6 +402,12 @@ void AppMenuSearchController::OnQueryChanged() {
             kAppMenuSearchQueryEnteredEventId, search_field)) {
       has_emitted_query_entered_event_ = true;
     }
+  }
+
+  if (session_state_ != SessionState::kFinalized) {
+    session_state_ = active_query_metrics_->total_results() > 0
+                         ? SessionState::kSearchedWithResults
+                         : SessionState::kSearchedNoResults;
   }
 
   delegate_->ShowSearchResults(results.get());
@@ -355,6 +460,15 @@ void AppMenuSearchController::RecordSettledQueryMetrics(
     RecordQueryLengthMetrics("NoResults", metrics.query_char_count,
                              metrics.query_word_count);
   }
+}
+
+void AppMenuSearchController::RecordSessionOutcome(
+    WrenchMenuSearchSessionOutcome outcome) {
+  if (session_state_ == SessionState::kFinalized) {
+    return;
+  }
+  session_state_ = SessionState::kFinalized;
+  base::UmaHistogramEnumeration("WrenchMenu.Search.SessionOutcome", outcome);
 }
 
 void AppMenuSearchController::FlattenHierarchyRecursive(
@@ -470,7 +584,7 @@ AppMenuSearchController::ProcessSearchResults(
   auto try_add_item = [&remaining_capacity](
                           std::vector<SearchResults::Item>& section,
                           size_t max_cap, const AppMenuSearchItem* search_item,
-                          const std::vector<gfx::Range>& highlight_ranges) {
+                          const FuzzySearchResult& match) {
     if (section.size() < max_cap) {
       section.push_back({
           .action_item = search_item->GetActionItem(),
@@ -478,7 +592,9 @@ AppMenuSearchController::ProcessSearchResults(
           .breadcrumb = search_item->GetSecondaryText(),
           .icon_override = search_item->GetIconOverride(),
           .is_checkable = search_item->IsCheckable(),
-          .highlight_ranges = highlight_ranges,
+          .highlight_ranges = match.highlight_ranges,
+          .match_source =
+              ToWrenchMenuSearchResultMatchSource(match.match_source),
       });
       --remaining_capacity;
     }
@@ -499,20 +615,16 @@ AppMenuSearchController::ProcessSearchResults(
     // maximum per-section result caps to keep search results concise.
     switch (search_item->GetType()) {
       case AppMenuSearchItem::Type::kAction:
-        try_add_item(results.actions, kMaxActions, search_item,
-                     match.highlight_ranges);
+        try_add_item(results.actions, kMaxActions, search_item, match);
         break;
       case AppMenuSearchItem::Type::kBookmark:
-        try_add_item(results.bookmarks, kMaxBookmarks, search_item,
-                     match.highlight_ranges);
+        try_add_item(results.bookmarks, kMaxBookmarks, search_item, match);
         break;
       case AppMenuSearchItem::Type::kRecentTabs:
-        try_add_item(results.recent_tabs, kMaxRecentTabs, search_item,
-                     match.highlight_ranges);
+        try_add_item(results.recent_tabs, kMaxRecentTabs, search_item, match);
         break;
       case AppMenuSearchItem::Type::kTabGroup:
-        try_add_item(results.tab_groups, kMaxTabGroups, search_item,
-                     match.highlight_ranges);
+        try_add_item(results.tab_groups, kMaxTabGroups, search_item, match);
         break;
     }
   }
@@ -542,8 +654,11 @@ AppMenuSearchController::BuildSearchResultsTree(
     return root;
   }
 
-  auto append_section = [&root](std::optional<std::u16string_view> title,
-                                const std::vector<SearchResults::Item>& items) {
+  int position = 0;
+  auto append_section = [&root, &position](
+                            std::optional<std::u16string_view> title,
+                            WrenchMenuSearchResultCategory category,
+                            const std::vector<SearchResults::Item>& items) {
     if (items.empty()) {
       return;
     }
@@ -561,6 +676,11 @@ AppMenuSearchController::BuildSearchResultsTree(
     for (const auto& item : items) {
       auto indirect_item =
           std::make_unique<actions::IndirectActionItem>(item.action_item);
+      indirect_item->SetProperty(
+          kSearchResultMetadataKey,
+          SearchResultMetadata{.category = category,
+                               .position = position++,
+                               .match_source = item.match_source});
       // Always show the title that matched, even when it's the action's own
       // text. Otherwise the row shows the action's text, which can differ
       // (e.g. a text override on the menu row) or be empty (icon-only
@@ -596,16 +716,17 @@ AppMenuSearchController::BuildSearchResultsTree(
     }
   };
 
-  append_section(std::nullopt, results.actions);
+  append_section(std::nullopt, WrenchMenuSearchResultCategory::kAction,
+                 results.actions);
   append_section(
       l10n_util::GetStringUTF16(IDS_APP_MENU_SEARCH_BOOKMARKS_HEADER),
-      results.bookmarks);
+      WrenchMenuSearchResultCategory::kBookmark, results.bookmarks);
   append_section(
       l10n_util::GetStringUTF16(IDS_APP_MENU_SEARCH_TAB_GROUPS_HEADER),
-      results.tab_groups);
+      WrenchMenuSearchResultCategory::kTabGroup, results.tab_groups);
   append_section(
       l10n_util::GetStringUTF16(IDS_APP_MENU_SEARCH_RECENT_TABS_HEADER),
-      results.recent_tabs);
+      WrenchMenuSearchResultCategory::kRecentTab, results.recent_tabs);
   append_settings_search_item();
 
   return root;

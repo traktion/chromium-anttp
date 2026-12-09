@@ -377,6 +377,10 @@ void X11Window::Initialize(PlatformWindowInitProperties properties) {
       window_type = connection_->GetAtom("_NET_WM_WINDOW_TYPE_TOOLTIP");
       break;
     case PlatformWindowType::kBubble:
+      window_type = connection_->GetAtom(
+          override_redirect_ ? "_NET_WM_WINDOW_TYPE_NOTIFICATION"
+                             : "_NET_WM_WINDOW_TYPE_UTILITY");
+      break;
     case PlatformWindowType::kPopup:
       window_type = connection_->GetAtom("_NET_WM_WINDOW_TYPE_NOTIFICATION");
       break;
@@ -399,6 +403,17 @@ void X11Window::Initialize(PlatformWindowInitProperties properties) {
        properties.type == PlatformWindowType::kBubble)) {
     window_properties_.insert(
         connection_->GetAtom("_NET_WM_STATE_SKIP_TASKBAR"));
+    if (!override_redirect_) {
+      window_properties_.insert(
+          connection_->GetAtom("_NET_WM_STATE_SKIP_PAGER"));
+    }
+  }
+
+  if (!override_redirect_ && properties.type == PlatformWindowType::kBubble &&
+      properties.parent_widget != gfx::kNullAcceleratedWidget) {
+    connection_->SetProperty(
+        xwindow_, x11::Atom::WM_TRANSIENT_FOR, x11::Atom::WINDOW,
+        static_cast<x11::Window>(properties.parent_widget));
   }
 
   // If the window should stay on top of other windows, add the
@@ -428,6 +443,7 @@ void X11Window::Initialize(PlatformWindowInitProperties properties) {
   } else if (!properties.workspace.empty()) {
     int32_t workspace;
     if (base::StringToInt(properties.workspace, &workspace)) {
+      initial_workspace_ = workspace;
       connection_->SetProperty(xwindow_,
                                connection_->GetAtom("_NET_WM_DESKTOP"),
                                x11::Atom::CARDINAL, workspace);
@@ -769,11 +785,14 @@ void X11Window::SetFullscreen(bool fullscreen, int64_t target_display_id) {
   auto new_state = PlatformWindowState::kNormal;
   if (fullscreen) {
     new_state = PlatformWindowState::kFullScreen;
+  } else if (IsMinimized()) {
+    new_state = PlatformWindowState::kMinimized;
   } else if (IsMaximized()) {
     new_state = PlatformWindowState::kMaximized;
   }
 
   bool was_fullscreen = IsFullscreen();
+  is_browser_fullscreen_ = fullscreen;
   state_ = new_state;
   SetWMStateFullscreen(fullscreen);
 
@@ -894,7 +913,7 @@ PlatformWindowState X11Window::GetPlatformWindowState() const {
 }
 
 void X11Window::Activate() {
-  if (!IsVisible() || !activatable_) {
+  if (!IsVisible() || !activatable_ || (map_pending_ && initial_workspace_)) {
     return;
   }
 
@@ -1637,6 +1656,16 @@ void X11Window::UpdateDecorationInsets() {
     return;
   }
 
+  // While minimized, the compositor is hidden and keeps the last rendered
+  // frame, so leave _GTK_FRAME_EXTENTS unchanged. Deleting it makes Mutter
+  // shift and shrink the X11 window by the extents while hidden, causing a
+  // visible jump when unminimizing (https://crbug.com/40848605), while windows
+  // minimized from maximized or fullscreen keep empty extents
+  // (https://crbug.com/40811985).
+  if (GetPlatformWindowState() == PlatformWindowState::kMinimized) {
+    return;
+  }
+
   auto atom = connection_->GetAtom("_GTK_FRAME_EXTENTS");
   auto insets_dip =
       platform_window_delegate_->CalculateInsetsInDIP(GetPlatformWindowState());
@@ -1684,20 +1713,29 @@ void X11Window::OnXWindowStateChanged(bool was_fullscreen) {
   // decorations (e.g. borders) should be hidden, but the functionality of the
   // application should not change. Further details:
   // https://specifications.freedesktop.org/wm-spec/wm-spec-1.3.html
-  bool browser_fullscreen_mode = state_ == PlatformWindowState::kFullScreen;
-  bool window_fullscreen_mode = new_state == PlatformWindowState::kFullScreen;
-  // Ignore external fullscreen entry requests (when `new_state` is kFullScreen
-  // but `state_` is not) so the window occupies the entire screen without
-  // hiding browser UI. Also ignore non-fullscreen state updates while a
-  // browser-initiated fullscreen request is still awaiting
-  // _NET_WM_STATE_FULLSCREEN from the window manager (`!was_fullscreen`), or
-  // when a fullscreen window is minimized while retaining
-  // _NET_WM_STATE_FULLSCREEN (`IsFullscreen()`). However, when the window was
-  // in _NET_WM_STATE_FULLSCREEN and the window manager cleared it (e.g. via an
-  // OS shortcut), propagate the exit so the browser leaves fullscreen mode too.
-  if (window_fullscreen_mode != browser_fullscreen_mode &&
-      (!browser_fullscreen_mode || !was_fullscreen || IsFullscreen())) {
-    return;
+  if (new_state == PlatformWindowState::kFullScreen &&
+      !is_browser_fullscreen_) {
+    // External fullscreen request on a non-fullscreen window: keep the window
+    // out of browser fullscreen mode so it occupies the entire screen without
+    // hiding browser UI. If unminimizing from kMinimized while externally
+    // fullscreen, still leave kMinimized so the window is shown.
+    if (state_ != PlatformWindowState::kMinimized) {
+      return;
+    }
+    new_state = IsMaximized() ? PlatformWindowState::kMaximized
+                              : PlatformWindowState::kNormal;
+  } else if (is_browser_fullscreen_ && !IsFullscreen()) {
+    if (was_fullscreen) {
+      // The window manager cleared _NET_WM_STATE_FULLSCREEN (e.g. via an OS
+      // shortcut): propagate the exit so the browser leaves fullscreen mode.
+      is_browser_fullscreen_ = false;
+    } else {
+      // A browser-initiated SetFullscreen(true) is still awaiting
+      // _NET_WM_STATE_FULLSCREEN from the window manager: ignore non-fullscreen
+      // state updates (including _NET_WM_STATE_HIDDEN, which could otherwise
+      // leave `state_` stuck at kMinimized if fullscreen is never applied).
+      return;
+    }
   }
 
   if (!restored_bounds_in_pixels_.IsEmpty() && !IsMaximized() &&
@@ -2143,8 +2181,23 @@ void X11Window::CreateXWindow(const PlatformWindowInitProperties& properties) {
                              ? properties.background_color.value()
                              : connection_->default_screen().white_pixel;
 
+  // Managed bubbles with a managed parent use WM_TRANSIENT_FOR instead of
+  // override_redirect so the window manager stacks them above their parent
+  // without floating above unrelated windows.
+  auto* parent_window =
+      properties.parent_widget != gfx::kNullAcceleratedWidget
+          ? X11WindowManager::GetInstance()->GetWindow(properties.parent_widget)
+          : nullptr;
+  const bool is_managed_bubble =
+      properties.type == PlatformWindowType::kBubble && parent_window &&
+      !parent_window->override_redirect_;
+
   switch (properties.type) {
     case PlatformWindowType::kBubble:
+      if (!is_managed_bubble) {
+        req.override_redirect = x11::Bool32(true);
+      }
+      break;
     case PlatformWindowType::kDrag:
     case PlatformWindowType::kMenu:
     case PlatformWindowType::kPopup:
@@ -2281,6 +2334,16 @@ void X11Window::Map(bool inactive) {
   connection_->SetWmNormalHints(xwindow_, size_hints);
   static_gravity_ = true;
 
+  // A window on another workspace (e.g. from session restore) is mapped
+  // inactive; see `initial_workspace_`.
+  int32_t current_workspace;
+  if (initial_workspace_ && *initial_workspace_ != kAllWorkspaces &&
+      GetCurrentDesktop(&current_workspace) &&
+      current_workspace != *initial_workspace_) {
+    inactive = true;
+  } else {
+    initial_workspace_.reset();
+  }
   ignore_keyboard_input_ = inactive;
   auto wm_user_time_ms = ignore_keyboard_input_
                              ? x11::Time::CurrentTime
@@ -2777,6 +2840,7 @@ void X11Window::OnMapPending() {
 void X11Window::OnWindowMapped() {
   window_mapped_in_server_ = true;
   map_pending_ = false;
+  initial_workspace_.reset();
   // Use NorthWestGravity, like most X11 clients, so that moves requested by
   // other clients (e.g. xdotool) position the frame rather than the client
   // window. See https://crbug.com/338741570.

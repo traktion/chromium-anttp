@@ -17,6 +17,7 @@
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
 #include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
 #include "base/path_service.h"
 #include "base/run_loop.h"
 #include "base/strings/escape.h"
@@ -31,6 +32,7 @@
 #include "build/build_config.h"
 #include "components/os_crypt/async/browser/test_utils.h"
 #include "components/webrtc/features.h"
+#include "mojo/public/cpp/system/functions.h"
 #include "net/base/features.h"
 #include "net/base/ip_address.h"
 #include "net/base/ip_endpoint.h"
@@ -202,6 +204,11 @@ class NetworkServiceBoostIOThreadTest : public testing::Test {
   NetworkService* service() { return service_.get(); }
 
  private:
+  // Constructing an out-of-process NetworkService installs a global Mojo
+  // default process error handler; save and restore the previous handler so it
+  // does not leak across tests in the same batch.
+  mojo::ScopedDefaultProcessErrorHandlerForTesting error_handler_{
+      base::DoNothing()};
   base::test::ScopedFeatureList scoped_feature_list_;
   std::optional<base::test::TaskEnvironment> task_environment_;
   mojo::Remote<mojom::NetworkService> network_service_;
@@ -1786,7 +1793,8 @@ TEST_F(NetworkServiceTestWithService, SetNetworkConditions) {
     network_conditions.back()->conditions = mojom::NetworkConditions::New();
     network_conditions.back()->conditions->offline = true;
     context()->SetNetworkConditions(profile_id, client_id,
-                                    std::move(network_conditions));
+                                    std::move(network_conditions),
+                                    /*block_p2p=*/false);
   }
 
   ResourceRequest request;
@@ -1811,7 +1819,8 @@ TEST_F(NetworkServiceTestWithService, SetNetworkConditions) {
     network_conditions.back()->conditions = mojom::NetworkConditions::New();
     network_conditions.back()->conditions->offline = false;
     context()->SetNetworkConditions(profile_id, client_id,
-                                    std::move(network_conditions));
+                                    std::move(network_conditions),
+                                    /*block_p2p=*/false);
   }
   StartLoadingURL(request, OriginatingProcessId::browser());
   client()->RunUntilComplete();
@@ -1823,7 +1832,8 @@ TEST_F(NetworkServiceTestWithService, SetNetworkConditions) {
     network_conditions.back()->conditions = mojom::NetworkConditions::New();
     network_conditions.back()->conditions->offline = true;
     context()->SetNetworkConditions(profile_id, client_id,
-                                    std::move(network_conditions));
+                                    std::move(network_conditions),
+                                    /*block_p2p=*/false);
   }
 
   request.throttling_profile_id = profile_id;
@@ -1839,7 +1849,8 @@ TEST_F(NetworkServiceTestWithService, SetNetworkConditions) {
     network_conditions.back()->conditions->offline = false;
     network_conditions.back()->conditions->latency = base::Milliseconds(100);
     context()->SetNetworkConditions(profile_id, client_id,
-                                    std::move(network_conditions));
+                                    std::move(network_conditions),
+                                    /*block_p2p=*/false);
   }
   request.enable_load_timing = true;
   StartLoadingURL(request, OriginatingProcessId::browser());
@@ -1854,7 +1865,8 @@ TEST_F(NetworkServiceTestWithService, SetNetworkConditions) {
             base::Milliseconds(100));
   EXPECT_GE(load_timing.receive_headers_end, load_timing.receive_headers_start);
 
-  context()->SetNetworkConditions(profile_id, client_id, {});
+  context()->SetNetworkConditions(profile_id, client_id, {},
+                                  /*block_p2p=*/false);
   StartLoadingURL(request, OriginatingProcessId::browser());
   client()->RunUntilComplete();
   EXPECT_EQ(net::OK, client()->completion_status().error_code);
@@ -1876,7 +1888,8 @@ TEST_F(NetworkServiceTestWithService,
     network_conditions.back()->conditions = mojom::NetworkConditions::New();
     network_conditions.back()->conditions->offline = true;
     context()->SetNetworkConditions(offline_profile_id, client_id,
-                                    std::move(network_conditions));
+                                    std::move(network_conditions),
+                                    /*block_p2p=*/false);
   }
 
   ResourceRequest request;
@@ -1922,7 +1935,8 @@ TEST_F(NetworkServiceTestWithService,
   request.throttling_profile_id = offline_profile_id;
   EXPECT_EQ(net::OK, load(online_profile_id));
 
-  context()->SetNetworkConditions(offline_profile_id, client_id, {});
+  context()->SetNetworkConditions(offline_profile_id, client_id, {},
+                                  /*block_p2p=*/false);
 }
 
 // Integration test confirming that the SetTrustTokenKeyCommitments IPC is wired

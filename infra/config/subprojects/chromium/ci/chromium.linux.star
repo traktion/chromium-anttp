@@ -975,18 +975,7 @@ ci.thin_tester(
             "webdriver_bidi_e2e_tests": [
                 targets.mixin(
                     experiment_percentage = 10,
-                    # The test depends on //chrome, so gn analyze selects it
-                    # for almost any browser change. Only run it on try
-                    # builders when WebDriver BiDi, ChromeDriver or the common
-                    # CDP backend is touched. CI builders always run it.
-                    location_filters = [
-                        "third_party/chromium-bidi/.+",
-                        "chrome/test/chromedriver/.+",
-                        "content/browser/devtools/.+",
-                        "chrome/browser/devtools/.+",
-                        "third_party/blink/public/devtools_protocol/.+",
-                        "third_party/blink/renderer/core/inspector/.+",
-                    ],
+                    location_filters = ci_constants.BIDI_TEST_LOCATION_FILTERS,
                     swarming = targets.swarming(
                         shards = 8,
                     ),
@@ -1424,7 +1413,7 @@ ci.builder(
         per_test_modifications = {
             "browser_tests": targets.mixin(
                 args = [
-                    "--enable-features=OriginKeyedProcessesByDefault",
+                    "--enable-features=OriginKeyedProcessesByDefault,ExcludeAdsFromOriginIsolation",
                 ],
                 swarming = targets.swarming(
                     shards = 33,
@@ -1432,13 +1421,13 @@ ci.builder(
             ),
             "unit_tests": targets.mixin(
                 args = [
-                    "--enable-features=OriginKeyedProcessesByDefault",
+                    "--enable-features=OriginKeyedProcessesByDefault,ExcludeAdsFromOriginIsolation",
                 ],
                 # Default shards = 1 should be ok here.
             ),
             "content_browsertests": targets.mixin(
                 args = [
-                    "--enable-features=OriginKeyedProcessesByDefault",
+                    "--enable-features=OriginKeyedProcessesByDefault,ExcludeAdsFromOriginIsolation",
                 ],
                 swarming = targets.swarming(
                     shards = 8,
@@ -1446,13 +1435,13 @@ ci.builder(
             ),
             "content_unittests": targets.mixin(
                 args = [
-                    "--enable-features=OriginKeyedProcessesByDefault",
+                    "--enable-features=OriginKeyedProcessesByDefault,ExcludeAdsFromOriginIsolation",
                 ],
                 # Default shards = 1 should be ok here.
             ),
             "blink_web_tests": targets.mixin(
                 args = [
-                    "--additional-driver-flag=--enable-features=OriginKeyedProcessesByDefault",
+                    "--additional-driver-flag=--enable-features=OriginKeyedProcessesByDefault,ExcludeAdsFromOriginIsolation",
                 ],
                 swarming = targets.swarming(
                     shards = 9,
@@ -1460,7 +1449,7 @@ ci.builder(
             ),
             "blink_wpt_tests": targets.mixin(
                 args = [
-                    "--additional-driver-flag=--enable-features=OriginKeyedProcessesByDefault",
+                    "--additional-driver-flag=--enable-features=OriginKeyedProcessesByDefault,ExcludeAdsFromOriginIsolation",
                 ],
                 swarming = targets.swarming(
                     shards = 2,
@@ -1468,7 +1457,7 @@ ci.builder(
             ),
             "chrome_wpt_tests": targets.mixin(
                 args = [
-                    "--additional-driver-flag=--enable-features=OriginKeyedProcessesByDefault",
+                    "--additional-driver-flag=--enable-features=OriginKeyedProcessesByDefault,ExcludeAdsFromOriginIsolation",
                 ],
                 # Default shards = 1 should be ok here.
             ),

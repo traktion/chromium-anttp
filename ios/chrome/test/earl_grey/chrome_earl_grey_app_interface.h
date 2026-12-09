@@ -406,6 +406,10 @@ enum class TipsNotificationType;
 // Returns YES if running on an iPhone Duo simulator.
 + (BOOL)isDuoSimulator;
 
+// Returns YES if the key window uses the iPhone Duo folded layout, where the
+// vertical sidebar hosts the toolbar buttons.
++ (BOOL)isDuoFoldedLayout;
+
 // Prepares in-app tracking before setting simulated Duo hinge angle
 // `angleInDegrees`. Returns YES if a posture transition is needed.
 + (BOOL)prepareForSimulatedDuoHingeAngle:(double)angleInDegrees;
@@ -734,6 +738,9 @@ enum class TipsNotificationType;
 
 // Returns whether next old design is enabled.
 + (BOOL)isNextOldDesignEnabled;
+
+// Returns whether the 5-button App Bar layout is enabled.
++ (BOOL)isFiveButtonAppBarLayoutEnabled;
 
 // Returns whether overflow menu refactoring on the NTP is enabled.
 + (BOOL)isOverflowMenuNTPRefactorEnabled;

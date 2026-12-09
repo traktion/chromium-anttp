@@ -93,7 +93,6 @@
 #include "chrome/browser/ui/search/instant_controller.h"
 #include "chrome/browser/ui/send_tab_to_self/send_tab_to_self_iph_controller.h"
 #include "chrome/browser/ui/sessions/session_service_browser_helper.h"
-#include "chrome/browser/ui/sharing_hub/sharing_hub_window_controller.h"
 #include "chrome/browser/ui/side_panel/side_panel_registry.h"
 #include "chrome/browser/ui/signin/signin_view_controller.h"
 #include "chrome/browser/ui/sync/browser_synced_window_delegate.h"
@@ -157,9 +156,9 @@
 #include "chrome/browser/ui/views/profiles/profile_customization_bubble_sync_controller.h"
 #include "chrome/browser/ui/views/profiles/profile_menu_coordinator.h"
 #include "chrome/browser/ui/views/sharing/sharing_window_controller.h"
+#include "chrome/browser/ui/views/side_panel/actor_task/actor_task_side_panel_coordinator.h"
 #include "chrome/browser/ui/views/side_panel/bookmarks/bookmarks_side_panel_coordinator.h"
 #include "chrome/browser/ui/views/side_panel/comments/comments_side_panel_coordinator.h"
-#include "chrome/browser/ui/views/side_panel/history/history_side_panel_coordinator.h"
 #include "chrome/browser/ui/views/side_panel/history_clusters/history_clusters_side_panel_coordinator.h"
 #include "chrome/browser/ui/views/side_panel/reading_list/reading_list_side_panel_coordinator.h"
 #include "chrome/browser/ui/views/side_panel/side_panel_coordinator.h"
@@ -212,6 +211,11 @@
 #include "content/public/common/content_constants.h"
 #include "extensions/buildflags/buildflags.h"
 #include "ui/views/interaction/element_highlighter_views.h"
+
+#if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+#include "chrome/browser/agents/agent_service_factory.h"
+#include "chrome/browser/agents/agent_window_controller.h"
+#endif  // BUILDFLAG(ENABLE_EXTENSIONS_CORE)
 
 #if BUILDFLAG(ENABLE_EXTENSIONS)
 #include "chrome/browser/extensions/extension_browser_window_helper.h"
@@ -583,6 +587,15 @@ void BrowserWindowFeatures::Init(BrowserWindowInterface* browser) {
   // instantiated in this block (please keep this list ordered without taking
   // into consideration buildflags, repeating buildflags is ok):
   if (browser->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL) {
+#if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+    if (agents::AgentService* agent_service =
+            agents::AgentServiceFactory::GetForProfile(profile)) {
+      agent_window_controller_ =
+          GetUserDataFactory().CreateInstance<agents::AgentWindowController>(
+              *browser, *browser, *agent_service);
+    }
+#endif  // BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+
     if (ttc::AiOverlayDialogController::IsEnabledForProfile(profile)) {
       ai_overlay_dialog_controller_ =
           GetUserDataFactory()
@@ -909,18 +922,15 @@ void BrowserWindowFeatures::InitPostWindowConstruction(
         std::make_unique<ScrimViewController>(browser_view);
   }
 
-  // TODO(crbug.com/346148093): Move SidePanelCoordinator construction to Init.
   // TODO(crbug.com/346148554): Do not create a SidePanelCoordinator for most
   // browser.h types. Conceptually, SidePanelCoordinator handles the "model"
   // whereas BrowserView::side_panel_ handles the "ui". When we stop making
   // this for most browser.h types, we should also stop making the side_panel_.
   if (browser_view) {
-    side_panel_coordinator_ =
-        GetUserDataFactory().CreateInstance<SidePanelCoordinator>(*browser_,
-                                                                  browser);
+    side_panel_ui_ = GetUserDataFactory().CreateInstance<SidePanelCoordinator>(
+        *browser_, browser);
   } else if (webui_browser_window) {
-    webui_browser_side_panel_ui_ =
-        std::make_unique<WebUIBrowserSidePanelUI>(browser);
+    side_panel_ui_ = std::make_unique<WebUIBrowserSidePanelUI>(browser);
   }
 
   bookmarks_side_panel_coordinator_ =
@@ -936,16 +946,10 @@ void BrowserWindowFeatures::InitPostWindowConstruction(
               *browser, browser);
     }
 
-    if (HistorySidePanelCoordinator::IsSupported()) {
-      history_side_panel_coordinator_ =
-          GetUserDataFactory().CreateInstance<HistorySidePanelCoordinator>(
-              *browser, browser);
-    } else {
-      history_clusters_side_panel_coordinator_ =
-          GetUserDataFactory()
-              .CreateInstance<HistoryClustersSidePanelCoordinator>(
-                  *browser, browser, profile);
-    }
+    history_clusters_side_panel_coordinator_ =
+        GetUserDataFactory()
+            .CreateInstance<HistoryClustersSidePanelCoordinator>(
+                *browser, browser, profile);
     if (TabsFromOtherDevicesSidePanelCoordinator::IsSupported(profile)) {
       tabs_from_other_devices_side_panel_coordinator_ =
           GetUserDataFactory()
@@ -1020,6 +1024,12 @@ void BrowserWindowFeatures::InitPostWindowConstruction(
   // instantiated in this block (please keep this list ordered without taking
   // into consideration buildflags, repeating buildflags is ok):
   if (browser->GetType() == BrowserWindowInterface::Type::TYPE_NORMAL) {
+    if (ActorTaskSidePanelCoordinator::IsSupported(profile)) {
+      actor_task_side_panel_coordinator_ =
+          GetUserDataFactory().CreateInstance<ActorTaskSidePanelCoordinator>(
+              *browser, browser);
+    }
+
     if (browser_view) {
       if (base::FeatureList::IsEnabled(features::kGlicActorUi)) {
         std::vector<std::pair<views::WebView*, ActorOverlayWebView*>>
@@ -1126,11 +1136,6 @@ void BrowserWindowFeatures::InitPostWindowConstruction(
               *browser, browser);
     }
 
-    sharing_hub_window_controller_ =
-        GetUserDataFactory()
-            .CreateInstance<sharing_hub::SharingHubWindowController>(*browser,
-                                                                     browser);
-
     sharing_window_controller_ =
         GetUserDataFactory().CreateInstance<SharingWindowController>(*browser,
                                                                      browser);
@@ -1222,7 +1227,6 @@ void BrowserWindowFeatures::TearDownPreBrowserWindowDestruction() {
   split_view_iph_controller_.reset();
   split_tab_highlight_controller_.reset();
   sharing_window_controller_.reset();
-  sharing_hub_window_controller_.reset();
   recent_activity_bubble_coordinator_.reset();
   if (shared_tab_group_feedback_controller_) {
     shared_tab_group_feedback_controller_->TearDown();
@@ -1241,6 +1245,7 @@ void BrowserWindowFeatures::TearDownPreBrowserWindowDestruction() {
   if (actor_ui_window_controller_) {
     actor_ui_window_controller_->TearDown();
   }
+  actor_task_side_panel_coordinator_.reset();
 
   // Owned-by-all members.
   // Must be before user_education_: cancel delayed avatar IPHs first.
@@ -1264,14 +1269,11 @@ void BrowserWindowFeatures::TearDownPreBrowserWindowDestruction() {
   skills_ui_window_controller_.reset();
   tabs_from_other_devices_side_panel_coordinator_.reset();
   reading_list_side_panel_coordinator_.reset();
-  history_side_panel_coordinator_.reset();
   history_clusters_side_panel_coordinator_.reset();
   comments_side_panel_coordinator_.reset();
   bookmarks_side_panel_coordinator_.reset();
-  // TODO(crbug.com/346148093): This logic should not be gated behind a
-  // conditional.
-  if (side_panel_coordinator_) {
-    side_panel_coordinator_->TearDownPreBrowserWindowDestruction();
+  if (side_panel_ui_) {
+    side_panel_ui_->TearDownPreBrowserWindowDestruction();
   }
   scrim_view_controller_.reset();
   profile_menu_coordinator_.reset();
@@ -1320,6 +1322,9 @@ void BrowserWindowFeatures::TearDownPreBrowserWindowDestruction() {
   glic_iph_controller_.reset();
   initial_web_ui_manager_.reset();
   ai_overlay_dialog_controller_.reset();
+#if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+  agent_window_controller_.reset();
+#endif  // BUILDFLAG(ENABLE_EXTENSIONS_CORE)
 
   // Owned-by-all members.
   // contextual_tasks_* are reset first because the group is constructed last

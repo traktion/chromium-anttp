@@ -11,6 +11,7 @@
 #if BUILDFLAG(IS_ANDROID)
 #include "base/android/feature_map.h"
 #include "base/no_destructor.h"
+#include "components/omnibox/common/composebox_features.h"  // nogncheck
 #include "components/omnibox/common/jni_headers/OmniboxFeatureMap_jni.h"
 #endif
 
@@ -74,12 +75,6 @@ BASE_FEATURE(kHideContextualGroupHeaders, DISABLED);
 BASE_FEATURE(kHideSuggestionGroupHeaders,
              "OmniboxHideSuggestionGroupHeaders",
              ENABLED);
-
-// Enables local history zero-prefix suggestions in every context in which the
-// remote zero-prefix suggestions are enabled.
-// On SRPs and web pages, the corresponding zero-suggest prefetching feature
-// must also be enabled.
-BASE_FEATURE(kLocalHistoryZeroSuggestBeyondNTP, DISABLED);
 
 // Enables showing tabs from other devices in zero-prefix suggest.
 BASE_FEATURE(kOmniboxCrossDeviceTabZeroSuggest, DISABLED);
@@ -198,15 +193,6 @@ BASE_FEATURE(kOmniboxFuseboxPopupVariations, DISABLED);
 
 // Enables model subtext and popup subtext in the Fusebox popup.
 BASE_FEATURE(kOmniboxFuseboxUserEdModelSubtitles, DISABLED);
-
-// Enables the (+) attachment button IPH in the Omnibox.
-BASE_FEATURE(kOmniboxFuseboxUserEdPlusButtonIph, DISABLED);
-
-// Enables the first-time tab selection IPH in the Tab Picker.
-BASE_FEATURE(kOmniboxFuseboxUserEdTabPickerIph, DISABLED);
-
-// Enables the cold-start hint animation in the NTP search box.
-BASE_FEATURE(kOmniboxFuseboxUserEdFakeboxAnimation, DISABLED);
 
 // Enables the Fusebox guided tour and NTP promo card.
 BASE_FEATURE(kOmniboxFuseboxUserEdGuidedTour, DISABLED);
@@ -510,9 +496,6 @@ BASE_FEATURE(kOmniboxXGeoFailClosedOnPreciseLeak, ENABLED);
 // suggesting TemplateURL's search URL.
 BASE_FEATURE(kOmniboxValidateDeletionUrl, ENABLED);
 
-// When the first suggestion is a url, the favicon is shown in the status view.
-BASE_FEATURE(kExactMatchFavicons, ENABLED);
-
 // The features below allow tuning number of suggestions offered to users in
 // specific contexts. These features are default enabled and are used to control
 // related fieldtrial parameters.
@@ -556,13 +539,15 @@ BASE_FEATURE(kComposeboxUsesChromeComposeClient, ENABLED);
 BASE_FEATURE(kComposeboxAttachmentsTypedState, DISABLED);
 
 // Whether to enable Google Drive context menu option in the composebox.
-BASE_FEATURE(kComposeboxDriveContextMenuOption, DISABLED);
+BASE_FEATURE(kComposeboxDriveContextMenuOption,
+             enable_if(!IS_ANDROID && !IS_IOS));
 const base::FeatureParam<bool> kComposeboxDriveIdentityFallback{
     &kComposeboxDriveContextMenuOption, "enable_identity_fallback", true};
 
 // Whether to enable Google Drive context menu option's disclaimer flow in the
 // composebox.
-BASE_FEATURE(kComposeboxDriveContextMenuOptionDisclaimer, DISABLED);
+BASE_FEATURE(kComposeboxDriveContextMenuOptionDisclaimer,
+             enable_if(!IS_ANDROID && !IS_IOS));
 
 // For Workspace AIM, the Flow ID is the ConsentKit frontend identifier
 // (CHOICEFLOW_PCONTEXT_WORKSPACE_AIM = 76).
@@ -721,6 +706,9 @@ BASE_FEATURE(kOmniboxSessionlessVoiceSearch, ENABLED);
 // Kill switch for suppressing status icon during HTTP/HTTPS navigation.
 BASE_FEATURE(kSuppressStatusIconDuringHttpNavigation, ENABLED);
 
+// Kill switch for displaying security-oriented URLs in Omnibox suggestions.
+BASE_FEATURE(kOmniboxSuggestSecureUrls, ENABLED);
+
 // Kill switch for computing and probing alternative navigation matches for
 // intranet redirects on Android.
 BASE_FEATURE(kOmniboxAndroidIntranetRedirect, ENABLED);
@@ -767,15 +755,11 @@ static int64_t JNI_OmniboxFeatureMap_GetNativeMap(JNIEnv* env) {
       &kOmniboxMultimodalInput,
       &kOmniboxFuseboxPopupVariations,
       &kOmniboxFuseboxUserEdModelSubtitles,
-      &kOmniboxFuseboxUserEdPlusButtonIph,
-      &kOmniboxFuseboxUserEdTabPickerIph,
-      &kOmniboxFuseboxUserEdFakeboxAnimation,
       &kOmniboxFuseboxUserEdGuidedTour,
       &kAIMSuppressVerbatimMatch,
       &kAim3pEntrypoint,
       &kResetSuggestionsScroll,
       &kOmniboxPostFrameAutocompleteStart,
-      &kExactMatchFavicons,
       &kStarterPackExpansion,
       &kOmniboxSearchPrefetchOnEnterKeyDown,
       &kOmniboxSearchPrefetchOnImeActionKeyDown,
@@ -785,12 +769,15 @@ static int64_t JNI_OmniboxFeatureMap_GetNativeMap(JNIEnv* env) {
       &kOmniboxAimOpenInNewTab,
       &kOmniboxSessionlessVoiceSearch,
       &kSuppressStatusIconDuringHttpNavigation,
+      &kOmniboxSuggestSecureUrls,
       &kZeroSuggestPrefetchOnPageLoadAndTabSwitch,
       &kAndroidTabSearchCloseTabButton,
       &kOmniboxVoicePlateIntent,
       &kOmniboxNativeVectorIcons,
       &kOmniboxFuseboxNativeIcons,
-      &kOmniboxStatefulAiModeButton};
+      &kOmniboxStatefulAiModeButton,
+      &kDynamicAimFulfillment,
+      &kDynamicAimFulfillmentAndroidOmnibox};
   static base::NoDestructor<base::android::FeatureMap> kFeatureMap(
       kFeaturesExposedToJava);
   return reinterpret_cast<int64_t>(kFeatureMap.get());
@@ -807,6 +794,8 @@ BASE_FEATURE(kPlatformAgnosticXGeo, ENABLED);
 // matches for the same URL with different casing, so verbatim input casing is
 // preserved for URL paths, which may be case sensitive.
 BASE_FEATURE(kOmniboxPreserveVerbatimUrlCase, ENABLED);
+
+BASE_FEATURE(kShortcutsBackendFastStartup, DISABLED);
 
 // If enabled, Inline Location Signaling is enabled gating all development
 // and experimentation for the feature.

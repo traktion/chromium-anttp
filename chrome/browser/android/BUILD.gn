@@ -205,6 +205,7 @@ source_set("tabs_impl") {
     "//chrome/browser/preloading/prerender",
     "//chrome/browser/profiles",
     "//chrome/browser/profiles:profile",
+    "//chrome/browser/reader_mode",
     "//chrome/browser/resource_coordinator",
     "//chrome/browser/safe_browsing",
     "//chrome/browser/search_engines",
@@ -215,7 +216,6 @@ source_set("tabs_impl") {
     "//chrome/browser/subresource_filter",
     "//chrome/browser/supervised_user",
     "//chrome/browser/sync",
-    "//chrome/browser/sync_tab_context",
     "//chrome/browser/tab_contents",
     "//chrome/browser/task_manager",
     "//chrome/browser/task_manager/common",
@@ -403,6 +403,10 @@ if (is_android) {
       "//ui/color:mixers",
       "//ui/native_theme",
     ]
+  }
+
+  source_set("pref_names") {
+    sources = [ "preferences/pref_names.h" ]
   }
 
   source_set("settings_navigation_helper") {
@@ -711,6 +715,7 @@ if (is_android) {
       ":media_state_observer",
       ":oom_intervention",
       ":policy_auditor_bridge",
+      ":pref_names",
       ":profile_key_startup_accessor",
       ":profile_token",
       ":sensitivity_data_proto",
@@ -767,6 +772,7 @@ if (is_android) {
       "//chrome/browser/finds/android",
       "//chrome/browser/flags:flags_android",
       "//chrome/browser/flags:flags_android_impl",
+      "//chrome/browser/glic",
       "//chrome/browser/glic/android",
       "//chrome/browser/glic/android:jni_headers",
       "//chrome/browser/glic/browser_ui:impl",
@@ -781,6 +787,7 @@ if (is_android) {
       "//chrome/browser/mandatory_reauth/android:mandatory_reauth",
       "//chrome/browser/media",
       "//chrome/browser/media/webrtc",
+      "//chrome/browser/new_tab_page/prefs",
       "//chrome/browser/notifications:jni_headers",
       "//chrome/browser/notifications/chime/android",
       "//chrome/browser/ntp_customization",
@@ -964,6 +971,7 @@ if (is_android) {
       "//components/safe_browsing/core/browser:referring_app_info",
       "//components/safe_browsing/core/browser/password_protection:password_protection_metrics_util",
       "//components/safe_browsing/core/browser/utils",
+      "//components/safety_check:pref_names",
       "//components/saved_tab_groups/public:conversion_utils",
       "//components/search_engines/android:jni_headers",
       "//components/security_state/content/android",
@@ -1141,6 +1149,7 @@ if (is_android) {
       sources += [ "web_contents_printer.cc" ]
       deps += [
         "//chrome/browser/printing",
+        "//chrome/browser/printing/android:jni_headers",
         "//components/printing/browser",
       ]
     }
@@ -1277,6 +1286,8 @@ source_set("unit_tests") {
     "oom_intervention/near_oom_reduction_message_delegate_unittest.cc",
     "oom_intervention/oom_intervention_decider_unittest.cc",
     "persisted_tab_data/leveldb_persisted_tab_data_storage_android_factory_unittest.cc",
+    "preferences/browser_prefs_android_unittest.cc",
+    "preferences/shared_preferences_migrator_android_unittest.cc",
     "recently_closed_tabs_bridge_unittest.cc",
     "rlz/rlz_ping_handler_unittest.cc",
     "search_permissions/search_permissions_service_unittest.cc",
@@ -1295,6 +1306,7 @@ source_set("unit_tests") {
   deps = [
     ":android",
     ":oom_intervention",
+    ":pref_names",
     ":tabs_public",
     ":usage_stats_proto",
     ":window_color_provider_delegate",
@@ -1309,18 +1321,21 @@ source_set("unit_tests") {
     "//chrome/browser/autocomplete",
     "//chrome/browser/content_settings:content_settings_factory",
     "//chrome/browser/flags:flags_android",
+    "//chrome/browser/glic",
     "//chrome/browser/history",
     "//chrome/browser/keyboard_accessory/android:impl",
     "//chrome/browser/media/webrtc",
     "//chrome/browser/password_manager/factories",
     "//chrome/browser/permissions",
     "//chrome/browser/persisted_state_db",
+    "//chrome/browser/preferences:android",
     "//chrome/browser/prefs:util",
     "//chrome/browser/profiles:profile_manager",
     "//chrome/browser/renderer_host",
     "//chrome/browser/search_engines",
     "//chrome/browser/sessions",
     "//chrome/browser/sync",
+    "//chrome/browser/thumbnail/cc",
     "//chrome/browser/ui/android/tab_model",
     "//chrome/browser/ui/android/tab_model:test_support",
     "//chrome/browser/ui/contextual_search",
@@ -1357,9 +1372,12 @@ source_set("unit_tests") {
     "//components/password_manager/core/browser:test_support",
     "//components/password_manager/core/browser/password_store:test_support",
     "//components/pdf/common:constants",
+    "//components/prefs",
+    "//components/prefs:test_support",
     "//components/search_engines",
     "//components/sessions",
     "//components/sessions:session_id",
+    "//components/sync_preferences:test_support",
     "//components/sync_sessions",
     "//components/sync_sessions:test_support",
     "//components/tab_groups",

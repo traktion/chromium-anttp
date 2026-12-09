@@ -4,6 +4,7 @@
 
 #import "ios/chrome/browser/intelligence/actor/model/actor_service.h"
 
+#import <optional>
 #import <set>
 #import <string>
 #import <string_view>
@@ -11,8 +12,10 @@
 #import <vector>
 
 #import "base/functional/bind.h"
+#import "base/memory/weak_ptr.h"
 #import "base/strings/stringprintf.h"
 #import "base/strings/to_string.h"
+#import "base/test/bind.h"
 #import "base/test/gtest_util.h"
 #import "base/test/run_until.h"
 #import "base/test/scoped_feature_list.h"
@@ -27,16 +30,17 @@
 #import "components/optimization_guide/core/optimization_guide_features.h"
 #import "components/optimization_guide/proto/features/actions_data.pb.h"
 #import "components/optimization_guide/proto/hints.pb.h"
-#import "components/prefs/pref_service.h"
 #import "ios/chrome/app/background_task/features.h"
-#import "ios/chrome/browser/intelligence/actor/model/actor_enterprise_policy_checker_ios.h"
 #import "ios/chrome/browser/intelligence/actor/model/actor_service_factory.h"
 #import "ios/chrome/browser/intelligence/actor/model/actor_task.h"
 #import "ios/chrome/browser/intelligence/actor/model/actor_task_background_worker.h"
 #import "ios/chrome/browser/intelligence/actor/public/actor_task_intervention_delegate.h"
 #import "ios/chrome/browser/intelligence/actor/public/actor_task_lifecycle_observer.h"
+#import "ios/chrome/browser/intelligence/actor/public/actor_task_options.h"
 #import "ios/chrome/browser/intelligence/actor/public/actor_task_updates_observer.h"
+#import "ios/chrome/browser/intelligence/actor/public/enterprise_policy_checker.h"
 #import "ios/chrome/browser/intelligence/actor/test/fake_actor_task_intervention_delegate.h"
+#import "ios/chrome/browser/intelligence/actor/test/fake_enterprise_policy_checker.h"
 #import "ios/chrome/browser/intelligence/actor/tools/model/actor_tool_factory.h"
 #import "ios/chrome/browser/intelligence/actor/tools/model/actor_tool_request.h"
 #import "ios/chrome/browser/intelligence/actor/tools/utils/profile_context_resolver.h"
@@ -48,7 +52,6 @@
 #import "ios/chrome/browser/shared/model/browser/browser_list.h"
 #import "ios/chrome/browser/shared/model/browser/browser_list_factory.h"
 #import "ios/chrome/browser/shared/model/browser/test/test_browser.h"
-#import "ios/chrome/browser/shared/model/prefs/pref_names.h"
 #import "ios/chrome/browser/shared/model/profile/test/test_profile_ios.h"
 #import "ios/chrome/browser/shared/model/web_state_list/web_state_list.h"
 #import "ios/chrome/test/ios_chrome_scoped_testing_local_state.h"
@@ -156,8 +159,6 @@ namespace actor {
 
 namespace {
 
-constexpr int kPolicyDisabled = 1;
-
 // Id of a task that the tests never create.
 constexpr ActorTaskId kUnknownTaskId(999);
 
@@ -212,15 +213,24 @@ class MockActorTask : public ActorTask {
                   std::move(on_stopped)),
         stop_called_(stop_called) {}
 
+  // Records the reason of the next `Stop()` in `stop_reason`.
+  void RecordStopReason(std::optional<ActorTaskStoppedReason>* stop_reason) {
+    stop_reason_ = stop_reason;
+  }
+
   void Stop(ActorTaskStoppedReason stop_reason) override {
     if (stop_called_) {
       *stop_called_ = true;
+    }
+    if (stop_reason_) {
+      *stop_reason_ = stop_reason;
     }
     ActorTask::Stop(stop_reason);
   }
 
  private:
   raw_ptr<bool> stop_called_;
+  raw_ptr<std::optional<ActorTaskStoppedReason>> stop_reason_;
 };
 
 }  // namespace
@@ -251,11 +261,21 @@ class ActorServiceTest : public PlatformTest {
   }
 
  protected:
+  // Creates a non-incognito task attributed to `TestSource()` using
+  // `policy_checker`.
+  ActorTaskId CreateTaskWithPolicyChecker(
+      ActorService* service,
+      base::WeakPtr<EnterprisePolicyChecker> policy_checker,
+      const std::string& title = "Test Task") {
+    return service->CreateTask(
+        ActorTaskOptions(title, TestSource(), std::move(policy_checker)));
+  }
+
   // Creates a non-incognito task attributed to `TestSource()`.
   ActorTaskId CreateTask(ActorService* service,
                          const std::string& title = "Test Task") {
-    return service->CreateTask(title, TestSource(),
-                               /*allow_incognito_web_states=*/false);
+    return CreateTaskWithPolicyChecker(
+        service, null_policy_checker_.GetWeakPtr(), title);
   }
 
   PerformActionsResult PerformActions(
@@ -382,6 +402,7 @@ class ActorServiceTest : public PlatformTest {
 
   base::test::ScopedFeatureList scoped_feature_list_;
   web::WebTaskEnvironment task_environment_;
+  NullEnterprisePolicyChecker null_policy_checker_;
   web::ScopedTestingWebClient web_client_;
   std::unique_ptr<TestProfileIOS> profile_;
 };
@@ -766,10 +787,10 @@ TEST_F(ActorServiceTest, CreateTask_Incognito_Crashes) {
   ActorService* service = ActorServiceFactory::GetForProfile(profile_.get());
   ASSERT_NE(nullptr, service);
 
-  EXPECT_DEATH_IF_SUPPORTED(
-      service->CreateTask("Test Task", TestSource(),
-                          /*allow_incognito_web_states=*/true),
-      "");
+  ActorTaskOptions options("Test Task", TestSource(),
+                           null_policy_checker_.GetWeakPtr());
+  options.allow_incognito_web_states = true;
+  EXPECT_DEATH_IF_SUPPORTED(service->CreateTask(std::move(options)), "");
 }
 
 // Tests that GetWebStateForID returns nullptr when the task is not found.
@@ -1087,6 +1108,149 @@ TEST_F(ActorServiceTest, StopTask) {
   EXPECT_TRUE(HasTask(service, task_id));
   ASSERT_TRUE(
       base::test::RunUntil([&]() { return !HasTask(service, task_id); }));
+}
+
+// Tests that `StopTaskControllingWebState` only stops the task controlling
+// the WebState, and leaves other tasks active.
+TEST_F(ActorServiceTest, StopTaskControllingWebState) {
+  ActorService* service = ActorServiceFactory::GetForProfile(profile_.get());
+  ASSERT_NE(nullptr, service);
+
+  BrowserList* browser_list = BrowserListFactory::GetForProfile(profile_.get());
+  auto test_browser = std::make_unique<TestBrowser>(profile_.get());
+  browser_list->AddBrowser(test_browser.get());
+
+  auto controlled_web_state = std::make_unique<web::FakeWebState>();
+  web::WebState* controlled_web_state_ptr = controlled_web_state.get();
+  test_browser->GetWebStateList()->InsertWebState(
+      std::move(controlled_web_state));
+  auto other_web_state = std::make_unique<web::FakeWebState>();
+  web::WebState* other_web_state_ptr = other_web_state.get();
+  test_browser->GetWebStateList()->InsertWebState(std::move(other_web_state));
+
+  ActorTaskId controlling_task_id = CreateTask(service);
+  service->AddControlledWebState(controlling_task_id, controlled_web_state_ptr);
+  ActorTaskId other_task_id = CreateTask(service);
+  service->AddControlledWebState(other_task_id, other_web_state_ptr);
+
+  service->StopTaskControllingWebState(controlled_web_state_ptr,
+                                       ActorTaskStoppedReason::kStoppedByUser);
+  // The stop is enqueued, so the task is still active until it runs.
+  EXPECT_NE(nullptr, GetTask(service, controlling_task_id));
+
+  ASSERT_TRUE(base::test::RunUntil(
+      [&]() { return !HasTask(service, controlling_task_id); }));
+  EXPECT_NE(nullptr, GetTask(service, other_task_id));
+
+  browser_list->RemoveBrowser(test_browser.get());
+}
+
+// Tests that `StopTaskControllingWebState` stops with the given reason, and
+// that it stops every task controlling the WebState as long as a WebState can
+// still be controlled by several tasks.
+// TODO(crbug.com/592706874): Use a single task once it is enforced.
+TEST_F(ActorServiceTest, StopTaskControllingWebState_MultipleTasks) {
+  ActorService* service = ActorServiceFactory::GetForProfile(profile_.get());
+  ASSERT_NE(nullptr, service);
+
+  BrowserList* browser_list = BrowserListFactory::GetForProfile(profile_.get());
+  auto test_browser = std::make_unique<TestBrowser>(profile_.get());
+  browser_list->AddBrowser(test_browser.get());
+
+  auto fake_web_state = std::make_unique<web::FakeWebState>();
+  web::WebState* fake_web_state_ptr = fake_web_state.get();
+  test_browser->GetWebStateList()->InsertWebState(std::move(fake_web_state));
+
+  std::optional<ActorTaskStoppedReason> first_stop_reason;
+  std::optional<ActorTaskStoppedReason> second_stop_reason;
+  ActorTaskId first_task_id = CreateTask(service);
+  ActorTaskId second_task_id = CreateTask(service);
+  const auto swap_with_recording_task =
+      [&](ActorTaskId task_id,
+          std::optional<ActorTaskStoppedReason>* stop_reason) {
+        auto task = std::make_unique<MockActorTask>(
+            task_id, "Test Task", /*allow_incognito_web_states=*/false,
+            GetJournal(service), GetToolFactory(service),
+            GetProfileContextResolver(service), browser_list,
+            MakeOnStoppedCallback(service, task_id), /*stop_called=*/nullptr);
+        task->RecordStopReason(stop_reason);
+        SwapTask(service, task_id, std::move(task));
+      };
+  swap_with_recording_task(first_task_id, &first_stop_reason);
+  swap_with_recording_task(second_task_id, &second_stop_reason);
+  service->AddControlledWebState(first_task_id, fake_web_state_ptr);
+  service->AddControlledWebState(second_task_id, fake_web_state_ptr);
+
+  service->StopTaskControllingWebState(fake_web_state_ptr,
+                                       ActorTaskStoppedReason::kTabDetached);
+
+  ASSERT_TRUE(base::test::RunUntil([&]() {
+    return !HasTask(service, first_task_id) &&
+           !HasTask(service, second_task_id);
+  }));
+  EXPECT_EQ(ActorTaskStoppedReason::kTabDetached, first_stop_reason);
+  EXPECT_EQ(ActorTaskStoppedReason::kTabDetached, second_stop_reason);
+
+  browser_list->RemoveBrowser(test_browser.get());
+}
+
+// Tests that `StopTaskControllingWebState` stops the task even if the
+// WebState is closed before the enqueued stop runs.
+TEST_F(ActorServiceTest, StopTaskControllingWebState_WebStateClosedFirst) {
+  ActorService* service = ActorServiceFactory::GetForProfile(profile_.get());
+  ASSERT_NE(nullptr, service);
+
+  BrowserList* browser_list = BrowserListFactory::GetForProfile(profile_.get());
+  auto test_browser = std::make_unique<TestBrowser>(profile_.get());
+  browser_list->AddBrowser(test_browser.get());
+
+  auto fake_web_state = std::make_unique<web::FakeWebState>();
+  web::WebState* fake_web_state_ptr = fake_web_state.get();
+  test_browser->GetWebStateList()->InsertWebState(std::move(fake_web_state));
+
+  ActorTaskId task_id = CreateTask(service);
+  service->AddControlledWebState(task_id, fake_web_state_ptr);
+
+  service->StopTaskControllingWebState(fake_web_state_ptr,
+                                       ActorTaskStoppedReason::kStoppedByUser);
+  test_browser->GetWebStateList()->CloseWebStateAt(
+      0, WebStateList::ClosingReason::kUserAction);
+
+  ASSERT_TRUE(
+      base::test::RunUntil([&]() { return !HasTask(service, task_id); }));
+
+  browser_list->RemoveBrowser(test_browser.get());
+}
+
+// Tests that `StopTaskControllingWebState` leaves tasks active when none
+// controls the WebState.
+TEST_F(ActorServiceTest, StopTaskControllingWebState_NotControlled) {
+  ActorService* service = ActorServiceFactory::GetForProfile(profile_.get());
+  ASSERT_NE(nullptr, service);
+
+  ActorTaskId task_id = CreateTask(service);
+  web::FakeWebState uncontrolled_web_state;
+
+  service->StopTaskControllingWebState(&uncontrolled_web_state,
+                                       ActorTaskStoppedReason::kStoppedByUser);
+  FlushCurrentSequence();
+
+  EXPECT_NE(nullptr, GetTask(service, task_id));
+}
+
+// Tests that `StopTaskControllingWebState` leaves tasks active when given no
+// WebState.
+TEST_F(ActorServiceTest, StopTaskControllingWebState_NullWebState) {
+  ActorService* service = ActorServiceFactory::GetForProfile(profile_.get());
+  ASSERT_NE(nullptr, service);
+
+  ActorTaskId task_id = CreateTask(service);
+
+  service->StopTaskControllingWebState(nullptr,
+                                       ActorTaskStoppedReason::kStoppedByUser);
+  FlushCurrentSequence();
+
+  EXPECT_NE(nullptr, GetTask(service, task_id));
 }
 
 // Test that a task-scoped observer only receives updates for its task and
@@ -1494,7 +1658,8 @@ TEST_F(ActorServiceTest, ShutdownDropsQueuedCommands) {
   EXPECT_FALSE(future.IsReady());
 }
 
-// Tests that a stop still queued when the service shuts down never runs.
+// Tests that a stop still queued when the service shuts down never runs, nor
+// its callback.
 TEST_F(ActorServiceTest, ShutdownDropsQueuedStop) {
   ActorService* service = ActorServiceFactory::GetForProfile(profile_.get());
   ASSERT_NE(nullptr, service);
@@ -1509,12 +1674,15 @@ TEST_F(ActorServiceTest, ShutdownDropsQueuedStop) {
                BrowserListFactory::GetForProfile(profile_.get()),
                MakeOnStoppedCallback(service, task_id), &stop_called));
 
-  service->StopTask(task_id, ActorTaskStoppedReason::kStoppedByUser);
+  base::test::TestFuture<void> stop_future;
+  service->StopTask(task_id, ActorTaskStoppedReason::kStoppedByUser,
+                    stop_future.GetCallback());
   service->Shutdown();
   // Drain the sequence: dropped work has no observable effect to wait on.
   FlushCurrentSequence();
 
   EXPECT_FALSE(stop_called);
+  EXPECT_FALSE(stop_future.IsReady());
 }
 
 // Tests that an interrupt still queued when the service shuts down never asks
@@ -2523,55 +2691,150 @@ TEST_F(ActorServiceTest, ObserversRemovedBeforeStopDeliveryAreNotNotified) {
   EXPECT_EQ(0, scoped_observer.stateChangeCount);
 }
 
-// Test that `CreateTask()` returns a null ID and creates no task when web
-// actuation is disabled by enterprise policy.
-TEST_F(ActorServiceTest, Create_BlockedByEnterprisePolicy) {
-  profile_->GetPrefs()->SetInteger(prefs::kGeminiActOnWebSettings,
-                                   kPolicyDisabled);
-
+// Tests that `CreateTask()` returns a null ID and creates no task when passed a
+// null policy checker weak pointer.
+TEST_F(ActorServiceTest, CreateTaskRejectedWhenPolicyCheckerIsNull) {
   ActorService* service = ActorServiceFactory::GetForProfile(profile_.get());
   ASSERT_NE(nullptr, service);
 
-  ActorTaskId task_id = CreateTask(service);
+  ActorTaskId task_id = CreateTaskWithPolicyChecker(service, nullptr);
   EXPECT_TRUE(task_id.is_null());
   EXPECT_EQ(std::nullopt, service->GetActiveTaskState());
 }
 
-// Test that disabling web actuation via enterprise policy stops all active
-// tasks.
-TEST_F(ActorServiceTest, CanActOnWebChanged_StopsActiveTasksWhenDisabled) {
+// Tests that `CreateTask()` returns a null ID and creates no task when its
+// policy checker reports that acting on the web is disallowed.
+TEST_F(ActorServiceTest,
+       CreateTaskRejectedWhenPolicyCheckerDisallowsActuation) {
   ActorService* service = ActorServiceFactory::GetForProfile(profile_.get());
   ASSERT_NE(nullptr, service);
 
-  ActorTaskId task_id = CreateTask(service);
-  ASSERT_FALSE(task_id.is_null());
-  ASSERT_TRUE(HasTask(service, task_id));
-
-  profile_->GetPrefs()->SetInteger(prefs::kGeminiActOnWebSettings,
-                                   kPolicyDisabled);
-
-  EXPECT_TRUE(
-      base::test::RunUntil([&]() { return !HasTask(service, task_id); }));
+  FakeEnterprisePolicyChecker policy_checker(/*can_act_on_web=*/false);
+  ActorTaskId task_id =
+      CreateTaskWithPolicyChecker(service, policy_checker.GetWeakPtr());
+  EXPECT_TRUE(task_id.is_null());
+  EXPECT_EQ(std::nullopt, service->GetActiveTaskState());
 }
 
-// Test that `PerformActions()` rejects with `kActionsBlockedByEnterprisePolicy`
-// when web actuation is disabled by enterprise policy.
-TEST_F(ActorServiceTest, PerformActions_RejectedWhenBlockedByEnterprisePolicy) {
-  profile_->GetPrefs()->SetInteger(prefs::kGeminiActOnWebSettings,
-                                   kPolicyDisabled);
-
+// Tests that a policy checker flipping to disabled stops only the task bound to
+// that checker (with `kBrowserFailure`) and leaves sibling tasks active.
+TEST_F(ActorServiceTest, PolicyCheckerDisablingStopsOnlyAssociatedTask) {
   ActorService* service = ActorServiceFactory::GetForProfile(profile_.get());
   ASSERT_NE(nullptr, service);
 
-  const ActorTaskId task_id(1);
-  SwapTask(
-      service, task_id,
-      std::make_unique<ActorTask>(
-          task_id, "Test Task", TestSource(),
-          /*allow_incognito_web_states=*/false, GetJournal(service),
-          GetToolFactory(service), GetProfileContextResolver(service),
-          BrowserListFactory::GetForProfile(profile_.get()),
-          /*policy_checker=*/nullptr, MakeOnStoppedCallback(service, task_id)));
+  FakeEnterprisePolicyChecker first_checker(/*can_act_on_web=*/true);
+  FakeEnterprisePolicyChecker second_checker(/*can_act_on_web=*/true);
+  ActorTaskId first_task_id = CreateTaskWithPolicyChecker(
+      service, first_checker.GetWeakPtr(), "First Task");
+  ActorTaskId second_task_id = CreateTaskWithPolicyChecker(
+      service, second_checker.GetWeakPtr(), "Second Task");
+  ASSERT_FALSE(first_task_id.is_null());
+  ASSERT_FALSE(second_task_id.is_null());
+
+  std::optional<ActorTaskStoppedReason> first_stop_reason;
+  auto recording_task = std::make_unique<MockActorTask>(
+      first_task_id, "First Task", /*allow_incognito_web_states=*/false,
+      GetJournal(service), GetToolFactory(service),
+      GetProfileContextResolver(service),
+      BrowserListFactory::GetForProfile(profile_.get()),
+      MakeOnStoppedCallback(service, first_task_id), /*stop_called=*/nullptr);
+  recording_task->RecordStopReason(&first_stop_reason);
+  SwapTask(service, first_task_id, std::move(recording_task));
+
+  first_checker.SetCanActOnWeb(false);
+
+  EXPECT_TRUE(
+      base::test::RunUntil([&]() { return !HasTask(service, first_task_id); }));
+  EXPECT_EQ(ActorTaskStoppedReason::kBrowserFailure, first_stop_reason);
+  EXPECT_TRUE(HasTask(service, second_task_id));
+
+  PerformActionsResult second_result = PerformActions(service, second_task_id);
+  EXPECT_TRUE(second_result.action_results.empty());
+}
+
+// Tests that two active tasks sharing the same policy checker both stop with
+// `kBrowserFailure` when that checker flips to disabled.
+TEST_F(ActorServiceTest, SharedPolicyCheckerDisablingStopsAllAssociatedTasks) {
+  ActorService* service = ActorServiceFactory::GetForProfile(profile_.get());
+  ASSERT_NE(nullptr, service);
+
+  FakeEnterprisePolicyChecker shared_checker(/*can_act_on_web=*/true);
+  ActorTaskId first_task_id = CreateTaskWithPolicyChecker(
+      service, shared_checker.GetWeakPtr(), "First Task");
+  ActorTaskId second_task_id = CreateTaskWithPolicyChecker(
+      service, shared_checker.GetWeakPtr(), "Second Task");
+  ASSERT_FALSE(first_task_id.is_null());
+  ASSERT_FALSE(second_task_id.is_null());
+
+  std::optional<ActorTaskStoppedReason> first_stop_reason;
+  auto first_recording_task = std::make_unique<MockActorTask>(
+      first_task_id, "First Task", /*allow_incognito_web_states=*/false,
+      GetJournal(service), GetToolFactory(service),
+      GetProfileContextResolver(service),
+      BrowserListFactory::GetForProfile(profile_.get()),
+      MakeOnStoppedCallback(service, first_task_id), /*stop_called=*/nullptr);
+  first_recording_task->RecordStopReason(&first_stop_reason);
+  SwapTask(service, first_task_id, std::move(first_recording_task));
+
+  std::optional<ActorTaskStoppedReason> second_stop_reason;
+  auto second_recording_task = std::make_unique<MockActorTask>(
+      second_task_id, "Second Task", /*allow_incognito_web_states=*/false,
+      GetJournal(service), GetToolFactory(service),
+      GetProfileContextResolver(service),
+      BrowserListFactory::GetForProfile(profile_.get()),
+      MakeOnStoppedCallback(service, second_task_id), /*stop_called=*/nullptr);
+  second_recording_task->RecordStopReason(&second_stop_reason);
+  SwapTask(service, second_task_id, std::move(second_recording_task));
+
+  shared_checker.SetCanActOnWeb(false);
+
+  EXPECT_TRUE(base::test::RunUntil([&]() {
+    return !HasTask(service, first_task_id) &&
+           !HasTask(service, second_task_id);
+  }));
+  EXPECT_EQ(ActorTaskStoppedReason::kBrowserFailure, first_stop_reason);
+  EXPECT_EQ(ActorTaskStoppedReason::kBrowserFailure, second_stop_reason);
+}
+
+// Tests that `PerformActions()` rejects with
+// `kActionsBlockedByEnterprisePolicy` when a live task's policy checker
+// disallows actuation before the queued command runs.
+TEST_F(ActorServiceTest,
+       PerformActionsRejectedWhenPolicyCheckerDisallowsActuation) {
+  ActorService* service = ActorServiceFactory::GetForProfile(profile_.get());
+  ASSERT_NE(nullptr, service);
+
+  FakeEnterprisePolicyChecker policy_checker(/*can_act_on_web=*/true);
+  ActorTaskId task_id =
+      CreateTaskWithPolicyChecker(service, policy_checker.GetWeakPtr());
+  ASSERT_FALSE(task_id.is_null());
+
+  base::test::TestFuture<PerformActionsResult> future;
+  service->PerformActions(task_id, /*actions=*/{}, "Update",
+                          /*added_writable_mainframe_origins=*/{},
+                          future.GetCallback());
+  policy_checker.SetCanActOnWeb(false);
+
+  PerformActionsResult result = future.Take();
+  ASSERT_EQ(1u, result.action_results.size());
+  EXPECT_EQ(mojom::ActionResultCode::kActionsBlockedByEnterprisePolicy,
+            result.action_results[0].tool_result.code());
+}
+
+// Tests that `PerformActions()` fails closed with
+// `kActionsBlockedByEnterprisePolicy` after the task's policy checker is
+// destroyed and its weak pointer is invalidated.
+TEST_F(ActorServiceTest, PerformActionsFailsClosedWhenPolicyCheckerDestroyed) {
+  ActorService* service = ActorServiceFactory::GetForProfile(profile_.get());
+  ASSERT_NE(nullptr, service);
+
+  auto policy_checker =
+      std::make_unique<FakeEnterprisePolicyChecker>(/*can_act_on_web=*/true);
+  ActorTaskId task_id =
+      CreateTaskWithPolicyChecker(service, policy_checker->GetWeakPtr());
+  ASSERT_FALSE(task_id.is_null());
+
+  policy_checker.reset();
 
   PerformActionsResult result = PerformActions(service, task_id);
   ASSERT_EQ(1u, result.action_results.size());
@@ -2633,6 +2896,49 @@ TEST_F(ActorServiceTest, PerformActions_GrantsWritableMainframeOrigins) {
   web_state_ptr->ShouldAllowResponse(blocked_response, response_info,
                                      blocked_future.GetCallback());
   EXPECT_TRUE(blocked_future.Get().ShouldCancelNavigation());
+}
+
+// Tests that `StopTask()` invokes its completion callback after stopping and
+// destroying an active task, including when a prior stop is already queued,
+// and also invokes it when the task is already gone.
+TEST_F(ActorServiceTest, StopTask_InvokesCallbackAfterStopping) {
+  ActorService* service = ActorServiceFactory::GetForProfile(profile_.get());
+  ASSERT_NE(nullptr, service);
+
+  ActorTaskId task_id = CreateTask(service);
+  ASSERT_NE(nullptr, GetTask(service, task_id));
+
+  base::test::TestFuture<void> stop_future;
+  bool task_destroyed_before_callback = false;
+  service->StopTask(task_id, ActorTaskStoppedReason::kStoppedByUser,
+                    base::BindLambdaForTesting([&]() {
+                      task_destroyed_before_callback =
+                          !HasTask(service, task_id);
+                      stop_future.SetValue();
+                    }));
+  ASSERT_TRUE(stop_future.Wait());
+  EXPECT_TRUE(task_destroyed_before_callback);
+
+  // A callback passed while a prior stop is queued runs once the task is
+  // destroyed.
+  ActorTaskId queued_task_id = CreateTask(service);
+  service->StopTask(queued_task_id, ActorTaskStoppedReason::kStoppedByUser);
+  base::test::TestFuture<void> queued_future;
+  bool queued_task_destroyed_before_callback = false;
+  service->StopTask(queued_task_id, ActorTaskStoppedReason::kStoppedByUser,
+                    base::BindLambdaForTesting([&]() {
+                      queued_task_destroyed_before_callback =
+                          !HasTask(service, queued_task_id);
+                      queued_future.SetValue();
+                    }));
+  ASSERT_TRUE(queued_future.Wait());
+  EXPECT_TRUE(queued_task_destroyed_before_callback);
+
+  // Stopping a task that is already gone still runs the callback.
+  base::test::TestFuture<void> already_gone_future;
+  service->StopTask(task_id, ActorTaskStoppedReason::kStoppedByUser,
+                    already_gone_future.GetCallback());
+  EXPECT_TRUE(already_gone_future.Wait());
 }
 
 }  // namespace actor

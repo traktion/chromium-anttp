@@ -4,8 +4,6 @@
 
 package org.chromium.chrome.browser.safety_hub;
 
-import static org.chromium.build.NullUtil.assumeNonNull;
-
 import android.content.Context;
 import android.view.LayoutInflater;
 import android.view.ViewGroup;
@@ -33,7 +31,6 @@ import java.util.function.Supplier;
 @NullMarked
 public class SafetyHubMagicStackBuilder implements ModuleProviderBuilder {
     private final Context mContext;
-    private final OneshotSupplier<ProfileProvider> mProfileProviderSupplier;
     private final TabModelSelector mTabModelSelector;
     private final Supplier<ModalDialogManager> mModalDialogManagerSupplier;
 
@@ -43,13 +40,12 @@ public class SafetyHubMagicStackBuilder implements ModuleProviderBuilder {
             TabModelSelector tabModelSelector,
             Supplier<ModalDialogManager> modalDialogManagerSupplier) {
         mContext = context;
-        mProfileProviderSupplier = profileProviderSupplier;
         mTabModelSelector = tabModelSelector;
         mModalDialogManagerSupplier = modalDialogManagerSupplier;
 
         // On a cold start the builder is created before native is initialized, so the metric is
         // recorded once the activity's profile is available, to read that profile's setting.
-        mProfileProviderSupplier.onAvailable(this::recordMetricForMagicStackSettingState);
+        profileProviderSupplier.onAvailable(this::recordMetricForMagicStackSettingState);
     }
 
     /**
@@ -67,7 +63,7 @@ public class SafetyHubMagicStackBuilder implements ModuleProviderBuilder {
     @Override
     public boolean build(
             ModuleDelegate moduleDelegate, Callback<ModuleProvider> onModuleBuiltCallback) {
-        Profile profile = assumeNonNull(mProfileProviderSupplier.get()).getOriginalProfile();
+        Profile profile = moduleDelegate.getProfile();
         SafetyHubMagicStackCoordinator coordinator =
                 new SafetyHubMagicStackCoordinator(
                         mContext,
@@ -92,10 +88,8 @@ public class SafetyHubMagicStackBuilder implements ModuleProviderBuilder {
     }
 
     @Override
-    public boolean isEligible() {
+    public boolean isEligible(Profile profile) {
         // The Safety Hub is not fully supported on Automotive.
-        if (DeviceInfo.isAutomotive()) return false;
-
-        return mProfileProviderSupplier.get() != null;
+        return !DeviceInfo.isAutomotive();
     }
 }

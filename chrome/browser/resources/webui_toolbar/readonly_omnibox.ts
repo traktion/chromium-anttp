@@ -52,6 +52,7 @@ interface OmniboxInputDelegate {
   handleDropFile(
       element: ReadonlyOmniboxElement, dragFile: OmniboxActionDropFile): void;
   handleDragStart(element: ReadonlyOmniboxElement): void;
+  handleTabSwitchRendered(version: number): void;
 }
 
 // Implementation of input handling that works by forwarding the relevant
@@ -195,6 +196,12 @@ class MojoOmniboxInputDelegate implements OmniboxInputDelegate {
       dragStart: {},
     });
   }
+
+  handleTabSwitchRendered(version: number): void {
+    this.browserProxy_.toolbarUIHandler.onOmniboxAction({
+      tabSwitchPainted: version,
+    });
+  }
 }
 
 enum UnelisionGesture {
@@ -266,6 +273,7 @@ export class ReadonlyOmniboxElement extends CrLitElement {
   accessor browserOmniboxState: OmniboxViewState = {
     browserVersion: 0,
     uiVersion: 0,
+    tabSwitchVersion: 0,
     formattedFullUrl: '',
     textPieces: [],
     placeholder: null,
@@ -501,6 +509,14 @@ export class ReadonlyOmniboxElement extends CrLitElement {
       } else {
         this.maybeClearAccessibilityPseudoFocus_();
       }
+
+      const currentTabVersion = this.omniboxViewState.tabSwitchVersion;
+      const oldViewState = changedProperties.get('omniboxViewState');
+      if (oldViewState && currentTabVersion !== oldViewState.tabSwitchVersion) {
+        this.updateComplete.then(() => {
+          this.inputDelegate_.handleTabSwitchRendered(currentTabVersion);
+        });
+      }
     } else if (
         changedProperties.has('isComposing') && !this.isComposing &&
         this.omniboxViewState.inlineAutocompletion.length > 0) {
@@ -550,6 +566,7 @@ export class ReadonlyOmniboxElement extends CrLitElement {
         case FocusRequestTarget.kUnspecified:
         case FocusRequestTarget.kFirstFocusable:
         case FocusRequestTarget.kAppMenu:
+        case FocusRequestTarget.kPermissionRequestChip:
           // Not relevant here.
           return;
 
@@ -916,7 +933,7 @@ export class ReadonlyOmniboxElement extends CrLitElement {
   private updateStateFromTextInput(): boolean {
     let changed = false;
     const inputState = this.$.textInput.lastInput();
-    const newUserText = inputState ? inputState.text : '';
+    const newUserText = inputState.text;
     const oldValue = this.userText;
     const oldInline = this.omniboxViewState.inlineAutocompletion;
     const oldAll = oldValue + oldInline;
@@ -926,7 +943,7 @@ export class ReadonlyOmniboxElement extends CrLitElement {
       this.omniboxViewState.inlineAutocompletion =
           oldAll.substring(newUserText.length);
     } else {
-      const newInlineAutocompletion = inputState ? inputState.inline : '';
+      const newInlineAutocompletion = inputState.inline;
       if (this.userText !== newUserText ||
           this.omniboxViewState.inlineAutocompletion !==
               newInlineAutocompletion) {

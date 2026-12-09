@@ -402,30 +402,6 @@ bool IsGoogleAiModeUrl(GURL url) {
 
 }  // namespace
 
-// TemplateURLService::LessWithPrefix -----------------------------------------
-
-class TemplateURLService::LessWithPrefix {
- public:
-  // We want to find the set of keywords that begin with a prefix.  The STL
-  // algorithms will return the set of elements that are "equal to" the
-  // prefix, where "equal(x, y)" means "!(cmp(x, y) || cmp(y, x))".  When
-  // cmp() is the typical std::less<>, this results in lexicographic equality;
-  // we need to extend this to mark a prefix as "not less than" a keyword it
-  // begins, which will cause the desired elements to be considered "equal to"
-  // the prefix.  Note: this is still a strict weak ordering, as required by
-  // equal_range() (though I will not prove that here).
-  //
-  // Unfortunately the calling convention is not "prefix and element" but
-  // rather "two elements", so we pass the prefix as a fake "element" which has
-  // a NULL KeywordDataElement pointer.
-  bool operator()(const KeywordToTURL::value_type& elem1,
-                  const KeywordToTURL::value_type& elem2) const {
-    return (elem1.second == nullptr)
-               ? (elem2.first.compare(0, elem1.first.length(), elem1.first) > 0)
-               : (elem1.first < elem2.first);
-  }
-};
-
 // TemplateURLService::Scoper -------------------------------------------------
 
 class TemplateURLService::Scoper {
@@ -532,10 +508,10 @@ class TemplateURLService::PreLoadingProviders {
   // Returns the best `TemplateURL` found with a URL using the specified `host`,
   // or nullptr if no such URL can be found.
   const TemplateURL* GetTemplateURLForHost(
-      const std::string& host,
+      std::string_view host,
       const SearchTermsData& search_terms_data) const {
     return GetTemplateURLForSelector(base::BindRepeating(
-        [](const std::string& host, const SearchTermsData* search_terms_data,
+        [](std::string_view host, const SearchTermsData* search_terms_data,
            const TemplateURL& turl) {
           return turl.GenerateSearchURL(*search_terms_data).host() == host;
         },
@@ -746,15 +722,10 @@ void TemplateURLService::AddMatchingKeywords(const std::u16string& prefix,
     return;
   }
 
-  // Find matching keyword range.  Searches the element map for keywords
-  // beginning with |prefix| and stores the endpoints of the resulting set in
-  // |match_range|.
-  const auto match_range(std::equal_range(
-      keyword_to_turl_.begin(), keyword_to_turl_.end(),
-      typename KeywordToTURL::value_type(prefix, nullptr), LessWithPrefix()));
-
-  // Add to vector of matching keywords.
-  for (auto i = match_range.first; i != match_range.second; ++i) {
+  // Keywords beginning with `prefix` sort contiguously from `prefix` itself.
+  // `std::equal_range()` would step through the whole map to find them.
+  for (auto i = keyword_to_turl_.lower_bound(prefix);
+       i != keyword_to_turl_.end() && i->first.starts_with(prefix); ++i) {
     if (!supports_replacement_only ||
         i->second->url_ref().SupportsReplacement(search_terms_data())) {
       turls->push_back(i->second);
@@ -805,15 +776,14 @@ const TemplateURL* TemplateURLService::GetTemplateURLForGUID(
                  : pre_loading_providers_->GetTemplateURLForGUID(sync_guid);
 }
 
-TemplateURL* TemplateURLService::GetTemplateURLForHost(
-    const std::string& host) {
+TemplateURL* TemplateURLService::GetTemplateURLForHost(std::string_view host) {
   return const_cast<TemplateURL*>(
       static_cast<const TemplateURLService*>(this)->GetTemplateURLForHost(
           host));
 }
 
 const TemplateURL* TemplateURLService::GetTemplateURLForHost(
-    const std::string& host) const {
+    std::string_view host) const {
   if (loaded_) {
     // `provider_map_` takes care of finding the best TemplateURL for `host`.
     return provider_map_->GetTemplateURLForHost(host);
@@ -1868,7 +1838,7 @@ void TemplateURLService::OnWebDataServiceRequestDone(
     initial_keywords_database_country_ =
         keyword_result.metadata.builtin_keyword_country;
     GetSearchProvidersUsingKeywordResult(
-        keyword_result, web_data_service_.get(), &prefs_.get(),
+        keyword_result, web_data_service_.get(),
         prepopulate_data_resolver_.get(), template_urls.get(),
         (default_search_provider_source_ == DefaultSearchManager::FROM_USER)
             ? pre_loading_providers_->default_search_provider()

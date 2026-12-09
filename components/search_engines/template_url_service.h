@@ -239,8 +239,8 @@ class TemplateURLService final : public WebDataServiceConsumer,
 
   // Returns the best `TemplateURL` found with a URL using the specified `host`,
   // or nullptr if there are no such TemplateURLs.
-  TemplateURL* GetTemplateURLForHost(const std::string& host);
-  const TemplateURL* GetTemplateURLForHost(const std::string& host) const;
+  TemplateURL* GetTemplateURLForHost(std::string_view host);
+  const TemplateURL* GetTemplateURLForHost(std::string_view host) const;
 
   // Looks up `id` and returns the best `TemplateURL` for it. Returns
   // `nullptr` if the id was not found.
@@ -745,10 +745,6 @@ class TemplateURLService final : public WebDataServiceConsumer,
     // Boundary value.
     DSP_CHANGE_MAX,
   };
-
-  // Helper functor for FindMatchingKeywords(), for finding the range of
-  // keywords which begin with a prefix.
-  class LessWithPrefix;
 
   // Used to defer notifications until the last Scoper is destroyed by leaving
   // the scope of a code block.

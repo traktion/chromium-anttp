@@ -13,6 +13,7 @@ if (is_android) {
 fuzzable_proto_library("optimization_guide_proto") {
   proto_in_dir = "//"
   sources = [
+    "android_solution_config.proto",
     "autocomplete_scoring_model_metadata.proto",
     "autofill_field_classification_model_metadata.proto",
     "category_classifier_metadata.proto",
@@ -45,6 +46,7 @@ fuzzable_proto_library("optimization_guide_proto") {
     "features/finds.proto",
     "features/forms_classifications.proto",
     "features/gemini_antiscam_protection.proto",
+    "features/glic_action_first_suggestions.proto",
     "features/history_answer.proto",
     "features/history_query.proto",
     "features/history_query_intent.proto",

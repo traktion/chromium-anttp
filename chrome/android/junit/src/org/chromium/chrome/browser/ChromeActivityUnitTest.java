@@ -93,6 +93,7 @@ import org.chromium.chrome.browser.readaloud.ReadAloudController;
 import org.chromium.chrome.browser.reader_mode.ReaderModeManager;
 import org.chromium.chrome.browser.settings.SettingsActivity;
 import org.chromium.chrome.browser.settings.SettingsPage;
+import org.chromium.chrome.browser.shortcuts.BrowserShortcutManager;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.TabDestroyStatus;
 import org.chromium.chrome.browser.tab.TabLaunchType;
@@ -117,10 +118,13 @@ import org.chromium.content_public.browser.LoadUrlParams;
 import org.chromium.content_public.browser.RenderFrameHost;
 import org.chromium.content_public.browser.WebContents;
 import org.chromium.content_public.common.ContentSwitches;
+import org.chromium.ui.base.KeyEventPreHandleResult;
 import org.chromium.ui.base.TestActivity;
+import org.chromium.ui.base.UiAndroidFeatures;
 import org.chromium.ui.display.DisplayUtil;
 import org.chromium.ui.theme.ThemeResourceWrapper;
 import org.chromium.ui.theme.ThemeResourceWrapperProvider;
+import org.chromium.ui.util.KeyEventUtils;
 import org.chromium.url.JUnitTestGURLs;
 
 /** Unit tests for ChromeActivity. */
@@ -153,6 +157,7 @@ public class ChromeActivityUnitTest {
     @Mock ProfileManager.Natives mProfileManagerJni;
     @Mock private TabStateThemeResourceProvider mThemeResourceProvider;
     @Mock LayoutManagerImpl mLayoutManagerMock;
+    @Mock TabReparentingController mTabReparentingController;
     @Captor ArgumentCaptor<LoadUrlParams> mLoadUrlParamsCaptor;
 
     private final SettableMonotonicObservableSupplier<ReadAloudController>
@@ -164,6 +169,10 @@ public class ChromeActivityUnitTest {
         private boolean mAreTabModelsInitialized;
         private boolean mIsTablet;
         private boolean mIsFinishing;
+        private boolean mStubDoRecreateActivity;
+        private int mDoRecreateActivityCount;
+        private boolean mConsumeOnKeyDown;
+        private boolean mNativeInitialized;
         private @Nullable Intent mStartedActivityIntent;
         private @Nullable View mCurrentFocus;
         private @Nullable Resources mResources;
@@ -335,7 +344,16 @@ public class ChromeActivityUnitTest {
         }
 
         @Override
+        protected void recreateActivity() {
+            super.recreateActivity();
+        }
+
+        @Override
         protected boolean doRecreateActivity() {
+            mDoRecreateActivityCount++;
+            if (mStubDoRecreateActivity) {
+                return true;
+            }
             return super.doRecreateActivity();
         }
 
@@ -352,7 +370,12 @@ public class ChromeActivityUnitTest {
         @Override
         public boolean onKeyDown(int keyCode, KeyEvent event) {
             // Avoid Activity#onKeyDown dereferencing null mWindow on unattached TestChromeActivity.
-            return false;
+            return mConsumeOnKeyDown;
+        }
+
+        @Override
+        public boolean didFinishNativeInitialization() {
+            return mNativeInitialized;
         }
 
         @Override
@@ -863,14 +886,28 @@ public class ChromeActivityUnitTest {
 
     @Test
     public void testDoRecreateActivity_SkipsPrepareWhenFinishing() {
-        TabReparentingController reparentingController = mock(TabReparentingController.class);
         TestChromeActivity chromeActivity = new TestChromeActivity();
-        chromeActivity.setTabReparentingControllerForTesting(reparentingController);
+        chromeActivity.setTabReparentingControllerForTesting(mTabReparentingController);
         chromeActivity.mIsFinishing = true;
 
         assertFalse(chromeActivity.doRecreateActivity());
         verify(mRootUiCoordinatorMock, never()).prepareUiState();
-        verify(reparentingController, never()).prepareTabsForReparenting(anyLong());
+        verify(mTabReparentingController, never()).prepareTabsForReparenting(anyLong());
+    }
+
+    @Test
+    public void testRecreateActivity_delegatesToDoRecreateActivity() {
+        TestChromeActivity chromeActivity = new TestChromeActivity();
+        chromeActivity.mStubDoRecreateActivity = true;
+        chromeActivity.setTabReparentingControllerForTesting(mTabReparentingController);
+
+        chromeActivity.mIsFinishing = true;
+        chromeActivity.recreateActivity();
+        assertEquals(0, chromeActivity.mDoRecreateActivityCount);
+
+        chromeActivity.mIsFinishing = false;
+        chromeActivity.recreateActivity();
+        assertEquals(1, chromeActivity.mDoRecreateActivityCount);
     }
 
     @Test
@@ -1146,5 +1183,95 @@ public class ChromeActivityUnitTest {
         Resources resources = mock(Resources.class);
         when(resources.getConfiguration()).thenReturn(config);
         chromeActivity.mResources = resources;
+    }
+
+    @Test
+    @EnableFeatures(UiAndroidFeatures.ANDROID_UNIFIED_KEYBOARD_SHORTCUTS)
+    public void testUnifiedShortcuts_DispatchIgnoresSystemKeysAndConsumesPreNativeSearchMenu() {
+        TestChromeActivity chromeActivity = new TestChromeActivity();
+        chromeActivity.mConsumeOnKeyDown = true;
+        KeyEventUtils.setIsFromAlphabeticKeyboardForTesting(false);
+
+        assertTrue(
+                chromeActivity.dispatchKeyEvent(
+                        new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A)));
+        assertFalse(
+                chromeActivity.dispatchKeyEvent(
+                        new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_TV)));
+        assertFalse(
+                chromeActivity.dispatchKeyEvent(
+                        new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_F1)));
+        KeyEventUtils.setIsFromAlphabeticKeyboardForTesting(true);
+        assertTrue(
+                chromeActivity.dispatchKeyEvent(
+                        new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_F1)));
+
+        chromeActivity.mConsumeOnKeyDown = false;
+        assertFalse(
+                chromeActivity.dispatchKeyEvent(
+                        new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_A)));
+        assertTrue(
+                chromeActivity.dispatchKeyEvent(
+                        new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_SEARCH)));
+        assertTrue(
+                chromeActivity.dispatchKeyEvent(
+                        new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_MENU)));
+    }
+
+    @Test
+    @EnableFeatures({
+        UiAndroidFeatures.ANDROID_UNIFIED_KEYBOARD_SHORTCUTS,
+        ChromeFeatureList.ANDROID_ZOOM_IMMERSIVE
+    })
+    public void testUnifiedShortcuts_PreNativeEscapeForwardsToExclusiveAccessManager() {
+        TestChromeActivity chromeActivity = new TestChromeActivity();
+        chromeActivity.mCurrentFocus = new View(mActivity);
+        when(mRootUiCoordinatorMock.getExclusiveAccessManager())
+                .thenReturn(mExclusiveAccessManager);
+        KeyEvent escDown = new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ESCAPE);
+        when(mExclusiveAccessManager.preHandleEscapeKeyEvent(escDown)).thenReturn(true);
+
+        assertTrue(chromeActivity.dispatchKeyEvent(escDown));
+        verify(mExclusiveAccessManager).preHandleEscapeKeyEvent(escDown);
+    }
+
+    @Test
+    @EnableFeatures({
+        UiAndroidFeatures.ANDROID_UNIFIED_KEYBOARD_SHORTCUTS,
+        ChromeFeatureList.UNIVERSAL_KEYBOARD_HANDLING
+    })
+    public void testUnifiedShortcuts_SystemKeysAndPreHandleRouteToBrowserShortcutManager() {
+        BrowserShortcutManager shortcutManager = mock(BrowserShortcutManager.class);
+        TestChromeActivity chromeActivity = new TestChromeActivity();
+        chromeActivity.setBrowserShortcutManagerForTesting(shortcutManager);
+        chromeActivity.mCurrentFocus =
+                ContentView.createContentView(mActivity, /* webContents= */ null);
+        chromeActivity.mNativeInitialized = true;
+
+        KeyEvent searchDown = new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_SEARCH);
+        KeyEvent menuDown = new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MENU);
+        KeyEvent ctrlT =
+                new KeyEvent(
+                        0, 0, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_T, 0, KeyEvent.META_CTRL_ON);
+        when(shortcutManager.preHandleKeyEvent(searchDown))
+                .thenReturn(KeyEventPreHandleResult.HANDLED);
+        when(shortcutManager.preHandleKeyEvent(menuDown))
+                .thenReturn(KeyEventPreHandleResult.HANDLED);
+        when(shortcutManager.preHandleKeyEvent(ctrlT))
+                .thenReturn(KeyEventPreHandleResult.NOT_HANDLED);
+
+        assertTrue(chromeActivity.dispatchKeyEvent(searchDown));
+        assertTrue(chromeActivity.dispatchKeyEvent(menuDown));
+        chromeActivity.dispatchKeyEvent(ctrlT);
+        verify(shortcutManager, never()).preHandleKeyEvent(ctrlT);
+
+        assertEquals(
+                KeyEventPreHandleResult.NOT_HANDLED, chromeActivity.preHandleKeyboardEvent(ctrlT));
+        verify(shortcutManager).preHandleKeyEvent(ctrlT);
+
+        chromeActivity.setBrowserShortcutManagerForTesting(null);
+        assertEquals(
+                KeyEventPreHandleResult.NOT_HANDLED,
+                chromeActivity.preHandleKeyboardEvent(searchDown));
     }
 }

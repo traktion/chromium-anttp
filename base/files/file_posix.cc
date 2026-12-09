@@ -41,7 +41,6 @@ static_assert(sizeof(base::stat_wrapper_t::st_size) >= 8);
 #include "base/android/virtual_document_path.h"
 #include "base/files/file_android.h"
 #include "base/files/file_util.h"
-#include "base/os_compat_android.h"
 #endif
 
 #if BUILDFLAG(IS_AIX)
@@ -105,9 +104,10 @@ int CallFtruncate(PlatformFile file, int64_t length) {
 }
 
 int CallFutimes(PlatformFile file, const std::array<struct timeval, 2> times) {
-#ifdef __USE_XOPEN2K8
+#if defined(__USE_XOPEN2K8) || BUILDFLAG(IS_ANDROID)
   // futimens should be available, but futimes might not be
   // http://pubs.opengroup.org/onlinepubs/9699919799/
+  // On Android, futimes requires API 26, but futimens is always available.
 
   std::array<timespec, 2> ts_times;
   ts_times[0].tv_sec = times[0].tv_sec;
@@ -117,10 +117,7 @@ int CallFutimes(PlatformFile file, const std::array<struct timeval, 2> times) {
 
   return futimens(file, ts_times.data());
 #else
-#pragma clang diagnostic push  // Can be removed once Cronet's min-sdk is >= 26.
-#pragma clang diagnostic ignored "-Wunguarded-availability"
   return futimes(file, times.data());
-#pragma clang diagnostic pop
 #endif
 }
 
@@ -346,14 +343,15 @@ std::optional<size_t> File::ReadNoBestEffort(int64_t offset,
   ScopedBlockingCall scoped_blocking_call(FROM_HERE, BlockingType::MAY_BLOCK);
   DCHECK(IsValid());
   CHECK(IsValueInRangeForNumericType<int>(data.size()));
-  if (!IsValueInRangeForNumericType<off_t>(offset)) {
+  std::optional<off_t> maybe_offset = try_cast<off_t>(offset);
+  if (!maybe_offset) {
     return std::nullopt;
   }
 
   SCOPED_FILE_TRACE_WITH_SIZE("ReadNoBestEffort",
                               static_cast<int64_t>(data.size()));
-  const ssize_t bytes_read = HANDLE_EINTR(
-      pread(file_.get(), data.data(), data.size(), static_cast<off_t>(offset)));
+  const ssize_t bytes_read =
+      HANDLE_EINTR(pread(file_.get(), data.data(), data.size(), *maybe_offset));
   if (bytes_read < 0) {
     return std::nullopt;
   }

@@ -94,14 +94,6 @@ RequestPriority GetHighestPriority(const T& transactions) {
   return highest;
 }
 
-const scoped_refptr<base::SingleThreadTaskRunner>& TaskRunner(
-    net::RequestPriority priority) {
-  if (features::kNetTaskSchedulerHttpCache.Get()) {
-    return net::GetTaskRunner(priority);
-  }
-  return base::SingleThreadTaskRunner::GetCurrentDefault();
-}
-
 // LINT.IfChange(LogicalInvalidationMatchResult)
 enum class LogicalInvalidationMatchResult {
   kMatchedStale = 0,
@@ -404,8 +396,7 @@ HttpCache::TransactionList HttpCache::ActiveEntry::TakeAllQueuedTransactions() {
 
 bool HttpCache::ActiveEntry::CanTransactionWriteResponseHeaders(
     Transaction* transaction,
-    bool is_partial,
-    bool is_match) const {
+    bool is_partial) const {
   // If |transaction| is the current writer, do nothing. This can happen for
   // range requests since they can go back to headers phase after starting to
   // write.
@@ -422,14 +413,9 @@ bool HttpCache::ActiveEntry::CanTransactionWriteResponseHeaders(
     return false;
   }
 
-  // If its not a match then check if it is the transaction responsible for
-  // writing the response body.
-  if (!is_match) {
-    return (!writers_ || writers_->IsEmpty()) && done_headers_queue_.empty() &&
-           readers_.empty();
-  }
-
-  return true;
+  // Check if it is the transaction responsible for writing the response body.
+  return (!writers_ || writers_->IsEmpty()) && done_headers_queue_.empty() &&
+         readers_.empty();
 }
 
 const scoped_refptr<base::SingleThreadTaskRunner>&
@@ -444,7 +430,7 @@ HttpCache::ActiveEntry::GetTaskRunner() const {
   if (writers_) {
     highest = std::max(highest, writers_->priority());
   }
-  return TaskRunner(highest);
+  return HttpCache::GetTaskRunner(highest);
 }
 
 //-----------------------------------------------------------------------------
@@ -1436,7 +1422,7 @@ void HttpCache::DoomEntryValidationNoMatch(scoped_refptr<ActiveEntry> entry) {
     // reversal.
     transaction->CancelEntryLockTimeout();
 
-    TaskRunner(transaction->priority())
+    GetTaskRunner(transaction->priority())
         ->PostTask(FROM_HERE, base::BindOnce(transaction->cache_io_callback(),
                                              ERR_CACHE_RACE));
   }
@@ -1921,6 +1907,15 @@ void HttpCache::OnNoVarySearchCacheLoadComplete(
   if (max_size >= 1) {
     no_vary_search_cache_->SetMaxSize(max_size);
   }
+}
+
+// static
+const scoped_refptr<base::SingleThreadTaskRunner>& HttpCache::GetTaskRunner(
+    RequestPriority priority) {
+  if (base::FeatureList::IsEnabled(features::kNetTaskSchedulerHttpCache)) {
+    return net::GetTaskRunner(priority);
+  }
+  return base::SingleThreadTaskRunner::GetCurrentDefault();
 }
 
 HttpCache::InvalidationFilter::InvalidationFilter() = default;

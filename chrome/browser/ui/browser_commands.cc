@@ -107,8 +107,6 @@
 #include "chrome/browser/ui/qrcode_generator/qrcode_generator_bubble_controller.h"
 #include "chrome/browser/ui/scoped_tabbed_browser_displayer.h"
 #include "chrome/browser/ui/send_tab_to_self/send_tab_to_self_bubble.h"
-#include "chrome/browser/ui/sharing_hub/screenshot/screenshot_captured_bubble_controller.h"
-#include "chrome/browser/ui/sharing_hub/sharing_hub_bubble_controller.h"
 #include "chrome/browser/ui/side_panel/side_panel_entry.h"
 #include "chrome/browser/ui/side_panel/side_panel_entry_key.h"
 #include "chrome/browser/ui/side_panel/side_panel_ui.h"
@@ -1325,6 +1323,7 @@ base::WeakPtr<content::NavigationHandle> OpenCurrentURL(
   params.url_typed_with_http_scheme =
       location_bar->navigation_params().url_typed_with_http_scheme;
   params.extra_headers = location_bar->navigation_params().extra_headers;
+  params.remove_extra_headers_on_cross_origin_redirect = true;
   auto result = Navigate(&params);
 
 #if BUILDFLAG(ENABLE_EXTENSIONS)
@@ -2448,23 +2447,6 @@ void GenerateQRCode(BrowserWindowInterface* browser) {
   content::NavigationEntry* entry =
       web_contents->GetController().GetLastCommittedEntry();
   controller->ShowBubble(entry->GetURL());
-}
-
-void SharingHub(BrowserWindowInterface* browser) {
-  WebContents* web_contents =
-      browser->GetTabStripModel()->GetActiveWebContents();
-  sharing_hub::SharingHubBubbleController* controller =
-      sharing_hub::SharingHubBubbleController::CreateOrGetFromWebContents(
-          web_contents);
-  controller->ShowBubble(share::ShareAttempt(web_contents));
-}
-
-void ScreenshotCapture(BrowserWindowInterface* browser) {
-  WebContents* web_contents =
-      browser->GetTabStripModel()->GetActiveWebContents();
-  sharing_hub::ScreenshotCapturedBubbleController* controller =
-      sharing_hub::ScreenshotCapturedBubbleController::Get(web_contents);
-  controller->Capture(browser);
 }
 
 void ShowTtcMenuItem(BrowserWindowInterface* browser) {

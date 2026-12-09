@@ -198,6 +198,7 @@ source_set("browser_tests") {
     "//chrome/browser/ui/views/side_panel",
     "//chrome/browser/ui/webui:webui_util",
     "//chrome/browser/ui/webui/side_panel/read_anything",
+    "//chrome/common:chrome_features",
     "//chrome/test:test_support",
     "//chrome/test/base:browser_test_waiters",
     "//chrome/test/base:chrome_test_path_utils",
@@ -227,9 +228,11 @@ source_set("browser_tests") {
       "//chrome/browser/printing",
       "//chrome/browser/printing:test_support",
       "//chrome/browser/ui/webui/print_preview",
+      "//components/url_formatter",
       "//components/web_modal",
       "//printing",
       "//printing/backend:test_support",
+      "//testing/gmock",
       "//ui/views:test_support",
     ]
   }

@@ -35,6 +35,7 @@
 #include "content/public/browser/site_isolation_policy.h"
 #include "content/public/common/content_client.h"
 #include "content/public/common/content_features.h"
+#include "net/base/is_potentially_trustworthy.h"
 #include "services/network/public/cpp/web_sandbox_flags.h"
 #include "services/network/public/mojom/web_sandbox_flags.mojom-shared.h"
 #include "third_party/abseil-cpp/absl/container/flat_hash_map.h"
@@ -845,16 +846,24 @@ bool FrameTreeNode::NotifyUserActivation(
 
 bool FrameTreeNode::AreAncestorsSecure() {
   RenderFrameHostImpl* frame = parent();
+  const bool unified_trustworthiness = base::FeatureList::IsEnabled(
+      blink::features::kUnifiedOpaqueOriginTrustworthiness);
   while (frame) {
-    if (!network::IsOriginPotentiallyTrustworthy(
-            frame->GetLastCommittedOrigin())) {
+    const bool is_secure =
+        unified_trustworthiness
+            ? frame->IsLastCommittedOriginPotentiallyTrustworthy()
+            : net::IsOriginPotentiallyTrustworthy(
+                  frame->GetLastCommittedOrigin());
+    if (!is_secure) {
       return false;
     }
     // Stop walking at an embedder-identified secure-context root; see
-    // `ContentBrowserClient::IsSecureContextRoot()`.
-    if (GetContentClient()->browser()->IsSecureContextRoot(
-            frame->GetParent(), frame->GetFrameTreeNodeId(),
-            frame->GetLastCommittedURL())) {
+    // `ContentBrowserClient::IsSecureContextRoot()`. Consult the commit-time
+    // replicated bit so this stays aligned with Blink and
+    // `NavigationPolicyContainerBuilder` across same-document navigations.
+    if (frame->browsing_context_state()
+            ->current_replication_state()
+            .is_secure_context_root) {
       return true;
     }
     frame = frame->GetParent();

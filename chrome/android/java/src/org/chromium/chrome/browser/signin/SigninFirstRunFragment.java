@@ -63,7 +63,6 @@ import org.chromium.chrome.browser.ui.signin.fullscreen_signin.FullscreenSigninV
 import org.chromium.components.browser_ui.device_lock.DeviceLockActivityLauncher;
 import org.chromium.components.policy.EnterpriseInfo;
 import org.chromium.components.signin.AccountManagerFacadeProvider;
-import org.chromium.components.signin.base.CoreAccountInfo;
 import org.chromium.components.signin.metrics.AccountConsistencyPromoAction;
 import org.chromium.components.signin.metrics.SigninAccessPoint;
 import org.chromium.components.signin.metrics.SigninFunnelEvent;
@@ -383,13 +382,10 @@ public class SigninFirstRunFragment extends Fragment
                         mDelayedExitFirstRunCalledForTesting = true;
 
                         // If we've been detached, someone else has handled something, and it's no
-                        // longer clear that we should still be accepting the ToS and exiting the
-                        // FRE.
+                        // longer clear that we should still be exiting the FRE.
                         if (isDetached()) return;
 
-                        var pageDelegate = assumeNonNull(getPageDelegate());
-                        pageDelegate.acceptTermsOfService(false);
-                        pageDelegate.exitFirstRun();
+                        assumeNonNull(getPageDelegate()).exitFirstRun();
                     },
                     FirstRunUtils.getSkipTosExitDelayMs());
         }
@@ -481,7 +477,7 @@ public class SigninFirstRunFragment extends Fragment
     /** Implements {@link FullscreenSigninCoordinator.Delegate}. */
     @Override
     public void displayManagementNotice(
-            CoreAccountInfo account, ConfirmManagedSyncDataDialogCoordinator.Listener listener) {
+            CoreAccountId accountId, ConfirmManagedSyncDataDialogCoordinator.Listener listener) {
         if (!isAdded()) return;
 
         Profile profile =
@@ -492,7 +488,7 @@ public class SigninFirstRunFragment extends Fragment
                 new EnterpriseSignalsDisclaimerCoordinator(
                         requireContext(),
                         assertNonNull(IdentityServicesProvider.get().getIdentityManager(profile)),
-                        account,
+                        accountId,
                         EnterpriseSignalsDisclaimerCoordinator.PresentationMode
                                 .FIRST_RUN_EXPERIENCE,
                         this);

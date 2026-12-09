@@ -274,12 +274,6 @@ const base::FeatureParam<std::string> kADPFSocManufacturerAllowlist{
 // ADPF(Android Dynamic Performance Framework) hint session.
 BASE_FEATURE(kEnableADPFRendererMain, base::FEATURE_ENABLED_BY_DEFAULT);
 
-// If enabled, Chrome puts Renderer Main threads into a separate
-// ADPF(Android Dynamic Performance Framework) hint session, and does not
-// report any timing hints from this session.
-BASE_FEATURE(kEnableADPFSeparateRendererMainSession,
-             base::FEATURE_DISABLED_BY_DEFAULT);
-
 // If enabled, Chrome uses notifyWorkloadReset method on viz wakeup instead of
 // sending a timing report with a fake actual duration > target duration.
 // Supported only on Android >= 16.
@@ -287,11 +281,25 @@ BASE_FEATURE(kEnableADPFWorkloadReset, base::FEATURE_DISABLED_BY_DEFAULT);
 
 // If enabled, Chrome excludes Renderer Main threads from the
 // ADPF(Android Dynamic Performance Framework) hint session during scrolls.
-// TODO(https://crbug.com/466116123): If this causes scroll regressions,
-// experiment with keeping CrRendererMain in the session for main thread
-// scrolls.
 BASE_FEATURE(kEnableADPFScrollNoRendererMain,
              base::FEATURE_DISABLED_BY_DEFAULT);
+
+// If true, a Renderer's main thread is kept in the ADPF session during a
+// scroll that requires main thread repaints, because the main thread is on
+// the critical path of each frame in that case.
+BASE_FEATURE_PARAM(bool,
+                   kADPFScrollNoRendererMainUnlessScrollsOnMain,
+                   &kEnableADPFScrollNoRendererMain,
+                   false);
+
+// If true, Renderer main threads excluded during a scroll are restored to the
+// ADPF session on `WakeUp()` (touch start) before issuing the wake-up boost, so
+// post-scroll interactions (e.g. taps) don't run unboosted. Only takes effect
+// on Android U+ where `APerformanceHint_setThreads` is supported.
+BASE_FEATURE_PARAM(bool,
+                   kADPFScrollNoRendererMainRestoreOnWakeUp,
+                   &kEnableADPFScrollNoRendererMain,
+                   false);
 
 // If enabled, Chrome calls the SetThreads
 // ADPF(Android Dynamic Performance Framework) method on a worker thread
@@ -377,9 +385,7 @@ BASE_FEATURE(kHdrVideoMetadataPassthrough, base::FEATURE_ENABLED_BY_DEFAULT);
 // On mac, when the RenderWidgetHostViewMac is hidden, also hide the
 // DelegatedFrameHost. Among other things, it unlocks the compositor frames,
 // which can saves hundreds of MiB of memory with bfcache entries.
-// TODO(crbug.com/538294830): Enable this in Finch to hide hidden but attached
-// frames on macOS.
-BASE_FEATURE(kHideDelegatedFrameHostMac, base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kHideDelegatedFrameHostMac, base::FEATURE_ENABLED_BY_DEFAULT);
 
 // When enabled, ClientResourceProvider will attempt to unlock and delete
 // TransferableResources that have been returned as a part of eviction.
@@ -414,11 +420,6 @@ BASE_FEATURE(kShutdownForFailedChannelCreation,
 //
 // When disabled each callback will perform its own separate post task.
 BASE_FEATURE(kBatchResourceRelease, base::FEATURE_DISABLED_BY_DEFAULT);
-
-// When enabled, BeginFrameSource will not send a `BeginFrameArgs::MISSED` in
-// response to `AddObserver`. As these consistently miss deadlines, and increase
-// latency and jank. Instead the client will receive the next BeginFrame.
-BASE_FEATURE(kNoLateBeginFrames, base::FEATURE_DISABLED_BY_DEFAULT);
 
 // Enables IPCs to directly target Viz's compositor thread for non-root
 // CompositorFrameSink messages without hopping through the IO thread first.
@@ -487,6 +488,18 @@ BASE_FEATURE(kSoftwareReadbackIntoBlitDestination,
 // kSrcOver whenever the quad's blend mode evaluates to the source color onto a
 // transparent destination, allowing Skia to use its fast legacy blitters.
 BASE_FEATURE(kUseSrcOverForFirstQuadInTransparentPass,
+             base::FEATURE_ENABLED_BY_DEFAULT);
+
+// Kill switch for https://crbug.com/467315115. When enabled, FrameSinkThrottler
+// snaps explicit throttle intervals to the nearest whole multiple of the VSync
+// interval so reported intervals match actual delivery.
+BASE_FEATURE(kSnapThrottledBeginFrameInterval,
+             base::FEATURE_ENABLED_BY_DEFAULT);
+
+// Kill switch for https://crbug.com/477624461. When enabled, an explicit
+// throttle interval overrides simple video cadence when it is longer and a
+// whole multiple of the cadence interval.
+BASE_FEATURE(kExplicitThrottleOverridesSimpleCadence,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
 #if BUILDFLAG(IS_WIN)

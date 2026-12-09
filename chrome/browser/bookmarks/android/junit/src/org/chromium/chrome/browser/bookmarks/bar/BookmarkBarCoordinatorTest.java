@@ -67,6 +67,7 @@ import org.chromium.chrome.browser.bookmarks.FakeBookmarkModel;
 import org.chromium.chrome.browser.browser_controls.BrowserControlsOffsetTagsInfo;
 import org.chromium.chrome.browser.browser_controls.BrowserControlsStateProvider;
 import org.chromium.chrome.browser.browser_controls.BrowserControlsStateProvider.ControlsPosition;
+import org.chromium.chrome.browser.browser_controls.BrowserControlsUtils;
 import org.chromium.chrome.browser.browser_controls.TopControlsStacker;
 import org.chromium.chrome.browser.browser_controls.TopControlsStacker.TopControlType;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
@@ -90,6 +91,7 @@ import org.chromium.chrome.browser.ui.side_ui.SideUiStateProvider;
 import org.chromium.chrome.browser.ui.theme.BrandedColorScheme;
 import org.chromium.components.bookmarks.BookmarkId;
 import org.chromium.components.browser_ui.widget.CoordinatorLayoutForPointer;
+import org.chromium.ui.base.ActivityWindowAndroid;
 import org.chromium.ui.base.TestActivity;
 import org.chromium.ui.listmenu.ListItemType;
 import org.chromium.ui.listmenu.ListMenuItemProperties;
@@ -121,6 +123,7 @@ public class BookmarkBarCoordinatorTest {
     @Mock private BookmarkBarSceneLayer.Natives mBookmarkBarSceneLayerJniMock;
     @Mock private ResourceFactory.Natives mResourceFactoryJniMock;
 
+    @Mock private ActivityWindowAndroid mWindowAndroid;
     @Mock private ActivityLifecycleDispatcher mActivityLifecycleDispatcher;
     @Mock private LayoutManager mLayoutManager;
     @Mock private CompositorModelChangeProcessor mChangeProcessor;
@@ -220,6 +223,8 @@ public class BookmarkBarCoordinatorTest {
         mCoordinator =
                 new BookmarkBarCoordinator(
                         activity,
+                        mWindowAndroid,
+                        /* chromeAndroidTaskSupplier= */ new OneshotSupplierImpl<>(),
                         mActivityLifecycleDispatcher,
                         mLayoutManager,
                         mLayoutManagerRequestUpdate,
@@ -815,5 +820,20 @@ public class BookmarkBarCoordinatorTest {
 
         verify(mDynamicResourceLoader).registerResource(anyInt(), any());
         verify(mBookmarkBarSceneLayerJniMock).showBookmarkBar(any());
+    }
+
+    @Test
+    public void testOnExitFullscreen_createdDuringFullscreenWithLockTopControls_doesNotAssert() {
+        BrowserControlsUtils.setsSyncMinHeightWithTotalHeightForTesting(true);
+        when(mFullscreenManager.getPersistentFullscreenMode()).thenReturn(true);
+
+        onActivity(this::createCoordinator);
+
+        // With LockTopControls enabled, the coordinator must not treat itself as hidden by
+        // fullscreen during construction, and exiting fullscreen must complete without tripping
+        // the LockTopControls assertion.
+        assertEquals(View.VISIBLE, mView.getVisibility());
+        mCoordinator.onExitFullscreen(mCurrentTab);
+        verify(mTopControlsStacker).requestLayerUpdateSync(false);
     }
 }

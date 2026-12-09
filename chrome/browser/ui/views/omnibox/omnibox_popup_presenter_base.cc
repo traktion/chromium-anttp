@@ -21,6 +21,7 @@
 #include "base/task/single_thread_task_runner.h"
 #include "base/time/time.h"
 #include "base/trace_event/trace_event.h"
+#include "build/build_config.h"
 #include "chrome/browser/ui/omnibox/omnibox_controller.h"
 #include "chrome/browser/ui/omnibox/omnibox_next_features.h"
 #include "chrome/browser/ui/omnibox/omnibox_popup_state_manager.h"
@@ -34,6 +35,7 @@
 #include "chrome/browser/ui/views/theme_copying_widget.h"
 #include "chrome/browser/ui/webui/omnibox_popup/omnibox_popup_ui.h"
 #include "chrome/browser/ui/webui/omnibox_popup/omnibox_popup_web_contents_helper.h"
+#include "chrome/browser/ui/webui/top_chrome/top_chrome_webui_user_profile.h"
 #include "chrome/browser/ui/webui/top_chrome/webui_contents_wrapper.h"
 #include "components/omnibox/common/omnibox_features.h"
 #include "components/omnibox/common/omnibox_metrics_utils.h"
@@ -50,6 +52,10 @@
 
 #if BUILDFLAG(IS_MAC)
 #include "chrome/browser/ui/views/omnibox/omnibox_popup_native_widget_mac.h"
+#endif
+
+#if BUILDFLAG(IS_WIN)
+#include "chrome/browser/ui/ui_features.h"
 #endif
 
 namespace omnibox {
@@ -184,8 +190,7 @@ void OmniboxPopupPresenterBase::Show() {
           FROM_HERE,
           base::BindOnce(&OmniboxPopupPresenterBase::OnVisualStateReady,
                          visual_state_weak_factory_.GetWeakPtr(),
-                         show_request_time,
-                         result_ready_time,
+                         show_request_time, result_ready_time,
                          /*from_fallback=*/true,
                          /*success=*/false),
           timeout.value());
@@ -338,6 +343,7 @@ void OmniboxPopupPresenterBase::Hide() {
   if (ShouldPreserveRequestedFocus()) {
     focus_requested_ = false;
   }
+  const bool was_deferred = is_deferred_;
   is_deferred_ = false;
   // Drop stale visual state callbacks.
   visual_state_weak_factory_.InvalidateWeakPtrs();
@@ -349,6 +355,9 @@ void OmniboxPopupPresenterBase::Hide() {
     // we need to destroy the widget to prevent the external code from
     // re-showing the widget.
     const bool was_open = is_open_;
+#if BUILDFLAG(IS_WIN)
+    const bool was_active = widget_->IsActive();
+#endif
     const bool hidden_externally = was_open && !widget_->IsVisible();
     is_open_ = false;
     widget_->Hide();
@@ -369,7 +378,21 @@ void OmniboxPopupPresenterBase::Hide() {
       ReleaseWidget();
     }
 
-    if (was_open && pool_client_) {
+#if BUILDFLAG(IS_WIN)
+    // Hiding an active desktop widget may not synchronously return activation
+    // to its parent, so reactivate the browser window now.
+    if (was_active &&
+        base::FeatureList::IsEnabled(features::kOmniboxPopupDesktopWidget)) {
+      if (views::Widget* browser_widget = GetBrowserWidget();
+          browser_widget && !browser_widget->IsClosed() &&
+          browser_widget->IsVisible() && !browser_widget->IsMinimized() &&
+          !browser_widget->IsActive()) {
+        browser_widget->Activate();
+      }
+    }
+#endif
+
+    if ((was_open || was_deferred) && pool_client_) {
       pool_client_->OnPopupHidden();
     }
   }
@@ -548,6 +571,10 @@ OmniboxPopupWebUIBaseContent* OmniboxPopupPresenterBase::AdoptWebUIContents(
     std::unique_ptr<WebUIContentsWrapperT<OmniboxPopupUI>> contents) {
   CHECK(contents);
   CHECK(!GetWebUIContent());
+  CHECK(location_bar_);
+  // Popups are shared within a profile.
+  CHECK_EQ(webui::GetUserProfile(contents->web_contents()),
+           location_bar_->GetProfile());
   TRACE_EVENT("omnibox", "OmniboxPopupPresenterBase::AdoptWebUIContents",
               "prefix", GetPopupMetricPrefix());
   std::unique_ptr<OmniboxPopupWebUIBaseContent> content =
@@ -899,20 +926,6 @@ RoundedOmniboxResultsFrame* OmniboxPopupPresenterBase::GetResultsFrame() const {
   }
   return views::AsViewClass<RoundedOmniboxResultsFrame>(
       widget_->GetContentsView());
-}
-
-// Avoid initialization order 'race conditions' by only interacting with WebUI
-// controller once it is connected (which is when the web contents updates/is
-// created).
-void OmniboxPopupPresenterBase::PrimaryPageChanged(content::Page& page) {
-  if (auto* content = GetWebUIContent()) {
-    auto* wrapper = content->contents_wrapper();
-    auto* webui_controller = wrapper ? wrapper->GetWebUIController() : nullptr;
-
-    if (webui_controller) {
-      webui_controller->SetSearchboxHandlerDelegate(this);
-    }
-  }
 }
 
 void OmniboxPopupPresenterBase::DidStopLoading() {

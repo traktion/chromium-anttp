@@ -28,6 +28,7 @@ import static org.hamcrest.CoreMatchers.allOf;
 import static org.hamcrest.CoreMatchers.anyOf;
 import static org.hamcrest.CoreMatchers.not;
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -41,6 +42,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import static org.chromium.base.test.transit.ViewFinder.waitForNoView;
+import static org.chromium.base.test.transit.ViewFinder.waitForView;
 
 import android.app.Activity;
 import android.app.Instrumentation.ActivityResult;
@@ -53,10 +55,13 @@ import android.view.View;
 import android.widget.TextView;
 
 import androidx.annotation.Nullable;
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat;
 import androidx.fragment.app.FragmentManager;
 import androidx.lifecycle.Lifecycle;
 import androidx.preference.Preference;
+import androidx.preference.PreferenceGroupAdapter;
 import androidx.preference.PreferenceScreen;
+import androidx.recyclerview.widget.RecyclerView;
 import androidx.test.espresso.contrib.RecyclerViewActions;
 import androidx.test.espresso.intent.Intents;
 import androidx.test.filters.LargeTest;
@@ -64,6 +69,7 @@ import androidx.test.filters.MediumTest;
 import androidx.test.filters.SmallTest;
 import androidx.test.platform.app.InstrumentationRegistry;
 
+import org.hamcrest.Matcher;
 import org.hamcrest.Matchers;
 import org.junit.After;
 import org.junit.Assert;
@@ -109,6 +115,7 @@ import org.chromium.chrome.browser.homepage.settings.HomepageSettings;
 import org.chromium.chrome.browser.language.settings.LanguageSettings;
 import org.chromium.chrome.browser.password_manager.PasswordManagerUtilBridge;
 import org.chromium.chrome.browser.password_manager.PasswordManagerUtilBridgeJni;
+import org.chromium.chrome.browser.preferences.Pref;
 import org.chromium.chrome.browser.privacy.settings.PrivacySettings;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.safety_hub.SafetyHubFragment;
@@ -153,6 +160,7 @@ import org.chromium.components.feature_engagement.FeatureProperties;
 import org.chromium.components.feature_engagement.Tracker;
 import org.chromium.components.feature_engagement.UiFormat;
 import org.chromium.components.policy.test.annotations.Policies;
+import org.chromium.components.prefs.PrefService;
 import org.chromium.components.search_engines.TemplateUrl;
 import org.chromium.components.search_engines.TemplateUrlService;
 import org.chromium.components.signin.SigninFeatures;
@@ -161,6 +169,7 @@ import org.chromium.components.signin.base.CoreAccountInfo;
 import org.chromium.components.signin.metrics.SigninAccessPoint;
 import org.chromium.components.signin.test.util.AccountCapabilitiesBuilder;
 import org.chromium.components.signin.test.util.TestAccounts;
+import org.chromium.components.user_prefs.UserPrefs;
 import org.chromium.ui.base.DeviceFormFactor;
 import org.chromium.ui.test.util.GmsCoreVersionRestriction;
 
@@ -402,6 +411,65 @@ public class MainSettingsFragmentTest {
 
         assertSectionId(SettingsIaArmHelper.GROUP_SUPPORT, MainSettings.PREF_DEVELOPER);
         Assert.assertEquals(before, getVisibleGroupedKeysInOrder());
+    }
+
+    @Test
+    @SmallTest
+    @EnableFeatures(ChromeFeatureList.SETTINGS_IA_REORGANIZATION)
+    public void testSettingsIaReorganization_firstRowOfGroupAnnouncesGroupName() {
+        startSettings();
+
+        // Autofill and passwords is the first row of the safety and protection group in every
+        // arm, followed by Privacy and security.
+        CharSequence firstRow = getRowAccessibilityLabel(MainSettings.PREF_AUTOFILL_AND_PASSWORDS);
+        String groupName = mMainSettings.getString(R.string.prefs_group_safety_and_protection);
+        assertTrue(
+                "Unexpected label: " + firstRow,
+                firstRow != null && firstRow.toString().startsWith(groupName + ", "));
+        assertNull(getRowAccessibilityLabel(MainSettings.PREF_PRIVACY));
+    }
+
+    @Test
+    @SmallTest
+    @DisableFeatures(ChromeFeatureList.SETTINGS_IA_REORGANIZATION)
+    public void testSettingsIaReorganizationDisabled_noGroupNameAnnounced() {
+        startSettings();
+
+        Assert.assertFalse(
+                mMainSettings.getListView().getCompatAccessibilityDelegate()
+                        instanceof SectionTitleAccessibilityDelegate);
+    }
+
+    /** Returns the content description accessibility services get for the row of {@code key}. */
+    private @Nullable CharSequence getRowAccessibilityLabel(String key) {
+        RecyclerView listView = mMainSettings.getListView();
+        int position =
+                ThreadUtils.runOnUiThreadBlocking(
+                        () -> {
+                            PreferenceGroupAdapter adapter =
+                                    (PreferenceGroupAdapter) listView.getAdapter();
+                            int adapterPosition =
+                                    adapter.getPreferenceAdapterPosition(
+                                            mMainSettings.findPreference(key));
+                            listView.scrollToPosition(adapterPosition);
+                            return adapterPosition;
+                        });
+        // scrollToPosition() lays out asynchronously, so wait for the row to be bound.
+        CriteriaHelper.pollUiThread(
+                () -> listView.findViewHolderForAdapterPosition(position) != null);
+        return ThreadUtils.runOnUiThreadBlocking(
+                () -> {
+                    RecyclerView.ViewHolder holder =
+                            listView.findViewHolderForAdapterPosition(position);
+                    Assert.assertNotNull(holder);
+                    // Query the list's item delegate directly: RecyclerView only attaches it to
+                    // rows while an accessibility service is enabled.
+                    AccessibilityNodeInfoCompat info = AccessibilityNodeInfoCompat.obtain();
+                    listView.getCompatAccessibilityDelegate()
+                            .getItemDelegate()
+                            .onInitializeAccessibilityNodeInfo(holder.itemView, info);
+                    return info.getContentDescription();
+                });
     }
 
     @Test
@@ -748,6 +816,30 @@ public class MainSettingsFragmentTest {
                         any(Integer.class));
     }
 
+    @Test
+    @MediumTest
+    @EnableFeatures(SigninFeatures.DISABLE_ADD_ACCOUNT_WHEN_RESTRICTED)
+    public void testSignInRowNotShownWhenNoAccountsAndAddingBlocked() {
+        mSyncTestRule.getSigninTestRule().setAddingAccountsAllowed(false);
+
+        startSettings();
+
+        assertNull(mMainSettings.findPreference(MainSettings.PREF_SIGN_IN));
+    }
+
+    @Test
+    @MediumTest
+    @EnableFeatures(SigninFeatures.DISABLE_ADD_ACCOUNT_WHEN_RESTRICTED)
+    public void testSignInRowShownWhenAccountOnDeviceAndAddingBlocked() {
+        final SigninTestRule signinTestRule = mSyncTestRule.getSigninTestRule();
+        signinTestRule.setAddingAccountsAllowed(false);
+        signinTestRule.addAccount(TestAccounts.ACCOUNT1);
+
+        startSettings();
+
+        assertSettingsExists(MainSettings.PREF_SIGN_IN, /* settingsFragmentClass= */ null);
+    }
+
     // Tests that no alert icon is visible if there are no identity errors.
     @Test
     @SmallTest
@@ -804,6 +896,49 @@ public class MainSettingsFragmentTest {
     })
     public void testSigninRowUpdatesOnAccountRemoval() {
         verifySigninRowUpdatesOnAccountRemoval();
+    }
+
+    @Test
+    @SmallTest
+    public void testSigninRowUpdatesWhenSignInAllowedChanges() {
+        startSettings();
+        final SignInPreference signInPreference =
+                mMainSettings.findPreference(MainSettings.PREF_SIGN_IN);
+        assertNotNull(signInPreference);
+        final PrefService prefService =
+                ThreadUtils.runOnUiThreadBlocking(() -> UserPrefs.get(mMainSettings.getProfile()));
+        final Matcher<View> signInRowTitleMatcher =
+                allOf(
+                        withText(R.string.signin_settings_title),
+                        isDescendantOfA(withId(R.id.preferences_header)));
+        final Matcher<View> signInRowSubtitleMatcher =
+                allOf(
+                        withText(R.string.signin_settings_subtitle),
+                        isDescendantOfA(withId(R.id.preferences_header)));
+
+        // The "Sign in" row is initially shown.
+        assertTrue(ThreadUtils.runOnUiThreadBlocking(signInPreference::isVisible));
+        waitForView(signInRowTitleMatcher);
+        onView(signInRowSubtitleMatcher).check(matches(isDisplayed()));
+
+        try {
+            // Disabling sign-in triggers onSignInAllowedChanged() and hides the row.
+            ThreadUtils.runOnUiThreadBlocking(
+                    () -> prefService.setBoolean(Pref.SIGNIN_ALLOWED, false));
+
+            CriteriaHelper.pollUiThread(() -> !signInPreference.isVisible());
+            waitForNoView(signInRowTitleMatcher);
+
+            // Re-enabling sign-in triggers onSignInAllowedChanged() and shows the row again.
+            ThreadUtils.runOnUiThreadBlocking(
+                    () -> prefService.setBoolean(Pref.SIGNIN_ALLOWED, true));
+
+            CriteriaHelper.pollUiThread(signInPreference::isVisible);
+            waitForView(signInRowTitleMatcher);
+            onView(signInRowSubtitleMatcher).check(matches(isDisplayed()));
+        } finally {
+            ThreadUtils.runOnUiThreadBlocking(() -> prefService.clearPref(Pref.SIGNIN_ALLOWED));
+        }
     }
 
     // Tests that the account row shows the AI tier ring for an eligible account.
@@ -1483,6 +1618,41 @@ public class MainSettingsFragmentTest {
         // Verify that the preference is removed from the search index so that it does not appear in
         // search results.
         verify(mSearchIndexDataMock)
+                .removeEntry(
+                        MainSettings.SEARCH_INDEX_DATA_PROVIDER.getUniqueId(
+                                MainSettings.PREF_DEFAULT_BROWSER));
+    }
+
+    @Test
+    @SmallTest
+    @Policies.Add({@Policies.Item(key = "DefaultBrowserSettingEnabled", string = "false")})
+    public void testDefaultBrowserSettingDisabledByPolicy() {
+        FeatureOverrides.enable(ChromeFeatureList.DEFAULT_BROWSER_PROMO_ENTRY_POINT);
+        startSettings();
+        Assert.assertNull(
+                "Default Browser preference should not exist when disabled by policy",
+                mMainSettings.findPreference(MainSettings.PREF_DEFAULT_BROWSER));
+
+        updateSearchIndex();
+        verify(mSearchIndexDataMock)
+                .removeEntry(
+                        MainSettings.SEARCH_INDEX_DATA_PROVIDER.getUniqueId(
+                                MainSettings.PREF_DEFAULT_BROWSER));
+    }
+
+    @Test
+    @SmallTest
+    @Policies.Add({@Policies.Item(key = "DefaultBrowserSettingEnabled", string = "true")})
+    public void testDefaultBrowserSettingEnabledByPolicy() {
+        FeatureOverrides.enable(ChromeFeatureList.DEFAULT_BROWSER_PROMO_ENTRY_POINT);
+        startSettings();
+        Preference preference = mMainSettings.findPreference(MainSettings.PREF_DEFAULT_BROWSER);
+        Assert.assertNotNull(
+                "Default Browser preference should exist when enabled by policy", preference);
+        Assert.assertTrue("Default Browser preference should be visible", preference.isVisible());
+
+        updateSearchIndex();
+        verify(mSearchIndexDataMock, never())
                 .removeEntry(
                         MainSettings.SEARCH_INDEX_DATA_PROVIDER.getUniqueId(
                                 MainSettings.PREF_DEFAULT_BROWSER));

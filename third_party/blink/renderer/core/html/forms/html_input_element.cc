@@ -50,6 +50,7 @@
 #include "third_party/blink/renderer/core/css/style_change_reason.h"
 #include "third_party/blink/renderer/core/dom/document.h"
 #include "third_party/blink/renderer/core/dom/dom_token_list.h"
+#include "third_party/blink/renderer/core/dom/element_traversal.h"
 #include "third_party/blink/renderer/core/dom/events/event_dispatch_forbidden_scope.h"
 #include "third_party/blink/renderer/core/dom/events/scoped_event_queue.h"
 #include "third_party/blink/renderer/core/dom/events/simulated_click_options.h"
@@ -77,8 +78,10 @@
 #include "third_party/blink/renderer/core/html/forms/html_data_list_options_collection.h"
 #include "third_party/blink/renderer/core/html/forms/html_form_element.h"
 #include "third_party/blink/renderer/core/html/forms/html_option_element.h"
+#include "third_party/blink/renderer/core/html/forms/html_range_group_element.h"
 #include "third_party/blink/renderer/core/html/forms/html_select_element.h"
 #include "third_party/blink/renderer/core/html/forms/input_type.h"
+#include "third_party/blink/renderer/core/html/forms/listed_element.h"
 #include "third_party/blink/renderer/core/html/forms/radio_button_group_scope.h"
 #include "third_party/blink/renderer/core/html/forms/search_input_type.h"
 #include "third_party/blink/renderer/core/html/forms/text_input_type.h"
@@ -393,8 +396,8 @@ void HTMLInputElement::DispatchFocusInEvent(
     InputDeviceCapabilities* source_capabilities) {
   if (event_type == event_type_names::kDOMFocusIn)
     input_type_view_->HandleFocusInEvent(old_focused_element, type);
-  HTMLFormControlElementWithState::DispatchFocusInEvent(
-      event_type, old_focused_element, type, source_capabilities);
+  TextControlElement::DispatchFocusInEvent(event_type, old_focused_element,
+                                           type, source_capabilities);
 }
 
 void HTMLInputElement::HandleBlurEvent() {
@@ -455,6 +458,11 @@ void HTMLInputElement::UpdateType(const AtomicString& type_attribute_value) {
   if (input_type_->FormControlTypeAsString() == new_type_name) {
     return;
   }
+
+  HTMLRangeGroupElement* const old_range_group =
+      RuntimeEnabledFeatures::RangeGroupEnabled()
+          ? HTMLRangeGroupElement::NearestAncestorForRangeInput(*this)
+          : nullptr;
 
   if (isConnected()) {
     UseCounter::Count(GetDocument(),
@@ -675,6 +683,10 @@ void HTMLInputElement::UpdateType(const AtomicString& type_attribute_value) {
       formOwner() && isConnected())
     formOwner()->InvalidateDefaultButtonStyle();
   NotifyFormStateChanged();
+
+  if (RuntimeEnabledFeatures::RangeGroupEnabled()) {
+    NotifyRangeGroupMembershipChanged(old_range_group);
+  }
 }
 
 void HTMLInputElement::SubtreeHasChanged() {
@@ -1155,7 +1167,7 @@ void HTMLInputElement::ResetImpl() {
     setIndeterminate(FastHasAttribute(html_names::kDefaultindeterminateAttr));
     dirty_indeterminateness_ = false;
   }
-  HTMLFormControlElementWithState::ResetImpl();
+  TextControlElement::ResetImpl();
 }
 
 bool HTMLInputElement::IsTextField() const {
@@ -2015,6 +2027,13 @@ Node::InsertionNotificationRequest HTMLInputElement::InsertedInto(
     }
   }
 
+  // Atomic moves reconcile the final subtree state in Node::moveBefore().
+  if (RuntimeEnabledFeatures::RangeGroupEnabled() &&
+      FormControlType() == FormControlType::kInputRange &&
+      !GetDocument().StatePreservingAtomicMoveInProgress()) {
+    NotifyRangeGroupMembershipChanged(nullptr);
+  }
+
   // DidNotifySubtreeInsertionsToDocument() re-resolves the list attribute
   // target, which cannot have changed if there is no (non-empty) list
   // attribute: DataList() is null before and after the insertion.
@@ -2023,6 +2042,16 @@ Node::InsertionNotificationRequest HTMLInputElement::InsertedInto(
 }
 
 void HTMLInputElement::RemovedFrom(ContainerNode& insertion_point) {
+  HTMLRangeGroupElement* old_range_group = nullptr;
+  if (RuntimeEnabledFeatures::RangeGroupEnabled() &&
+      FormControlType() == FormControlType::kInputRange &&
+      !GetDocument().StatePreservingAtomicMoveInProgress()) {
+    old_range_group = Traversal<HTMLRangeGroupElement>::FirstAncestor(*this);
+    if (!old_range_group) {
+      old_range_group = Traversal<HTMLRangeGroupElement>::FirstAncestorOrSelf(
+          insertion_point);
+    }
+  }
   input_type_view_->ClosePopupView();
   if (insertion_point.isConnected()) {
     if (!Form()) {
@@ -2046,6 +2075,10 @@ void HTMLInputElement::RemovedFrom(ContainerNode& insertion_point) {
       nearest_ancestor_select_ = nullptr;
       nearest_ancestor_select_child_ = nullptr;
     }
+  }
+
+  if (old_range_group) {
+    NotifyRangeGroupMembershipChanged(old_range_group);
   }
 }
 
@@ -2075,7 +2108,29 @@ void HTMLInputElement::RequiredAttributeChanged() {
 
 void HTMLInputElement::DisabledAttributeChanged(DisabledChangedReason reason) {
   TextControlElement::DisabledAttributeChanged(reason);
+  // Update the group before the view can synchronously dispatch change.
+  if (HTMLRangeGroupElement* const range_group =
+          RuntimeEnabledFeatures::RangeGroupEnabled()
+              ? HTMLRangeGroupElement::NearestAncestorForRangeInput(*this)
+              : nullptr) {
+    range_group->ParticipantDisabledStateChanged(reason);
+  }
   input_type_view_->DisabledAttributeChanged(reason);
+}
+
+void HTMLInputElement::NotifyRangeGroupMembershipChanged(
+    HTMLRangeGroupElement* old_range_group) {
+  CHECK(RuntimeEnabledFeatures::RangeGroupEnabled());
+  HTMLRangeGroupElement* const new_range_group =
+      HTMLRangeGroupElement::NearestAncestorForRangeInput(*this);
+  if (old_range_group) {
+    old_range_group->ParticipantDisabledStateChanged(
+        DisabledChangedReason::kDisablednessDependencyChanged);
+  }
+  if (new_range_group && new_range_group != old_range_group) {
+    new_range_group->ParticipantDisabledStateChanged(
+        DisabledChangedReason::kDisablednessDependencyChanged);
+  }
 }
 
 void HTMLInputElement::SelectColorInColorChooser(const Color& color) {
@@ -2588,7 +2643,7 @@ FocusgroupFlags HTMLInputElement::NativeArrowKeyAxes() const {
       FormControlType() == FormControlType::kInputRadio) {
     return FocusgroupFlags::kInline | FocusgroupFlags::kBlock;
   }
-  return HTMLElement::NativeArrowKeyAxes();
+  return TextControlElement::NativeArrowKeyAxes();
 }
 
 void HTMLInputElement::AdjustStyle(ComputedStyleBuilder& builder) {
@@ -2630,14 +2685,14 @@ void HTMLInputElement::ChildrenChanged(const ChildrenChange& change) {
       HasChildren()) {
     EnsureUserAgentShadowRoot();
   }
-  ContainerNode::ChildrenChanged(change);
+  TextControlElement::ChildrenChanged(change);
 }
 
 LayoutBox* HTMLInputElement::GetLayoutBoxForScrolling() const {
   // If it's LayoutTextControlSingleLine, return InnerEditorElement's LayoutBox.
   if (IsTextField() && InnerEditorElement())
     return InnerEditorElement()->GetLayoutBox();
-  return Element::GetLayoutBoxForScrolling();
+  return TextControlElement::GetLayoutBoxForScrolling();
 }
 
 bool HTMLInputElement::IsDraggedSlider() const {
@@ -2697,7 +2752,8 @@ bool HTMLInputElement::IsPickerVisible() const {
 
 bool HTMLInputElement::IsValidBuiltinCommand(HTMLElement& invoker,
                                              CommandEventType command) {
-  bool parent_is_valid = HTMLElement::IsValidBuiltinCommand(invoker, command);
+  bool parent_is_valid =
+      TextControlElement::IsValidBuiltinCommand(invoker, command);
   if (!RuntimeEnabledFeatures::HTMLCommandActionsV2Enabled() ||
       parent_is_valid) {
     return parent_is_valid;
@@ -2718,7 +2774,8 @@ bool HTMLInputElement::HandleCommandInternal(HTMLElement& invoker,
                                              UIEvent* activate_event) {
   CHECK(IsValidBuiltinCommand(invoker, command));
 
-  if (HTMLElement::HandleCommandInternal(invoker, command, activate_event)) {
+  if (TextControlElement::HandleCommandInternal(invoker, command,
+                                                activate_event)) {
     return true;
   }
 
@@ -2798,11 +2855,10 @@ void HTMLInputElement::SetFocused(bool is_focused,
       // TODO(crbug.com/453705243): Track the target select element like we are
       // already doing for the list attribute in order to remove the
       // :active-option pseudo.
-      if (is_focused) {
-        select->StartFiltering();
-      } else {
-        select->StopFiltering();
-      }
+      // No option matches :active-option until the user presses ArrowUp or
+      // ArrowDown. This is also done on focus in case a previously focused
+      // input lost its association with this select before blurring.
+      select->ClearActiveOption(this);
     }
   }
 }

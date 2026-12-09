@@ -209,6 +209,7 @@ java_cpp_enum("java_enums_srcjar") {
     "../gfx/overlay_transform.h",
     "accelerator_manager_android.h",
     "overscroll_refresh.h",
+    "overscroll_refresh_handler.h",
     "resources/resource_manager.h",
     "resources/system_ui_resource_type.h",
   ]
@@ -251,30 +252,35 @@ android_resources("ui_java_resources") {
     "java/res/color/text_button_ripple_color_list_baseline.xml",
     "java/res/color/toast_color.xml",
     "java/res/drawable-hdpi/btn_close.png",
+    "java/res/drawable-hdpi/btn_close_white.png",
     "java/res/drawable-hdpi/gshield_colorful.png",
     "java/res/drawable-hdpi/popup_bg.9.png",
     "java/res/drawable-hdpi/popup_bg_16dp.9.png",
     "java/res/drawable-hdpi/popup_bg_24dp.9.png",
     "java/res/drawable-hdpi/popup_bg_8dp.9.png",
     "java/res/drawable-mdpi/btn_close.png",
+    "java/res/drawable-mdpi/btn_close_white.png",
     "java/res/drawable-mdpi/gshield_colorful.png",
     "java/res/drawable-mdpi/popup_bg.9.png",
     "java/res/drawable-mdpi/popup_bg_16dp.9.png",
     "java/res/drawable-mdpi/popup_bg_24dp.9.png",
     "java/res/drawable-mdpi/popup_bg_8dp.9.png",
     "java/res/drawable-xhdpi/btn_close.png",
+    "java/res/drawable-xhdpi/btn_close_white.png",
     "java/res/drawable-xhdpi/gshield_colorful.png",
     "java/res/drawable-xhdpi/popup_bg.9.png",
     "java/res/drawable-xhdpi/popup_bg_16dp.9.png",
     "java/res/drawable-xhdpi/popup_bg_24dp.9.png",
     "java/res/drawable-xhdpi/popup_bg_8dp.9.png",
     "java/res/drawable-xxhdpi/btn_close.png",
+    "java/res/drawable-xxhdpi/btn_close_white.png",
     "java/res/drawable-xxhdpi/gshield_colorful.png",
     "java/res/drawable-xxhdpi/popup_bg.9.png",
     "java/res/drawable-xxhdpi/popup_bg_16dp.9.png",
     "java/res/drawable-xxhdpi/popup_bg_24dp.9.png",
     "java/res/drawable-xxhdpi/popup_bg_8dp.9.png",
     "java/res/drawable-xxxhdpi/btn_close.png",
+    "java/res/drawable-xxxhdpi/btn_close_white.png",
     "java/res/drawable-xxxhdpi/popup_bg.9.png",
     "java/res/drawable-xxxhdpi/popup_bg_16dp.9.png",
     "java/res/drawable-xxxhdpi/popup_bg_24dp.9.png",
@@ -733,12 +739,12 @@ android_library("ui_java_test_support") {
     "junit/src/org/chromium/ui/base/MotionEventTestUtils.java",
     "junit/src/org/chromium/ui/base/TestActivity.java",
   ]
+  public_deps = [ "//base/test:public_transit_java" ]
   deps = [
     ":ui_java",
     "//base:base_java",
     "//base:base_java_test_support",
     "//base:ui_java",
-    "//base/test:public_transit_java",
     "//build/android:build_java",
     "//components/browser_ui/modaldialog/android:java",
     "//third_party/android_deps:com_google_code_findbugs_jsr305_java",
@@ -759,6 +765,25 @@ android_library("ui_java_test_support") {
     "//third_party/mockito:mockito_java",
     "//ui/android:ui_no_recycler_view_java",
     "//ui/base/cursor/mojom:cursor_type_java",
+  ]
+}
+
+# Test support for creating simulated displays in instrumentation tests on
+# desktop Android.
+android_library("multidisplay_test_support_java") {
+  testonly = true
+  sources = [
+    "javatests/src/org/chromium/ui/test/util/multidisplay/DisplaySpec.java",
+    "javatests/src/org/chromium/ui/test/util/multidisplay/SimulatedDisplayRule.java",
+  ]
+  deps = [
+    ":ui_java_test_support",
+    "//base:base_java",
+    "//base:base_java_test_support",
+    "//build/android:build_java",
+    "//third_party/androidx:androidx_annotation_annotation_java",
+    "//third_party/androidx:androidx_test_monitor_java",
+    "//third_party/junit",
   ]
 }
 
@@ -861,6 +886,8 @@ robolectric_library("ui_android_junit_tests") {
     "junit/src/org/chromium/ui/resources/dynamics/ViewResourceAdapterTest.java",
     "junit/src/org/chromium/ui/shadows/ShadowAppCompatResourcesTest.java",
     "junit/src/org/chromium/ui/test/util/WindowInsetsTestUtilsUnitTest.java",
+    "junit/src/org/chromium/ui/test/util/multidisplay/DisplaySpecTest.java",
+    "junit/src/org/chromium/ui/test/util/multidisplay/SimulatedDisplayRuleTest.java",
     "junit/src/org/chromium/ui/text/SpanApplierTest.java",
     "junit/src/org/chromium/ui/theme/FillInContextThemeWrapperUnitTest.java",
     "junit/src/org/chromium/ui/theme/ThemeResourceWrapperJavaUnitTest.java",
@@ -889,6 +916,7 @@ robolectric_library("ui_android_junit_tests") {
     "junit/src/org/chromium/ui/widget/ViewRectProviderTest.java",
   ]
   deps = [
+    ":multidisplay_test_support_java",
     ":test_java_resources",
     ":ui_android_features_java",
     ":ui_java",
@@ -925,6 +953,7 @@ robolectric_library("ui_android_junit_tests") {
     "//third_party/mockito:mockito_java",
     "//ui/accessibility:ax_base_java",
     "//ui/accessibility:ui_accessibility_test_support_java",
+    "//ui/base:clipboard_jni_headers_java",
     "//ui/base/ime/mojom:mojom_java",
     "//url:gurl_java",
     "//url:gurl_junit_test_support",

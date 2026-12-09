@@ -74,12 +74,14 @@ bool IsDuoFoldedLayout(UITraitCollection* traits) {
 }
 
 bool IsVerticalBarActive(UITraitCollection* traits) {
+  // `verticalBarEdge` only updates once UIKit re-queries the root after a trait
+  // change, so also check the layout the root asks the bar for.
+  if (!IsDuoFoldedLayout(traits)) {
+    return false;
+  }
 #if defined(__IPHONE_27_1) && __IPHONE_OS_VERSION_MAX_ALLOWED >= __IPHONE_27_1
   if (@available(iOS 27.1, *)) {
-    // `verticalBarEdge` only updates once UIKit re-queries the root after a
-    // trait change, so also check the root's current preference.
-    return traits.verticalBarEdge != UIVerticalBarEdgeUnspecified &&
-           !ShouldDisableVerticalBar(traits);
+    return traits.verticalBarEdge != UIVerticalBarEdgeUnspecified;
   }
 #endif
   return false;
@@ -122,6 +124,19 @@ ScopedVerticalBarColumnFrameForTesting::
 
 void ScopedVerticalBarColumnFrameForTesting::SetFrame(CGRect frame) {
   g_vertical_bar_column_frame_for_testing = frame;
+}
+
+UIEdgeInsets VerticalBarColumnInsetsForFrame(CGRect bounds, CGRect column) {
+  UIEdgeInsets insets = UIEdgeInsetsZero;
+  if (CGRectIsNull(column)) {
+    return insets;
+  }
+  if (CGRectGetMinX(column) > CGRectGetMinX(bounds)) {
+    insets.right = CGRectGetWidth(column);
+  } else {
+    insets.left = CGRectGetWidth(column);
+  }
+  return insets;
 }
 
 void UpdateVerticalBarConfiguration(UIViewController* view_controller) {

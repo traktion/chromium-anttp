@@ -16,10 +16,7 @@
 #include "chrome/browser/contextual_tasks/contextual_tasks_eligibility_manager.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_ui_service_factory.h"
 #include "chrome/browser/contextual_tasks/mock_contextual_tasks_ui_service.h"
-#if !BUILDFLAG(IS_ANDROID)
-#include "chrome/browser/themes/theme_service.h"
-#include "chrome/browser/themes/theme_service_factory.h"
-#endif
+#include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/actions/chrome_action_id.h"
 #include "chrome/browser/ui/actions/chrome_actions.h"
 #include "chrome/browser/ui/browser_actions.h"
@@ -37,9 +34,11 @@
 #include "components/contextual_tasks/public/contextual_task.h"
 #include "components/contextual_tasks/public/contextual_task_context.h"
 #include "components/contextual_tasks/public/features.h"
+#include "components/contextual_tasks/public/mock_contextual_tasks_service.h"
 #include "components/omnibox/browser/mock_aim_eligibility_service.h"
 #include "components/omnibox/common/composebox_features.h"
 #include "components/strings/grit/components_strings.h"
+#include "components/tabs/public/mock_tab_interface.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/common/content_features.h"
 #include "content/public/test/browser_task_environment.h"
@@ -59,6 +58,11 @@
 #include "ui/gfx/image/image.h"
 #include "ui/gfx/image/image_skia.h"
 #include "ui/gfx/image/image_skia_operations.h"
+
+#if !BUILDFLAG(IS_ANDROID)
+#include "chrome/browser/themes/theme_service.h"
+#include "chrome/browser/themes/theme_service_factory.h"
+#endif
 
 namespace contextual_tasks {
 
@@ -621,6 +625,81 @@ TEST_F(ContextualTasksUtilsTest, CreateImageEncodingOptions) {
   EXPECT_GT(options.max_size, 0);
   EXPECT_GT(options.max_height, 0);
   EXPECT_GT(options.max_width, 0);
+}
+
+TEST_F(ContextualTasksUtilsTest,
+       GetTabForProfile_EnforcesExactNonNullProfileMatch) {
+  TestingProfile other_profile;
+  Profile* primary_otr =
+      profile_->GetPrimaryOTRProfile(/*create_if_needed=*/true);
+  Profile* secondary_otr = profile_->GetOffTheRecordProfile(
+      Profile::OTRProfileID::CreateUniqueForTesting(),
+      /*create_if_needed=*/true);
+
+  tabs::MockTabInterface regular_tab;
+  ON_CALL(regular_tab, GetProfile())
+      .WillByDefault(testing::Return(profile_.get()));
+  tabs::MockTabInterface other_regular_tab;
+  ON_CALL(other_regular_tab, GetProfile())
+      .WillByDefault(testing::Return(&other_profile));
+  tabs::MockTabInterface primary_otr_tab;
+  ON_CALL(primary_otr_tab, GetProfile())
+      .WillByDefault(testing::Return(primary_otr));
+  tabs::MockTabInterface secondary_otr_tab;
+  ON_CALL(secondary_otr_tab, GetProfile())
+      .WillByDefault(testing::Return(secondary_otr));
+  tabs::MockTabInterface null_profile_tab;
+  ON_CALL(null_profile_tab, GetProfile())
+      .WillByDefault(testing::Return(nullptr));
+
+  int32_t closed_tab_id = tabs::TabHandle::NullValue;
+  {
+    tabs::MockTabInterface closed_tab;
+    ON_CALL(closed_tab, GetProfile())
+        .WillByDefault(testing::Return(profile_.get()));
+    closed_tab_id = closed_tab.GetHandle().raw_value();
+  }
+
+  // Exact profile ownership succeeds for regular and distinct OTR profiles.
+  EXPECT_EQ(
+      GetTabForProfile(regular_tab.GetHandle().raw_value(), profile_.get()),
+      &regular_tab);
+  EXPECT_EQ(GetTabForProfile(other_regular_tab.GetHandle().raw_value(),
+                             &other_profile),
+            &other_regular_tab);
+  EXPECT_EQ(
+      GetTabForProfile(primary_otr_tab.GetHandle().raw_value(), primary_otr),
+      &primary_otr_tab);
+  EXPECT_EQ(GetTabForProfile(secondary_otr_tab.GetHandle().raw_value(),
+                             secondary_otr),
+            &secondary_otr_tab);
+
+  // Null expected_profile, null/closed handles, and null tab profiles all fail
+  // closed (even `nullptr` vs `nullptr`).
+  EXPECT_EQ(GetTabForProfile(regular_tab.GetHandle().raw_value(), nullptr),
+            nullptr);
+  EXPECT_EQ(GetTabForProfile(null_profile_tab.GetHandle().raw_value(), nullptr),
+            nullptr);
+  EXPECT_EQ(GetTabForProfile(null_profile_tab.GetHandle().raw_value(),
+                             profile_.get()),
+            nullptr);
+  EXPECT_EQ(GetTabForProfile(tabs::TabHandle::NullValue, profile_.get()),
+            nullptr);
+  EXPECT_EQ(GetTabForProfile(closed_tab_id, profile_.get()), nullptr);
+
+  // Cross-profile, regular-to-OTR, reverse OTR-to-regular, and sibling OTR
+  // combinations all fail closed.
+  EXPECT_EQ(GetTabForProfile(regular_tab.GetHandle().raw_value(), primary_otr),
+            nullptr);
+  EXPECT_EQ(
+      GetTabForProfile(primary_otr_tab.GetHandle().raw_value(), profile_.get()),
+      nullptr);
+  EXPECT_EQ(
+      GetTabForProfile(primary_otr_tab.GetHandle().raw_value(), secondary_otr),
+      nullptr);
+  EXPECT_EQ(GetTabForProfile(other_regular_tab.GetHandle().raw_value(),
+                             profile_.get()),
+            nullptr);
 }
 
 #if !BUILDFLAG(IS_ANDROID)
@@ -1295,6 +1374,59 @@ TEST_F(ContextualTasksUtilsTest,
     EXPECT_EQ(test_case.expected_id,
               GetContextualTasksEphemeralButtonContextMenuCloseTextId());
   }
+}
+
+TEST_F(ContextualTasksUtilsTest,
+       UpdateAiModeThreadForTask_PrefersSyncedTitleAndPreservesExistingTitle) {
+  testing::NiceMock<MockContextualTasksService> mock_service;
+  const base::Uuid task_id = base::Uuid::GenerateRandomV4();
+  const GURL url(
+      "https://www.google.com/search?udm=50&q=raw+query&mtid=t1&mstk=m1");
+
+  // Explicit synced title takes precedence over URL `q`.
+  EXPECT_CALL(
+      mock_service,
+      UpdateThreadForTask(task_id, ThreadType::kAiMode, "t1",
+                          testing::Optional(std::string("m1")),
+                          testing::Optional(std::string("Synced Title"))));
+  UpdateAiModeThreadForTask(mock_service, task_id, "t1", url, "Synced Title");
+  testing::Mock::VerifyAndClearExpectations(&mock_service);
+
+  // When no synced title is supplied and the task already has a thread title,
+  // `std::nullopt` is passed so the existing title is preserved.
+  ContextualTask existing_task(task_id);
+  existing_task.AddThread(Thread(ThreadType::kAiMode, "t1", "Existing Title",
+                                 /*last_turn_time_unix_epoch_millis=*/0));
+  ON_CALL(mock_service, GetTaskFromServerId(ThreadType::kAiMode, "t1"))
+      .WillByDefault(testing::Return(existing_task));
+  EXPECT_CALL(mock_service,
+              UpdateThreadForTask(task_id, ThreadType::kAiMode, "t1",
+                                  testing::Optional(std::string("m1")),
+                                  testing::Eq(std::nullopt)));
+  UpdateAiModeThreadForTask(mock_service, task_id, "t1", url);
+  testing::Mock::VerifyAndClearExpectations(&mock_service);
+
+  // When no synced title or existing thread title exists, falls back to trimmed
+  // URL `q` and ignores whitespace-only `q`.
+  ON_CALL(mock_service, GetTaskFromServerId(ThreadType::kAiMode, "t2"))
+      .WillByDefault(testing::Return(std::nullopt));
+  EXPECT_CALL(mock_service,
+              UpdateThreadForTask(task_id, ThreadType::kAiMode, "t2",
+                                  testing::Optional(std::string("m2")),
+                                  testing::Optional(std::string("fallback"))));
+  UpdateAiModeThreadForTask(
+      mock_service, task_id, "t2",
+      GURL("https://www.google.com/"
+           "search?udm=50&q=%20fallback%20&mtid=t2&mstk=m2"));
+  testing::Mock::VerifyAndClearExpectations(&mock_service);
+
+  EXPECT_CALL(mock_service,
+              UpdateThreadForTask(task_id, ThreadType::kAiMode, "t2",
+                                  testing::Optional(std::string("m3")),
+                                  testing::Eq(std::nullopt)));
+  UpdateAiModeThreadForTask(
+      mock_service, task_id, "t2",
+      GURL("https://www.google.com/search?udm=50&q=%20&mtid=t2&mstk=m3"));
 }
 
 }  // namespace

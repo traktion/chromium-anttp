@@ -63,7 +63,6 @@
 #include "components/contextual_tasks/public/features.h"
 #include "components/tab_groups/tab_group_id.h"
 #include "components/tabs/public/tab_alert.h"
-#include "components/tabs/public/tab_collection_types.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/navigation_controller.h"
 #include "third_party/skia/include/core/SkPath.h"
@@ -316,7 +315,7 @@ TabView::TabView(TabCollectionNode* collection_node)
                                   this,
                                   kGlowHoverAnimationDuration)
                             : nullptr) {
-  tabs::TabInterface* tab = const_cast<tabs::TabInterface*>(GetTabInterface());
+  tabs::TabInterface* tab = GetTabInterface();
   BrowserWindowInterface* browser_window = tab->GetBrowserWindowInterface();
 
   bool should_create_underline = false;
@@ -882,16 +881,14 @@ void TabView::AddedToWidget() {
   if (collection_node_) {
     UpdateAccessibleName();
   }
-
-  // Recompute the hovered state as mouse events are not processed if a view
-  // removed from the widget and added.
-  if (!split_) {
-    UpdateHovered(IsMouseHovered());
-  }
 }
 
 void TabView::RemovedFromWidget() {
   paint_as_active_subscription_ = {};
+
+  // When a view is removed from a widget, the root view's mouse_move_handler_
+  // is cleared so we do not receive an OnMouseExited event, so manually clear
+  // the hover state.
   if (!split_) {
     UpdateHovered(false);
   }
@@ -1155,8 +1152,7 @@ void TabView::OnCollapseStateChanged(
 void TabView::OnTabStateChanged() {
   CHECK(collection_node_);
 
-  tabs::TabInterface* tab = const_cast<tabs::TabInterface*>(GetTabInterface());
-  CHECK(tab);
+  tabs::TabInterface* tab = GetTabInterface();
 
   const TabStripModel* tab_strip_model =
       tab->GetBrowserWindowInterface()->GetTabStripModel();
@@ -1232,7 +1228,7 @@ void TabView::UpdateTabData(const tabs::TabData& data) {
   tabs::TabData old_data = std::move(tab_data_);
   tab_data_ = data;
 
-  tabs::TabInterface* tab = const_cast<tabs::TabInterface*>(GetTabInterface());
+  tabs::TabInterface* tab = GetTabInterface();
 
   if (tabs::ShouldUpdateAccessibleName(old_data, tab_data_)) {
     UpdateAccessibleName();
@@ -1433,12 +1429,12 @@ bool TabView::IsInExpandOnHover(int width) const {
   return collapsed_ && width > CollapsedWidth();
 }
 
+tabs::TabInterface* TabView::GetTabInterface() {
+  return collection_node_ ? collection_node_->GetTabInterface() : nullptr;
+}
+
 const tabs::TabInterface* TabView::GetTabInterface() const {
-  if (!collection_node_) {
-    return nullptr;
-  }
-  return std::get<tabs::ConstDanglingUntriagedTabInterface>(
-      collection_node_->GetNodeData());
+  return collection_node_ ? collection_node_->GetTabInterface() : nullptr;
 }
 
 void TabView::UpdateHoverCard(HoverCardAnchorTarget* target,

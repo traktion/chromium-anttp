@@ -28,6 +28,7 @@
 #include "base/base_paths.h"
 #include "base/byte_size.h"
 #include "base/command_line.h"
+#include "base/feature_list.h"
 #include "base/files/file_path.h"
 #include "base/logging.h"
 #include "base/metrics/histogram_macros.h"
@@ -194,6 +195,9 @@ GpuFeatureStatus GetWebGLFeatureStatus(
     bool use_swift_shader) {
   if (use_swift_shader)
     return kGpuFeatureStatusEnabled;
+  if (base::FeatureList::IsEnabled(features::kBlockWebGL)) {
+    return kGpuFeatureStatusDisabled;
+  }
   if (blocklisted_features.count(GPU_FEATURE_TYPE_ACCELERATED_WEBGL))
     return kGpuFeatureStatusBlocklisted;
   return kGpuFeatureStatusEnabled;
@@ -204,6 +208,9 @@ GpuFeatureStatus GetWebGL2FeatureStatus(
     bool use_swift_shader) {
   if (use_swift_shader)
     return kGpuFeatureStatusEnabled;
+  if (base::FeatureList::IsEnabled(features::kBlockWebGL)) {
+    return kGpuFeatureStatusDisabled;
+  }
   if (blocklisted_features.count(GPU_FEATURE_TYPE_ACCELERATED_WEBGL2))
     return kGpuFeatureStatusBlocklisted;
   return kGpuFeatureStatusEnabled;
@@ -344,19 +351,21 @@ GpuFeatureStatus GetSkiaGraphiteFeatureStatus(
     return kGpuFeatureStatusDisabled;
   }
 #if BUILDFLAG(SKIA_USE_DAWN)
-  bool is_win_intel = false;
+  const bool is_graphite_enabled = [&] {
 #if BUILDFLAG(IS_WIN)
-  is_win_intel = (gpu_info.active_gpu().vendor_id == 0x8086);
+    if (!command_line->HasSwitch(switches::kDisableSkiaGraphite) &&
+        !command_line->HasSwitch(switches::kEnableSkiaGraphite)) {
+      const uint32_t vendor_id = gpu_info.active_gpu().vendor_id;
+      if (vendor_id == 0x8086) {
+        return features::IsSkiaGraphiteWinIntelEnabled();
+      }
+      if (vendor_id == 0x4d4f4351) {
+        return features::IsSkiaGraphiteWinQualcommEnabled();
+      }
+    }
 #endif
-
-  bool is_graphite_enabled = false;
-  if (is_win_intel &&
-      !command_line->HasSwitch(switches::kDisableSkiaGraphite) &&
-      !command_line->HasSwitch(switches::kEnableSkiaGraphite)) {
-    is_graphite_enabled = features::IsSkiaGraphiteWinIntelEnabled();
-  } else {
-    is_graphite_enabled = features::IsSkiaGraphiteEnabled(command_line);
-  }
+    return features::IsSkiaGraphiteEnabled(command_line);
+  }();
 
   if (is_graphite_enabled) {
     return kGpuFeatureStatusEnabled;
@@ -954,6 +963,19 @@ gl::GLDisplay* InitializeGLThreadSafe(base::CommandLine* command_line,
 }
 #endif  // BUILDFLAG(IS_ANDROID)
 
+bool NeedsSoftwareGLFallback(const GpuFeatureInfo& gpu_feature_info) {
+  // Falling back to software GL (SwiftShader or WARP) moves the whole GPU
+  // process to software and disables GPU compositing. WebGL disabled by
+  // `features::kBlockWebGL` must not trigger that; WebGL is blocked instead.
+  const bool webgl_needs_software =
+      gpu_feature_info.status_values[GPU_FEATURE_TYPE_ACCELERATED_WEBGL] !=
+          kGpuFeatureStatusEnabled &&
+      !base::FeatureList::IsEnabled(features::kBlockWebGL);
+  return webgl_needs_software ||
+         gpu_feature_info.status_values[GPU_FEATURE_TYPE_ACCELERATED_GL] !=
+             kGpuFeatureStatusEnabled;
+}
+
 bool EnableSwiftShaderIfNeeded(base::CommandLine* command_line,
                                const GpuFeatureInfo& gpu_feature_info,
                                bool disable_software_rasterizer,
@@ -972,10 +994,7 @@ bool EnableSwiftShaderIfNeeded(base::CommandLine* command_line,
           .has_value()) {
     return false;
   }
-  if (gpu_feature_info.status_values[GPU_FEATURE_TYPE_ACCELERATED_WEBGL] !=
-          kGpuFeatureStatusEnabled ||
-      gpu_feature_info.status_values[GPU_FEATURE_TYPE_ACCELERATED_GL] !=
-          kGpuFeatureStatusEnabled) {
+  if (NeedsSoftwareGLFallback(gpu_feature_info)) {
     gl::SetSoftwareWebGLCommandLineSwitches(command_line);
     return true;
   }

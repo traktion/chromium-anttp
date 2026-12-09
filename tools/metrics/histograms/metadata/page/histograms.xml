@@ -465,7 +465,6 @@ chromium-metrics-reviews@google.com.
   <variant name="PriceInsights" summary="Commerce price insights"/>
   <variant name="PwaInstall" summary="PWA install"/>
   <variant name="ReadingMode" summary="Reading mode"/>
-  <variant name="RecordReplay" summary="Record and replay"/>
   <variant name="SavePayments" summary="Save payments (card or IBAN)"/>
   <variant name="ShowCollaborationRecentActivity"
       summary="Collaboration recent activity"/>
@@ -860,6 +859,7 @@ chromium-metrics-reviews@google.com.
   <variant name=".actor-overlay"/>
   <variant name=".actor-task-side-panel.top-chrome"/>
   <variant name=".add-supervision"/>
+  <variant name=".agents-flyout.top-chrome"/>
   <variant name=".ai-overlay-dialog"/>
   <variant name=".app-disabled"/>
   <variant name=".app-install-dialog"/>
@@ -945,6 +945,7 @@ chromium-metrics-reviews@google.com.
   <variant name=".glic"/>
   <variant name=".glic-experimental-opt-in"/>
   <variant name=".glic-fre"/>
+  <variant name=".glic-tab-picker"/>
   <variant name=".gpu"/>
   <variant name=".graduation"/>
   <variant name=".growth-internals"/>
@@ -954,7 +955,6 @@ chromium-metrics-reviews@google.com.
   <variant name=".histograms"/>
   <variant name=".history"/>
   <variant name=".history-clusters-side-panel.top-chrome"/>
-  <variant name=".history-side-panel.top-chrome"/>
   <variant name=".history-sync-optin"/>
   <variant name=".indexeddb-internals"/>
   <variant name=".inspect"/>
@@ -1095,6 +1095,7 @@ chromium-metrics-reviews@google.com.
 <variants name="WebUIName">
   <variant name=""/>
   <variant name=".ActorTaskSidePanel"/>
+  <variant name=".AgentsFlyout"/>
   <variant name=".BookmarksSidePanel"/>
   <variant name=".CommentsSidePanel"/>
   <variant name=".Compose"/>
@@ -1107,7 +1108,6 @@ chromium-metrics-reviews@google.com.
   <variant name=".Feed"/>
   <variant name=".Feedback"/>
   <variant name=".HistoryClustersSidePanel"/>
-  <variant name=".HistorySidePanel"/>
   <variant name=".LensOverlayUntrusted"/>
   <variant name=".LensSidePanelUntrusted"/>
   <variant name=".MakoUntrusted"/>
@@ -1131,7 +1131,7 @@ chromium-metrics-reviews@google.com.
 </variants>
 
 <histogram name="PageActionController.ActionTypeShown2"
-    enum="PageActionIconType" expires_after="2027-04-04">
+    enum="PageActionIconType" expires_after="2027-06-06">
   <owner>emshack@chromium.org</owner>
   <owner>koretadaniel@chromium.org</owner>
   <owner>top-chrome-desktop-ui@google.com</owner>
@@ -1188,7 +1188,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="PageActionController.ChipTypeShown" enum="PageActionIconType"
-    expires_after="2027-04-04">
+    expires_after="2027-06-06">
   <owner>emshack@chromium.org</owner>
   <owner>koretadaniel@chromium.org</owner>
   <owner>top-chrome-desktop-ui@google.com</owner>
@@ -1201,7 +1201,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="PageActionController.NumberActionsShown2" units="actions"
-    expires_after="2027-04-04">
+    expires_after="2027-06-06">
   <owner>emshack@chromium.org</owner>
   <owner>koretadaniel@chromium.org</owner>
   <owner>top-chrome-desktop-ui@google.com</owner>
@@ -1225,7 +1225,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="PageActionController.PagesWithActionsShown2"
-    enum="PageActionPageEvent" expires_after="2027-04-04">
+    enum="PageActionPageEvent" expires_after="2027-06-06">
   <owner>emshack@chromium.org</owner>
   <owner>top-chrome-desktop-ui@google.com</owner>
   <summary>
@@ -1244,7 +1244,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="PageActionController.PagesWithActionsShown3"
-    enum="PageActionPageEvent" expires_after="2027-04-04">
+    enum="PageActionPageEvent" expires_after="2027-06-06">
   <owner>koretadaniel@chromium.org</owner>
   <owner>alsan@chromium.org</owner>
   <owner>top-chrome-desktop-ui@google.com</owner>
@@ -1276,7 +1276,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="PageActionController.{PageActionType}.{State}.CTR2"
-    enum="PageActionCTREvent" expires_after="2027-04-04">
+    enum="PageActionCTREvent" expires_after="2027-06-06">
   <owner>koretadaniel@chromium.org</owner>
   <owner>emshack@chromium.org</owner>
   <owner>top-chrome-desktop-ui@google.com</owner>
@@ -1295,7 +1295,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="PageActionController.{State}.CTR2" enum="PageActionCTREvent"
-    expires_after="2027-04-04">
+    expires_after="2027-06-06">
   <owner>emshack@chromium.org</owner>
   <owner>koretadaniel@chromium.org</owner>
   <owner>top-chrome-desktop-ui@google.com</owner>
@@ -1313,7 +1313,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="PageActionController.{State}.NumberActionsShownWhenClicked"
-    units="actions" expires_after="2027-04-04">
+    units="actions" expires_after="2027-06-06">
   <owner>emshack@chromium.org</owner>
   <owner>koretadaniel@chromium.org</owner>
   <owner>top-chrome-desktop-ui@google.com</owner>
@@ -1404,7 +1404,8 @@ chromium-metrics-reviews@google.com.
   <summary>
     Records the time from the top frame navigation until the first ad-frame on
     the page reaches FirstContentfulPaint. Note that offscreen iframes don't
-    reach FCP until they're scrolled into view, so it can be long.
+    reach FCP until they're scrolled into view, so it can be long. Not recorded
+    for prerendered page loads.
   </summary>
 </histogram>
 
@@ -2438,7 +2439,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="PageLoad.Clients.GoogleSearch.ConnectTiming.FinalRequestDomainLookupDelay{ConnectionProtocolType}"
-    units="ms" expires_after="2027-04-04">
+    units="ms" expires_after="2027-06-06">
   <owner>horo@chromium.org</owner>
   <owner>chrome-loading@google.com</owner>
   <improvement direction="LOWER_IS_BETTER"/>
@@ -2592,7 +2593,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="PageLoad.Clients.GoogleSearch.CSI.{Event}" units="ms"
-    expires_after="2027-04-04">
+    expires_after="2027-06-06">
   <owner>sisidovski@chromium.org</owner>
   <owner>chrome-loading@google.com</owner>
   <improvement direction="LOWER_IS_BETTER"/>
@@ -2775,7 +2776,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="PageLoad.Clients.GoogleSearch.HttpStatusCode2{NavigationType}{IncognitoSuffix}"
-    enum="HttpResponseCode" expires_after="2027-04-04">
+    enum="HttpResponseCode" expires_after="2027-06-06">
   <owner>suzukikeita@chromium.org</owner>
   <owner>chrome-loading@google.com</owner>
   <summary>
@@ -3131,7 +3132,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="PageLoad.Clients.GoogleSearch.NavigationTiming.NavigationStartToFirstFetchStart"
-    units="ms" expires_after="2027-03-07">
+    units="ms" expires_after="2027-06-06">
   <owner>nidhijaju@chromium.org</owner>
   <owner>chrome-loading@google.com</owner>
   <improvement direction="LOWER_IS_BETTER"/>
@@ -3203,7 +3204,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="PageLoad.Clients.GoogleSearch.NavigationTiming.NavigationToConnectStart2.{NavigationCountType}{BrowserInitializationStatus}{TabInitializationStatus}"
-    units="ms" expires_after="2027-03-07">
+    units="ms" expires_after="2027-06-06">
   <owner>suzukikeita@chromium.org</owner>
   <owner>chrome-loading@google.com</owner>
   <improvement direction="LOWER_IS_BETTER"/>
@@ -3421,7 +3422,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="PageLoad.Clients.GoogleSearch.ParseTiming.NavigationToParseStart{SyntheticResponseSuffix}"
-    units="ms" expires_after="2027-04-04">
+    units="ms" expires_after="2027-06-06">
   <owner>kouhei@chromium.org</owner>
   <owner>chrome-loading@google.com</owner>
   <improvement direction="LOWER_IS_BETTER"/>
@@ -3632,7 +3633,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="PageLoad.Clients.GoogleSearch.PrewarmOutcome"
-    enum="SearchPrewarmOutcome" expires_after="2027-02-07">
+    enum="SearchPrewarmOutcome" expires_after="2027-06-06">
   <owner>suzukikeita@chromium.org</owner>
   <owner>chrome-loading@google.com</owner>
   <summary>
@@ -4321,7 +4322,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="PageLoad.Clients.Prerender.HostReused{PreloadingTriggerType}"
-    enum="Boolean" expires_after="2027-04-04">
+    enum="Boolean" expires_after="2027-06-06">
   <owner>suzukikeita@chromium.org</owner>
   <owner>src/content/browser/preloading/prerender/OWNERS</owner>
   <summary>
@@ -4333,7 +4334,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="PageLoad.Clients.Prerender.InteractiveTiming.FirstInputDelay4{PreloadingTriggerType}"
-    units="ms" expires_after="2027-04-04">
+    units="ms" expires_after="2027-06-06">
   <owner>nhiroki@chromium.org</owner>
   <owner>src/content/browser/preloading/prerender/OWNERS</owner>
   <summary>
@@ -4360,7 +4361,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="PageLoad.Clients.Prerender.LayoutInstability.CumulativeShiftScore{PreloadingTriggerType}"
-    units="scorex10" expires_after="2027-04-04">
+    units="scorex10" expires_after="2027-06-06">
   <owner>nhiroki@chromium.org</owner>
   <owner>src/content/browser/preloading/prerender/OWNERS</owner>
   <summary>
@@ -4387,7 +4388,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="PageLoad.Clients.Prerender.PaintTiming.ActivationToFirstContentfulPaint{PreloadingTriggerType}"
-    units="ms" expires_after="2027-04-04">
+    units="ms" expires_after="2027-06-06">
   <owner>nhiroki@chromium.org</owner>
   <owner>src/content/browser/preloading/prerender/OWNERS</owner>
   <summary>
@@ -4402,7 +4403,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="PageLoad.Clients.Prerender.PaintTiming.ActivationToFirstPaint{PreloadingTriggerType}"
-    units="ms" expires_after="2027-04-04">
+    units="ms" expires_after="2027-06-06">
   <owner>nhiroki@chromium.org</owner>
   <owner>src/content/browser/preloading/prerender/OWNERS</owner>
   <summary>
@@ -4416,7 +4417,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="PageLoad.Clients.Prerender.PaintTiming.ActivationToLargestContentfulPaint2{PreloadingTriggerType}"
-    units="ms" expires_after="2027-04-04">
+    units="ms" expires_after="2027-06-06">
   <owner>nhiroki@chromium.org</owner>
   <owner>src/content/browser/preloading/prerender/OWNERS</owner>
   <summary>
@@ -5317,7 +5318,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="PageLoad.Experimental.PageTiming.CachedResourceLoadTime.{RequestDestination}"
-    units="ms" expires_after="2027-04-04">
+    units="ms" expires_after="2027-06-06">
   <owner>horo@chromium.org</owner>
   <owner>chrome-loading@google.com</owner>
   <summary>
@@ -5681,7 +5682,7 @@ chromium-metrics-reviews@google.com.
 
 <histogram
     name="PageLoad.Internal.PaintTiming.LargestContentfulPaint.ContentType"
-    enum="LargestContentType" expires_after="2027-04-04">
+    enum="LargestContentType" expires_after="2027-06-06">
   <owner>iclelland@chromium.org</owner>
   <owner>sullivan@chromium.org</owner>
   <owner>speed-metrics-dev@chromium.org</owner>
@@ -6604,7 +6605,7 @@ chromium-metrics-reviews@google.com.
 </histogram>
 
 <histogram name="PageLoad.SoftNavigation.InteractionToNextPaint" units="ms"
-    expires_after="2027-04-04">
+    expires_after="2027-06-06">
   <owner>sullivan@chromium.org</owner>
   <owner>iclelland@chromium.org</owner>
   <owner>haoliuk@chromium.org</owner>
@@ -6666,7 +6667,8 @@ chromium-metrics-reviews@google.com.
     metric is still useful in aggregate.
 
     Recorded for all ad frames with non-zero bytes or cpu usage that receive a
-    FirstContentfulPaint. Recorded when the ad frame or page is destroyed.
+    FirstContentfulPaint. Recorded when the ad frame or page is destroyed. Not
+    recorded for prerendered page loads.
 
     Changes to how cross-origin content is loaded (e.g., security policies,
     network prioritization) or to iframes can certainly affect this metric.
@@ -6689,7 +6691,8 @@ chromium-metrics-reviews@google.com.
     metric is still useful in aggregate.
 
     Recorded for all ad frames with non-zero bytes or cpu usage that receive a
-    FirstContentfulPaint. Recorded when the ad frame or page is destroyed.
+    FirstContentfulPaint. Recorded when the ad frame or page is destroyed. Not
+    recorded for prerendered page loads.
 
     Changes to how cross-origin content is loaded (e.g., security policies,
     network prioritization) or to iframes can certainly affect this metric.

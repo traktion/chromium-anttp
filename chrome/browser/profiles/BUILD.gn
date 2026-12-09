@@ -157,7 +157,6 @@ source_set("misc") {
     "//components/webui/flags",
     "//components/zoom",
     "//content/public/browser",
-    "//media/mojo/services",
     "//net",
     "//sql",
     "//ui/base",
@@ -208,6 +207,7 @@ source_set("misc") {
     deps += [
       "//chrome/browser/metrics",
       "//chrome/browser/metrics/desktop_session_duration",
+      "//chrome/browser/signin",
       "//chrome/browser/ui:chrome_pages",
       "//components/metrics",
     ]
@@ -637,6 +637,7 @@ source_set("profile_util") {
     "//components/enterprise/common/proto:upload_request_response",
     "//components/keyed_service/core",
     "//components/password_manager/core/browser/password_store:password_store_interface",
+    "//components/signin/public/base",
     "//components/signin/public/identity_manager:tribool",
     "//device/fido",
     "//mojo/public/cpp/bindings",
@@ -694,6 +695,7 @@ source_set("profile_util_impl") {
     "//components/account_id",
     "//components/browsing_data/core",
     "//components/embedder_support:user_agent",
+    "//components/enterprise/common/proto:chrome_reporting_entity",
     "//components/enterprise/common/proto:connectors_proto",
     "//components/enterprise/isolated_mode",
     "//components/keyed_service/content",
@@ -973,11 +975,8 @@ source_set("profiles_extra_parts_impl") {
       "//chrome/browser/metrics/critical_user_journeys",
       "//chrome/browser/new_tab_page",
       "//chrome/browser/profile_resetter",
-      "//chrome/browser/record_replay",
-      "//chrome/browser/record_replay:impl",
       "//chrome/browser/search",
       "//chrome/browser/search_engine_choice",
-      "//chrome/browser/sharing_hub",
       "//chrome/browser/ui:browser_manager_service",
       "//chrome/browser/ui/desktop_to_mobile_promos:service",
       "//chrome/browser/ui/global_error",
@@ -1022,7 +1021,6 @@ source_set("profiles_extra_parts_impl") {
       "//chrome/browser/ash/scanner",
       "//chrome/browser/chromeos/enterprise/cloud_storage",
       "//chrome/browser/chromeos/extensions/telemetry/api:keyed_service_factory",
-      "//chrome/browser/chromeos/policy/dlp",
       "//chrome/browser/media_galleries",
       "//chrome/browser/nearby_sharing",
       "//chrome/browser/policy:onc",
@@ -1076,6 +1074,7 @@ source_set("profiles_extra_parts_impl") {
 
   if (enable_extensions_core) {
     deps += [
+      "//chrome/browser/agents",
       "//chrome/browser/extensions/keyed_services:keyed_service_factories",
       "//chrome/browser/ui/webui/omnibox_internals/aim_eligibility_extension",
       "//extensions/browser",
@@ -1135,7 +1134,6 @@ source_set("profiles_extra_parts_impl") {
     deps += [
       "//chrome/browser/password_manager/factories:startup_import_factory",
       "//chrome/browser/password_manager/remote_actor",
-      "//components/commerce/core:coupon_db_content_proto",
     ]
   }
 
@@ -1183,6 +1181,7 @@ source_set("unit_tests") {
     "profile_selections_unittest.cc",
     "profile_unittest.cc",
     "profiles_state_unittest.cc",
+    "reporting_util_unittest.cc",
   ]
   deps = [
     ":misc",
@@ -1200,6 +1199,9 @@ source_set("unit_tests") {
     "//chrome/browser/ui/profiles",
     "//chrome/test:test_support",
     "//chrome/test/base:testing_browser_process",
+    "//components/enterprise/common/proto:chrome_reporting_entity",
+    "//components/enterprise/common/proto:upload_request_response",
+    "//components/enterprise/isolated_mode",
     "//components/policy/core/browser",
     "//components/policy/core/browser:incognito_mode_policy_test_support",
     "//components/policy/core/browser:test_support",
@@ -1342,7 +1344,6 @@ if (!is_android) {
       "//components/commerce/core:feature_list",
       "//components/enterprise/isolated_mode:test_support",
       "//components/policy/core/common:test_support",
-      "//components/spellcheck/common",
       "//components/universal_optout:features",
       "//components/user_manager",
       "//content/test:test_support",

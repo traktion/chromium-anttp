@@ -163,6 +163,7 @@ source_set("impl") {
     "//chrome/browser/safe_browsing:advanced_protection",
     "//chrome/browser/search",
     "//chrome/browser/signin",
+    "//chrome/browser/ssl",
     "//chrome/browser/sync",
     "//chrome/browser/sync:factories",
     "//chrome/browser/tab_contents",
@@ -196,6 +197,7 @@ source_set("impl") {
     "//components/prefs",
     "//components/profile_metrics",
     "//components/safe_browsing/core/common:features",
+    "//components/security_interstitials/content:security_interstitial_page",
     "//components/sessions",
     "//components/signin/public/identity_manager",
     "//components/site_engagement/content",
@@ -256,6 +258,8 @@ source_set("impl") {
       "password_change_delegate_impl.h",
       "web_app_profile_switcher.cc",
     ]
+    public_deps +=
+        [ "//chrome/browser/extensions/api/settings_private:generated_pref" ]
     deps += [
       "//chrome/browser/glic/actor",
       "//chrome/browser/password_manager/password_change",
@@ -265,6 +269,7 @@ source_set("impl") {
       "//chrome/browser/ui/user_education",
       "//chrome/browser/ui/web_applications",
       "//chrome/browser/web_applications",
+      "//chrome/common/extensions/api",
     ]
   }
 
@@ -337,6 +342,13 @@ source_set("test_support") {
     "//content/test:test_support",
     "//testing/gmock",
   ]
+
+  if (!is_android) {
+    sources += [
+      "password_change/mock_password_change_actuator.cc",
+      "password_change/mock_password_change_actuator.h",
+    ]
+  }
 
   if (toolkit_views) {
     sources += [
@@ -438,6 +450,7 @@ source_set("unit_tests") {
     "//chrome/browser/password_manager:test_support",
     "//chrome/browser/password_manager/factories",
     "//chrome/browser/prefs",
+    "//chrome/browser/ssl",
     "//chrome/browser/sync:factories",
     "//chrome/browser/ui/autofill",
     "//chrome/browser/ui/hats",
@@ -479,6 +492,7 @@ source_set("unit_tests") {
     "//components/prefs:test_support",
     "//components/safe_browsing/content/browser/password_protection:mock_password_protection",
     "//components/safe_browsing/core/common:features",
+    "//components/security_interstitials/content:security_interstitial_page",
     "//components/sessions",
     "//components/sync:test_support",
     "//components/sync/base",
@@ -493,6 +507,8 @@ source_set("unit_tests") {
     "//device/fido",
     "//device/fido/public",
     "//mojo/public/cpp/bindings",
+    "//net",
+    "//net:test_support",
     "//testing/gmock",
     "//testing/gtest",
     "//third_party/blink/public/common:headers",
@@ -520,6 +536,7 @@ source_set("unit_tests") {
       "password_manager_critical_action_logger_unittest.cc",
     ]
     deps += [
+      "//chrome/browser/extensions",
       "//chrome/browser/extensions:test_support",
       "//chrome/browser/glic/test_support",
       "//chrome/browser/password_manager/password_change",

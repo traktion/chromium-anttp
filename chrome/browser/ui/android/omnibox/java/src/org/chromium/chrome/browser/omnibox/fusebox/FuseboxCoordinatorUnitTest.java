@@ -153,7 +153,7 @@ public class FuseboxCoordinatorUnitTest {
         mPreviewMatchUrlSupplier = ObservableSuppliers.alwaysNull();
         mUrlTextWrappingSupplier = ObservableSuppliers.createNonNull(false);
 
-        UserPrefs.setPrefServiceForTesting(mPrefService);
+        UserPrefs.setPrefServiceForTesting(mProfile, mPrefService);
         lenient().doReturn(true).when(mPrefService).getBoolean(Pref.SHOW_AI_MODE_OMNIBOX_BUTTON);
         PrefChangeRegistrarJni.setInstanceForTesting(mPrefChangeRegistrarJni);
         lenient().doReturn(1L).when(mPrefChangeRegistrarJni).init(any(), any());
@@ -364,6 +364,7 @@ public class FuseboxCoordinatorUnitTest {
                         PageClassification.BLANK,
                         PageClassification.HOME_PAGE,
                         PageClassification.OTHER,
+                        PageClassification.ANDROID_SEARCH_WIDGET,
                         PageClassification.ANDROID_SHORTCUTS_WIDGET));
     }
 
@@ -400,6 +401,17 @@ public class FuseboxCoordinatorUnitTest {
         RobolectricUtil.runAllBackgroundAndUiIncludingDelayed();
 
         verify(mMediator).endInput();
+    }
+
+    @Test
+    @EnableFeatures(OmniboxFeatureList.OMNIBOX_MULTIMODAL_INPUT)
+    public void testDestroyBeforeTemplateUrlServiceAvailable_doesNotAddObserver() {
+        mCoordinator.destroy();
+        mTemplateUrlServiceSupplier.set(mTemplateUrlService);
+        RobolectricUtil.runAllBackgroundAndUiIncludingDelayed();
+
+        verify(mTemplateUrlService, never()).addObserver(mCoordinator);
+        verify(mTemplateUrlService, never()).removeObserver(mCoordinator);
     }
 
     @Test

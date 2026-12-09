@@ -54,6 +54,7 @@ import type {TextMenuElement} from '../menus/text_menu.js';
 import type {AudioBrowserProxy} from '../read_aloud/audio_browser_proxy.js';
 import {AudioBrowserProxyImpl} from '../read_aloud/audio_browser_proxy.js';
 import type {VoiceSelectionMenuElement} from '../read_aloud/voice_selection_menu.js';
+import {Colors, HighlightGranularity, LetterSpacing, LineSpacing, ReadAnythingWebUiOwner} from '../read_anything_webui_enums.mojom-webui.js';
 import {spinnerDebounceTimeout} from '../shared/common.js';
 import {getNewIndex, isHorizontalArrow} from '../shared/keyboard_util.js';
 import {ReadAnythingLogger, SpeechControls, TimeFrom} from '../shared/read_anything_logger.js';
@@ -129,13 +130,14 @@ export class ReadAnythingToolbarElement extends ReadAnythingToolbarElementBase {
       lineFocusStyle: {type: Object},
       lineFocusEnabled: {type: Boolean},
       lineFocusMovement: {type: Number},
+      hasContent: {type: Boolean},
       isAiPlaybackActive: {type: Boolean},
       isAiPlaybackUiEnabled_: {type: Boolean},
     };
   }
 
   // Reactive properties below
-  accessor presentationState: number = 0;
+  accessor presentationState: ReadAnythingWebUiOwner|null = null;
   accessor availableVoices: SpeechSynthesisVoice[] = [];
   accessor enabledLangs: string[] = [];
   // If Read Aloud is playing speech.
@@ -153,13 +155,14 @@ export class ReadAnythingToolbarElement extends ReadAnythingToolbarElementBase {
   accessor localeToDisplayName: {[lang: string]: string} = {};
   accessor previewVoicePlaying: SpeechSynthesisVoice|null = null;
   // Current user settings, owned by the app and passed down to the menus.
-  accessor theme: number = 0;
-  accessor lineSpacing: number = 0;
-  accessor letterSpacing: number = 0;
+  accessor theme: Colors = Colors.kDefault;
+  accessor lineSpacing: LineSpacing = LineSpacing.kLoose;
+  accessor letterSpacing: LetterSpacing = LetterSpacing.kStandard;
   accessor font: string = '';
   accessor fontSize: number = 0;
   accessor speechRate: number = 1;
-  accessor highlightGranularity: number = 0;
+  accessor highlightGranularity: HighlightGranularity =
+      HighlightGranularity.kOn;
   accessor linksEnabled: boolean = false;
   accessor imagesEnabled: boolean = false;
   accessor selectedVoice: SpeechSynthesisVoice|null = null;
@@ -169,6 +172,7 @@ export class ReadAnythingToolbarElement extends ReadAnythingToolbarElementBase {
   accessor lineFocusStyle: LineFocusStyle|null = null;
   accessor lineFocusEnabled: boolean = false;
   accessor lineFocusMovement: LineFocusMovement|null = null;
+  accessor hasContent: boolean = false;
   accessor isAiPlaybackActive: boolean = false;
   protected accessor hideSpinner_: boolean = true;
   protected accessor isAiPlaybackUiEnabled_: boolean = false;
@@ -193,13 +197,11 @@ export class ReadAnythingToolbarElement extends ReadAnythingToolbarElementBase {
   private isSetupComplete_: boolean = false;
 
   isReadingModeInactive(): boolean {
-    return this.presentationState ===
-        this.visualBrowserProxy_.getInHiddenPresentationState();
+    return this.presentationState === ReadAnythingWebUiOwner.kController;
   }
 
   isReadingModeInSidePanel(): boolean {
-    return this.presentationState ===
-        this.visualBrowserProxy_.getInSidePanelPresentationState();
+    return this.presentationState === ReadAnythingWebUiOwner.kSidePanel;
   }
 
   constructor() {

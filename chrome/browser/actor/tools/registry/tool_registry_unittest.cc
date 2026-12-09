@@ -46,11 +46,13 @@
 #include "chrome/browser/actor/tools/tool_request.h"
 #include "chrome/browser/actor/tools/translate_page_tool_request.h"
 #include "chrome/browser/actor/tools/type_tool_request.h"
+#include "chrome/browser/actor/tools/undo_close_tab_tool_request.h"
 #include "chrome/browser/actor/tools/wait_tool_request.h"
 #include "chrome/browser/actor/tools/window_management_tool_request.h"
 #include "chrome/common/buildflags.h"
 #include "chrome/common/chrome_features.h"
 #include "chrome/test/base/testing_profile.h"
+#include "components/actor/core/actor_features.h"
 #include "components/optimization_guide/proto/features/wire/tool_declaration.pb.h"
 #include "content/public/test/browser_task_environment.h"
 #include "testing/gmock/include/gmock/gmock.h"
@@ -628,25 +630,26 @@ TEST(ToolRegistryTest, GetPointerToolDefinition) {
 }
 
 // The description tells the model what a result holds, so it follows the
-// options that requests are made with.
-TEST(ToolRegistryTest, GetPointerToolDescriptionFollowsOptions) {
-  const std::optional<ToolDefinition> by_default =
-      GetPointerToolRequest::GetToolDefinition();
-  ASSERT_TRUE(by_default.has_value());
-  EXPECT_THAT(by_default->description, testing::HasSubstr("without a node id"));
-  EXPECT_THAT(by_default->description,
-              testing::Not(testing::HasSubstr("selection")));
-
-  const std::optional<ToolDefinition> with_node_identity =
-      GetPointerToolRequest::GetToolDefinition({.include_node_identity = true});
-  ASSERT_TRUE(with_node_identity.has_value());
-  EXPECT_THAT(with_node_identity->description,
-              testing::Not(testing::HasSubstr("without a node id")));
-
-  const std::optional<ToolDefinition> with_selection =
-      GetPointerToolRequest::GetToolDefinition({.use_selection = true});
-  ASSERT_TRUE(with_selection.has_value());
-  EXPECT_THAT(with_selection->description, testing::HasSubstr("selection"));
+// params of kActorGetPointerTool.
+TEST(ToolRegistryTest, GetPointerToolDescriptionFollowsParams) {
+  {
+    const std::optional<ToolDefinition> by_default =
+        GetPointerToolRequest::GetToolDefinition();
+    ASSERT_TRUE(by_default.has_value());
+    EXPECT_THAT(by_default->description, testing::HasSubstr("selection"));
+    EXPECT_THAT(by_default->description,
+                testing::Not(testing::HasSubstr("numbered word headers")));
+  }
+  {
+    base::test::ScopedFeatureList feature_list;
+    feature_list.InitAndEnableFeatureWithParameters(
+        kActorGetPointerTool, {{"speech_capture", "true"}});
+    const std::optional<ToolDefinition> with_speech_capture =
+        GetPointerToolRequest::GetToolDefinition();
+    ASSERT_TRUE(with_speech_capture.has_value());
+    EXPECT_THAT(with_speech_capture->description,
+                testing::HasSubstr("numbered word headers"));
+  }
 }
 
 TEST(ToolRegistryTest, GetScreenshotToolDefinition) {
@@ -1220,6 +1223,33 @@ TEST(ToolRegistryTest, GetAllToolsContainsScriptTool) {
   EXPECT_TRUE(std::ranges::contains(service->tool_registry().GetAllTools(),
                                     ToolId::kScript, &ToolDefinition::id));
 }
+
+TEST(ToolRegistryTest, UndoCloseTabToolDefinition) {
+  const std::optional<ToolDefinition> definition =
+      UndoCloseTabToolRequest::GetToolDefinition();
+  ASSERT_TRUE(definition.has_value());
+  EXPECT_THAT(
+      *definition,
+      testing::AllOf(
+          testing::Field(&ToolDefinition::id, ToolId::kUndoCloseTab),
+          testing::Field(&ToolDefinition::name, "undo_close_tab"),
+          testing::Field(&ToolDefinition::parameters_json_schema,
+                         base::test::DictionaryHasValue(
+                             "properties", base::Value(base::DictValue())))));
+}
+
+TEST(ToolRegistryTest, GetAllToolsContainsUndoCloseTabTool) {
+  base::test::ScopedFeatureList scoped_feature_list(features::kGlicActor);
+  content::BrowserTaskEnvironment task_environment;
+  TestingProfile profile;
+  ActorKeyedService* service = ActorKeyedService::Get(&profile);
+  ASSERT_TRUE(service);
+
+  EXPECT_TRUE(std::ranges::contains(service->tool_registry().GetAllTools(),
+                                    ToolId::kUndoCloseTab,
+                                    &ToolDefinition::id));
+}
+
 TEST(ToolRegistryTest, ToolIdToNameReturnsEmptyForUnrecognizedId) {
   EXPECT_TRUE(ToolRegistry::ToolIdToName(kUnrecognizedToolId).empty());
 }

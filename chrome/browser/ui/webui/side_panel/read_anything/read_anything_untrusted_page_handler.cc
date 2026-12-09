@@ -38,6 +38,8 @@
 #include "chrome/browser/ui/read_anything/read_anything_enums.h"
 #include "chrome/browser/ui/read_anything/read_anything_prefs.h"
 #include "chrome/browser/ui/tabs/public/tab_features.h"
+#include "chrome/browser/ui/toasts/api/toast_id.h"
+#include "chrome/browser/ui/toasts/toast_controller.h"
 #include "chrome/browser/ui/toolbar/pinned_toolbar/pinned_toolbar_actions_model.h"
 #include "chrome/browser/ui/webui/side_panel/read_anything/read_anything_iph_controller.h"
 #include "chrome/common/chrome_isolated_world_ids.h"
@@ -55,6 +57,8 @@
 #include "components/pdf/common/constants.h"
 #include "components/prefs/pref_service.h"
 #include "components/prefs/scoped_user_pref_update.h"
+#include "components/tabs/public/tab_interface.h"
+#include "components/translate/content/browser/content_translate_driver.h"
 #include "components/translate/core/browser/translate_manager.h"
 #include "components/translate/core/common/translate_features.h"
 #include "components/web_distiller/content/browser/distiller_javascript_utils.h"
@@ -98,7 +102,6 @@
 #if BUILDFLAG(ENABLE_PDF)
 #include "components/pdf/browser/pdf_document_helper.h"
 #include "components/pdf/common/pdf_util.h"
-#include "components/translate/content/browser/content_translate_driver.h"
 #include "extensions/browser/mime_handler/mime_handler_stream_manager.h"
 #include "pdf/pdf_features.h"
 #endif  // BUILDFLAG(ENABLE_PDF)
@@ -116,7 +119,7 @@ using content::TtsController;
 using read_anything::mojom::ErrorCode;
 using read_anything::mojom::InstallationState;
 using read_anything::mojom::ReadAnythingDistillationState;
-using read_anything::mojom::ReadAnythingPresentationState;
+using read_anything::mojom::ReadAnythingWebUiOwner;
 using read_anything::mojom::UntrustedPage;
 using read_anything::mojom::UntrustedPageHandler;
 using read_anything::mojom::VoicePackInstallationState;
@@ -324,6 +327,10 @@ constexpr std::string_view kRendererScrollRequestHistogram =
     "Accessibility.ReadAnything.RendererRequestForScrollToTargetNode.Result";
 constexpr std::string_view kRendererSelectionRequestHistogram =
     "Accessibility.ReadAnything.RendererRequestForSelection.Result";
+constexpr std::string_view kRendererCopyRequestHistogram =
+    "Accessibility.ReadAnything.RendererRequestForCopy.Result";
+constexpr std::string_view kRendererCollapseSelectionRequestHistogram =
+    "Accessibility.ReadAnything.RendererRequestForCollapseSelection.Result";
 
 // The contents MIME type is fixed when the main frame commits, so this reliably
 // identifies full-page PDFs before their content frame exists.
@@ -335,9 +342,12 @@ bool IsPdfContents(content::WebContents* contents, bool has_pdf_observer) {
   if (!contents) {
     return false;
   }
+  // With OOPIF PDF, embedded PDFs also attach a `MimeHandlerStreamManager`, so
+  // also check that the tab itself is a PDF.
   return chrome_pdf::features::IsOopifPdfEnabled()
-             ? !!extensions::mime_handler::MimeHandlerStreamManager::
-                    FromWebContents(contents)
+             ? IsFullPagePdf(contents) &&
+                   !!extensions::mime_handler::MimeHandlerStreamManager::
+                        FromWebContents(contents)
              : has_pdf_observer;
 }
 
@@ -395,6 +405,16 @@ bool IsClickableLinkNode(const ui::AXNode& node) {
   return ui::IsLink(node.GetRole()) &&
          GURL(node.GetStringAttribute(ax::mojom::StringAttribute::kUrl))
              .SchemeIsHTTPOrHTTPS();
+}
+
+// Returns the tree ID of the focused frame of `contents`, or of its primary
+// main frame if no frame has focus.
+ui::AXTreeID GetFocusedFrameTreeId(content::WebContents* contents) {
+  content::RenderFrameHost* frame = contents->GetFocusedFrame();
+  if (!frame) {
+    frame = contents->GetPrimaryMainFrame();
+  }
+  return frame->GetAXTreeID();
 }
 
 }  // namespace
@@ -847,19 +867,6 @@ void ReadAnythingUntrustedPageHandler::SendNextLanguageRequest() {
 }
 #endif
 
-ReadAnythingController*
-ReadAnythingUntrustedPageHandler::GetReadAnythingController() {
-  content::WebContents* main_web_contents = main_observer_->web_contents();
-  CHECK(main_web_contents);
-
-  tabs::TabInterface* tab =
-      tabs::TabInterface::GetFromContents(main_web_contents);
-  CHECK(tab);
-
-  auto* ra_controller = ReadAnythingController::From(tab);
-  return ra_controller;
-}
-
 void ReadAnythingUntrustedPageHandler::OnDistillationStateChanged(
     read_anything::mojom::ReadAnythingDistillationState new_state) {
   // Distillation state transitions to kNotAttempted are only valid during
@@ -884,16 +891,19 @@ void ReadAnythingUntrustedPageHandler::OnDistillationStateChanged(
   // Update IPH before ReadAnythingController, which moves Reading Mode from
   // immersive to the side panel when the page is empty.
   iph_controller_->OnDistillationStateChanged(new_state);
-  auto* ra_controller = GetReadAnythingController();
-  CHECK(ra_controller);
-
-  ra_controller->OnEmptyStateChanged(
+  CHECK(read_anything_controller_);
+  read_anything_controller_->OnEmptyStateChanged(
       new_state == ReadAnythingDistillationState::kDistillationEmpty);
 
   // Translate only once the content is distilled, so that the translation
   // applies to the content shown in Reading Mode.
   if (new_state == read_anything::mojom::ReadAnythingDistillationState::
                        kDistillationWithContent) {
+    if (translate::ContentTranslateDriver* driver = GetPdfTranslateDriver()) {
+      // Re-translate newly distilled PDF content if the PDF is already
+      // translated; no-op if a translation is waiting to start below.
+      driver->MaybeRetranslatePdf();
+    }
     MaybeTriggerPendingPdfTranslation();
   }
 }
@@ -953,9 +963,13 @@ void ReadAnythingUntrustedPageHandler::OnCopy() {
     return;
   }
 
-  if (main_observer_ && main_observer_->web_contents()) {
-    main_observer_->web_contents()->Copy();
+  content::WebContents* contents = tab_->GetContents();
+  if (!contents || !CheckAndRecordRendererRequestAllowed(
+                       GetFocusedFrameTreeId(contents),
+                       kRendererCopyRequestHistogram, "copy")) {
+    return;
   }
+  contents->Copy();
 }
 
 content::WebContents* ReadAnythingUntrustedPageHandler::GetWebContents() const {
@@ -1123,8 +1137,7 @@ void ReadAnythingUntrustedPageHandler::OnTranslationRequested() {
   // while reading mode is open, ContentTranslateDriver dispatches the
   // translation to both the tab's and the side panel's TranslateAgent. See
   // ContentTranslateDriver::GetTranslateAgents().
-  content::WebContents* main_contents =
-      main_observer_ ? main_observer_->web_contents() : nullptr;
+  content::WebContents* main_contents = tab_->GetContents();
   if (!main_contents) {
     return;
   }
@@ -1172,7 +1185,7 @@ void ReadAnythingUntrustedPageHandler::OnSendFeedback() {
       base::DictValue()
           .Set("presentation_state",
                std::to_underlying(
-                   GetReadAnythingController()->GetPresentationState()))
+                   read_anything_controller_->GetWebUiOwner().value()))
           .Set("distillation_state", std::to_underlying(distillation_state_))
           .Set("is_pdf", IsPdfContents(GetWebContents(), !!pdf_observer_))
           .Set("font_name",
@@ -1320,8 +1333,7 @@ void ReadAnythingUntrustedPageHandler::OnAiPlaybackFeedback(
     }
   }
 
-  content::WebContents* contents =
-      main_observer_ ? main_observer_->web_contents() : nullptr;
+  content::WebContents* contents = tab_->GetContents();
   if (!contents || !chrome::CanSubmitFeedback(profile_)) {
     return;
   }
@@ -1337,9 +1349,24 @@ void ReadAnythingUntrustedPageHandler::OnAiPlaybackFeedback(
   if (!ConsumeTransientUserActivation()) {
     return;
   }
-  service->SendAiPlaybackFeedback(
-      contents, Service::AiPlaybackFeedbackSurface::kDesktopReadingMode,
-      feedback_type, service_reasons);
+  if (!service->SendAiPlaybackFeedback(
+          contents, Service::AiPlaybackFeedbackSurface::kDesktopReadingMode,
+          feedback_type, service_reasons)) {
+    return;
+  }
+  // Resolve via `read_anything_controller_` (cleared on tab destruction) and
+  // require an active tab so background panels cannot preempt the browser
+  // window's active toast.
+  tabs::TabInterface* tab =
+      read_anything_controller_ ? read_anything_controller_->tab() : nullptr;
+  if (!tab || !tab->IsActivated()) {
+    return;
+  }
+  if (ToastController* toast_controller =
+          ToastController::MaybeGetForTabInterface(tab)) {
+    toast_controller->MaybeShowToast(
+        ToastParams(ToastId::kReadAnythingAiPlaybackFeedback));
+  }
 }
 
 void ReadAnythingUntrustedPageHandler::UpdateForListenToThisPage(
@@ -1540,13 +1567,13 @@ void ReadAnythingUntrustedPageHandler::ScrollToTargetNode(
 void ReadAnythingUntrustedPageHandler::CloseUI() {
   CHECK(read_anything_controller_);
   // Because Mojo messages from the untrusted WebUI arrive asynchronously, the
-  // presentation state may have already changed away from kInImmersiveOverlay
-  // (e.g., due to tab switching or closing the overlay). Ignore stale close
-  // requests rather than DCHECK / CHECK-ing.
-  if (read_anything_controller_->GetPresentationState() !=
-      ReadAnythingController::PresentationState::kInImmersiveOverlay) {
-    VLOG(1) << "Received CloseUI request when presentation state is not "
-               "kInImmersiveOverlay";
+  // WebUI owner may have already changed away from kImmersiveOverlay (e.g., due
+  // to tab switching or closing the overlay). Ignore stale close requests
+  // rather than DCHECK / CHECK-ing.
+  if (read_anything_controller_->GetWebUiOwner() !=
+      ReadAnythingController::WebUiOwner::kImmersiveOverlay) {
+    VLOG(1) << "Received CloseUI request when WebUI owner is not "
+               "kImmersiveOverlay";
     return;
   }
   read_anything_controller_->CloseImmersiveUI(
@@ -1701,11 +1728,15 @@ void ReadAnythingUntrustedPageHandler::OnCollapseSelection(
     return;
   }
 
-  if (!main_observer_ || !main_observer_->web_contents()) {
+  content::WebContents* contents = tab_->GetContents();
+  if (!contents ||
+      !CheckAndRecordRendererRequestAllowed(
+          GetFocusedFrameTreeId(contents),
+          kRendererCollapseSelectionRequestHistogram, "collapse selection")) {
     std::move(callback).Run(false);
     return;
   }
-  main_observer_->web_contents()->CollapseSelection();
+  contents->CollapseSelection();
   std::move(callback).Run(true);
 }
 
@@ -1721,8 +1752,7 @@ void ReadAnythingUntrustedPageHandler::OnDistillationStatus(
         "Accessibility.ReadAnything.WordsDistilledAfterOmnibox", word_count, 1,
         kMaxWordsDistilled, kWordsDistilledBuckets);
 
-    content::WebContents* web_contents =
-        main_observer_ ? main_observer_->web_contents() : nullptr;
+    content::WebContents* web_contents = tab_->GetContents();
     if (web_contents && web_contents->GetPrimaryMainFrame()) {
       ukm::builders::Accessibility_ReadAnything_OmniboxEntryPointDistillation(
           web_contents->GetPrimaryMainFrame()->GetPageUkmSourceId())
@@ -1752,7 +1782,7 @@ void ReadAnythingUntrustedPageHandler::Activate(
     page_->OnReadingModeShown(
         static_cast<read_anything::mojom::ReadAnythingOpenTrigger>(
             open_trigger),
-        read_anything_controller_->GetPresentationState());
+        read_anything_controller_->GetWebUiOwner().value());
     tab_will_detach_ = false;
     RestoreSettingsFromPrefs();
 
@@ -1771,7 +1801,8 @@ void ReadAnythingUntrustedPageHandler::Activate(
       RecordListenToThisPagePlaybackMetric(/*successful_playback=*/false);
     }
     page_->OnReadingModeHidden(
-        tab_->IsActivated(), read_anything_controller_->GetPresentationState());
+        tab_->IsActivated(),
+        read_anything_controller_->GetWebUiOwner().value());
 
     // When Reading mode is hidden (with immersive flag enabled), we need to
     // verify that the renderer is still responsive. Waiting until the mojo
@@ -1800,7 +1831,7 @@ void ReadAnythingUntrustedPageHandler::OnPresentationTransitioned(
     ReadAnythingOpenTrigger open_trigger) {
   MaybeStartListenToThisPagePlaybackTimer(open_trigger);
   page_->OnPresentationTransitioned(
-      open_trigger, read_anything_controller_->GetPresentationState());
+      open_trigger, read_anything_controller_->GetWebUiOwner().value());
   // Sent after the page applied `open_trigger`, so that a PDF translation
   // requested from the new presentation stays behind the loading screen.
   if (distillation_state_ ==
@@ -2384,33 +2415,38 @@ void ReadAnythingUntrustedPageHandler::SendTranslationState(
   if (!base::FeatureList::IsEnabled(translate::kEnableTranslatePdf)) {
     return;
   }
-  // The page's translation state only changes through this message, so only
-  // send it if it's different from what the page already has.
-  if (last_sent_is_translated_ == is_translated) {
+  // Always forward `true`: Reading Mode may have entered kAwaiting while
+  // redistilling an already-translated PDF and needs the notification to show
+  // the re-translated content. Still skip redundant `false` updates.
+  if (!is_translated && last_sent_is_translated_.has_value() &&
+      !last_sent_is_translated_.value()) {
     return;
   }
   last_sent_is_translated_ = is_translated;
   page_->OnTranslationStateChanged(is_translated);
 }
 
-void ReadAnythingUntrustedPageHandler::MaybeTriggerPendingPdfTranslation() {
+translate::ContentTranslateDriver*
+ReadAnythingUntrustedPageHandler::GetPdfTranslateDriver() {
 #if BUILDFLAG(ENABLE_PDF)
   if (!base::FeatureList::IsEnabled(translate::kEnableTranslatePdf)) {
-    return;
+    return nullptr;
   }
-  // The pending translation is on the tab's ContentTranslateDriver, which is
-  // attached to the tab's contents rather than to the inner contents hosting
-  // the PDF.
   content::WebContents* tab_contents = tab_ ? tab_->GetContents() : nullptr;
   if (!tab_contents) {
-    return;
+    return nullptr;
   }
-  if (auto* driver =
-          translate::ContentTranslateDriver::FromWebContents(tab_contents)) {
+  return translate::ContentTranslateDriver::FromWebContents(tab_contents);
+#else
+  return nullptr;
+#endif  // BUILDFLAG(ENABLE_PDF)
+}
+
+void ReadAnythingUntrustedPageHandler::MaybeTriggerPendingPdfTranslation() {
+  if (translate::ContentTranslateDriver* driver = GetPdfTranslateDriver()) {
     // This is a no-op unless a PDF translation is pending.
     driver->MaybeTriggerPendingPdfTranslation();
   }
-#endif  // BUILDFLAG(ENABLE_PDF)
 }
 
 void ReadAnythingUntrustedPageHandler::SendTranslationFailed() {

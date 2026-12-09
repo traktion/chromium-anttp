@@ -67,6 +67,7 @@
 #include "chromeos/ash/components/browser_context_helper/browser_context_types.h"
 #include "chromeos/ash/components/dbus/biod/biod_client.h"
 #include "chromeos/ash/components/dbus/dbus_thread_manager.h"
+#include "chromeos/ash/components/dbus/device_management/install_attributes_client.h"
 #include "chromeos/ash/components/dbus/dlcservice/dlcservice_client.h"
 #include "chromeos/ash/components/dbus/oobe_config/fake_oobe_configuration_client.h"
 #include "chromeos/ash/components/dbus/oobe_config/oobe_configuration_client.h"
@@ -322,10 +323,10 @@ class WizardControllerTestBase : public ::testing::Test {
 
     test_context_factories_ = std::make_unique<ui::TestContextFactories>(
         /*enable_pixel_output=*/false);
-    ash_test_helper_ = std::make_unique<AshTestHelper>(
-        test_context_factories_->GetContextFactory());
+    ash_test_helper_ = std::make_unique<AshTestHelper>();
     ash_test_helper_->SetUp(
-        {.local_state = TestingBrowserProcess::GetGlobal()->local_state()});
+        {.local_state = TestingBrowserProcess::GetGlobal()->local_state(),
+         .context_factory = test_context_factories_->GetContextFactory()});
 
     // Initialize TimezoneResolverManager here because it depends on
     // SystemLocationProvider, which is initialized in AshTestHelper::SetUp.

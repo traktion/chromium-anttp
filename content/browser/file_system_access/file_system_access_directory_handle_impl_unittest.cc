@@ -1211,6 +1211,11 @@ TEST_F(FileSystemAccessDirectoryHandleImplTest,
   EXPECT_CALL(permission_context_, GetWritePermissionGrant)
       .WillOnce(testing::Return(allow_grant_));
   EXPECT_CALL(permission_context_,
+              ConfirmSensitiveEntryAccess_(
+                  _, PathInfo(source_dir), HandleType::kDirectory,
+                  AccessTrigger::kProgrammaticWrite, _, _))
+      .WillOnce(base::test::RunOnceCallback<5>(SensitiveEntryResult::kAllowed));
+  EXPECT_CALL(permission_context_,
               ConfirmSensitiveEntryAccess_(_, _, HandleType::kDirectory,
                                            AccessTrigger::kSave, _, _))
       .WillOnce(base::test::RunOnceCallback<5>(SensitiveEntryResult::kAllowed));
@@ -1242,6 +1247,11 @@ TEST_F(FileSystemAccessDirectoryHandleImplTest, MoveSourceReplacedByFileFails) {
   ASSERT_TRUE(base::WriteFile(source_dir, "sample_data"));
 
   EXPECT_CALL(permission_context_,
+              ConfirmSensitiveEntryAccess_(
+                  _, PathInfo(source_dir), HandleType::kDirectory,
+                  AccessTrigger::kProgrammaticWrite, _, _))
+      .WillOnce(base::test::RunOnceCallback<5>(SensitiveEntryResult::kAllowed));
+  EXPECT_CALL(permission_context_,
               ConfirmSensitiveEntryAccess_(_, _, HandleType::kDirectory,
                                            AccessTrigger::kSave, _, _))
       .WillOnce(base::test::RunOnceCallback<5>(SensitiveEntryResult::kAllowed));
@@ -1261,6 +1271,27 @@ TEST_F(FileSystemAccessDirectoryHandleImplTest, MoveSourceReplacedByFileFails) {
   EXPECT_FALSE(base::PathExists(moved_dir));
 }
 
+TEST_F(FileSystemAccessDirectoryHandleImplTest, MoveSensitiveSourceBlocked) {
+  base::FilePath source_dir = dir_.GetPath().AppendASCII("source");
+  ASSERT_TRUE(base::CreateDirectory(source_dir));
+  base::FilePath dest_dir = dir_.GetPath().AppendASCII("dest");
+  ASSERT_TRUE(base::CreateDirectory(dest_dir));
+  base::FilePath moved_dir = dest_dir.AppendASCII("moved");
+
+  EXPECT_CALL(permission_context_,
+              ConfirmSensitiveEntryAccess_(
+                  _, PathInfo(source_dir), HandleType::kDirectory,
+                  AccessTrigger::kProgrammaticWrite, _, _))
+      .WillOnce(base::test::RunOnceCallback<5>(SensitiveEntryResult::kAbort));
+
+  EXPECT_EQ(
+      MoveDirectory(source_dir, dest_dir, moved_dir.BaseName().AsUTF8Unsafe())
+          ->status,
+      blink::mojom::FileSystemAccessStatus::kSecurityError);
+  EXPECT_TRUE(base::DirectoryExists(source_dir));
+  EXPECT_FALSE(base::DirectoryExists(moved_dir));
+}
+
 TEST_F(FileSystemAccessDirectoryHandleImplTest,
        MoveChecksDescendantsAtDestination) {
   base::FilePath source_dir = dir_.GetPath().AppendASCII("source.d");
@@ -1272,12 +1303,21 @@ TEST_F(FileSystemAccessDirectoryHandleImplTest,
   ASSERT_TRUE(base::CreateDirectory(dest_dir));
   base::FilePath moved_dir = dest_dir.AppendASCII("moved.d");
 
+  testing::Expectation source_check =
+      EXPECT_CALL(permission_context_,
+                  ConfirmSensitiveEntryAccess_(
+                      test_src_storage_key_.origin(), PathInfo(source_dir),
+                      HandleType::kDirectory, AccessTrigger::kProgrammaticWrite,
+                      kBindingContext.frame_id, _))
+          .WillOnce(
+              base::test::RunOnceCallback<5>(SensitiveEntryResult::kAllowed));
   testing::Expectation save_check =
       EXPECT_CALL(permission_context_,
                   ConfirmSensitiveEntryAccess_(
                       test_src_storage_key_.origin(), PathInfo(moved_dir),
                       HandleType::kDirectory, AccessTrigger::kSave,
                       kBindingContext.frame_id, _))
+          .After(source_check)
           .WillOnce(
               base::test::RunOnceCallback<5>(SensitiveEntryResult::kAllowed));
   EXPECT_CALL(
@@ -1325,12 +1365,21 @@ TEST_F(FileSystemAccessDirectoryHandleImplTest,
       .WillOnce(testing::Return(allow_grant_));
   EXPECT_CALL(permission_context_, GetWritePermissionGrant)
       .WillOnce(testing::Return(allow_grant_));
+  testing::Expectation source_check =
+      EXPECT_CALL(permission_context_,
+                  ConfirmSensitiveEntryAccess_(
+                      test_src_storage_key_.origin(), PathInfo(source_dir),
+                      HandleType::kDirectory, AccessTrigger::kProgrammaticWrite,
+                      kBindingContext.frame_id, _))
+          .WillOnce(
+              base::test::RunOnceCallback<5>(SensitiveEntryResult::kAllowed));
   testing::Expectation save_check =
       EXPECT_CALL(permission_context_,
                   ConfirmSensitiveEntryAccess_(
                       test_src_storage_key_.origin(), PathInfo(renamed_dir),
                       HandleType::kDirectory, AccessTrigger::kSave,
                       kBindingContext.frame_id, _))
+          .After(source_check)
           .WillOnce(
               base::test::RunOnceCallback<5>(SensitiveEntryResult::kAllowed));
   EXPECT_CALL(
@@ -1365,16 +1414,22 @@ TEST_F(FileSystemAccessDirectoryHandleImplTest,
   ASSERT_TRUE(base::CreateDirectory(dest_dir));
   base::FilePath moved_dir = dest_dir.AppendASCII("moved.d");
 
+  testing::Expectation source_check =
+      EXPECT_CALL(permission_context_,
+                  ConfirmSensitiveEntryAccess_(
+                      test_src_storage_key_.origin(), PathInfo(source_dir),
+                      HandleType::kDirectory, AccessTrigger::kProgrammaticWrite,
+                      kBindingContext.frame_id, _))
+          .WillOnce(
+              base::test::RunOnceCallback<5>(SensitiveEntryResult::kAllowed));
+  // `StrictMock` verifies no descendant `kProgrammaticWrite` checks occur.
   EXPECT_CALL(permission_context_,
               ConfirmSensitiveEntryAccess_(
                   test_src_storage_key_.origin(), PathInfo(moved_dir),
                   HandleType::kDirectory, AccessTrigger::kSave,
                   kBindingContext.frame_id, _))
+      .After(source_check)
       .WillOnce(base::test::RunOnceCallback<5>(SensitiveEntryResult::kAllowed));
-  EXPECT_CALL(permission_context_,
-              ConfirmSensitiveEntryAccess_(
-                  _, _, _, AccessTrigger::kProgrammaticWrite, _, _))
-      .Times(0);
   EXPECT_CALL(permission_context_,
               NotifyEntryMoved(test_src_storage_key_.origin(),
                                PathInfo(source_dir), PathInfo(moved_dir)));
@@ -1416,11 +1471,22 @@ TEST_F(FileSystemAccessDirectoryHandleImplTest, MoveFromExternalPathFails) {
   auto dest_dir_handle =
       GetHandleWithPermissions(dest_dir, /*read=*/true, /*write=*/true);
 
+  testing::Expectation source_check =
+      EXPECT_CALL(permission_context_,
+                  ConfirmSensitiveEntryAccess_(
+                      test_src_storage_key_.origin(),
+                      PathInfo(PathType::kExternal,
+                               virtual_root.AppendASCII("source.d")),
+                      HandleType::kDirectory, AccessTrigger::kProgrammaticWrite,
+                      kBindingContext.frame_id, _))
+          .WillOnce(
+              base::test::RunOnceCallback<5>(SensitiveEntryResult::kAllowed));
   EXPECT_CALL(permission_context_,
               ConfirmSensitiveEntryAccess_(
                   test_src_storage_key_.origin(), PathInfo(moved_dir),
                   HandleType::kDirectory, AccessTrigger::kSave,
                   kBindingContext.frame_id, _))
+      .After(source_check)
       .WillOnce(base::test::RunOnceCallback<5>(SensitiveEntryResult::kAllowed));
 
   mojo::PendingRemote<blink::mojom::FileSystemAccessTransferToken> dest_token;
@@ -1453,12 +1519,21 @@ TEST_F(FileSystemAccessDirectoryHandleImplTest,
   ASSERT_TRUE(base::CreateDirectory(dest_dir));
   base::FilePath moved_dir = dest_dir.AppendASCII("moved.d");
 
+  testing::Expectation source_check =
+      EXPECT_CALL(permission_context_,
+                  ConfirmSensitiveEntryAccess_(
+                      test_src_storage_key_.origin(), PathInfo(source_dir),
+                      HandleType::kDirectory, AccessTrigger::kProgrammaticWrite,
+                      kBindingContext.frame_id, _))
+          .WillOnce(
+              base::test::RunOnceCallback<5>(SensitiveEntryResult::kAllowed));
   testing::Expectation save_check =
       EXPECT_CALL(permission_context_,
                   ConfirmSensitiveEntryAccess_(
                       test_src_storage_key_.origin(), PathInfo(moved_dir),
                       HandleType::kDirectory, AccessTrigger::kSave,
                       kBindingContext.frame_id, _))
+          .After(source_check)
           .WillOnce(
               base::test::RunOnceCallback<5>(SensitiveEntryResult::kAllowed));
   EXPECT_CALL(
@@ -1506,11 +1581,21 @@ TEST_F(FileSystemAccessDirectoryHandleImplTest,
     ASSERT_TRUE(base::CreateDirectory(dest_dir));
     base::FilePath moved_dir = dest_dir.AppendASCII("moved.d");
 
+    testing::Expectation source_check =
+        EXPECT_CALL(
+            permission_context_,
+            ConfirmSensitiveEntryAccess_(
+                test_src_storage_key_.origin(), PathInfo(source_dir),
+                HandleType::kDirectory, AccessTrigger::kProgrammaticWrite,
+                kBindingContext.frame_id, _))
+            .WillOnce(
+                base::test::RunOnceCallback<5>(SensitiveEntryResult::kAllowed));
     EXPECT_CALL(permission_context_,
                 ConfirmSensitiveEntryAccess_(
                     test_src_storage_key_.origin(), PathInfo(moved_dir),
                     HandleType::kDirectory, AccessTrigger::kSave,
                     kBindingContext.frame_id, _))
+        .After(source_check)
         .WillOnce(
             base::test::RunOnceCallback<5>(SensitiveEntryResult::kAllowed));
 
@@ -1542,6 +1627,16 @@ class FileSystemAccessDirectoryHandleImplRemoveTest
     }
   }
 
+  // testing::Test:
+  void SetUp() override {
+    FileSystemAccessDirectoryHandleImplPermissionTestBase::SetUp();
+    EXPECT_CALL(permission_context_,
+                ConfirmSensitiveEntryAccess_(
+                    _, _, _, AccessTrigger::kProgrammaticWrite, _, _))
+        .WillRepeatedly(base::test::RunOnceCallbackRepeatedly<5>(
+            SensitiveEntryResult::kAllowed));
+  }
+
  private:
   base::test::ScopedFeatureList scoped_feature_list_;
 };
@@ -1569,7 +1664,8 @@ TEST_P(FileSystemAccessDirectoryHandleImplRemoveTest, HasWriteAccess) {
   ASSERT_TRUE(base::CreateDirectory(dir));
 
   if (GetParam().is_feature_enabled) {
-    EXPECT_CALL(permission_context_, NotifyEntryRemoved(_, _)).Times(1);
+    EXPECT_CALL(permission_context_, NotifyEntryRemovalAttempted(_, _))
+        .Times(1);
   }
 
   auto handle = GetHandleWithPermissions(dir, /*read=*/true, /*write=*/true);
@@ -1589,7 +1685,8 @@ TEST_P(FileSystemAccessDirectoryHandleImplRemoveTest, Recurse_NonEmpty) {
   base::FilePath file = dir.AppendASCII("test_file.txt");
   ASSERT_TRUE(base::WriteFile(file, "test data"));
   if (GetParam().is_feature_enabled) {
-    EXPECT_CALL(permission_context_, NotifyEntryRemoved(_, _)).Times(1);
+    EXPECT_CALL(permission_context_, NotifyEntryRemovalAttempted(_, _))
+        .Times(1);
   }
 
   auto handle = GetHandleWithPermissions(dir, /*read=*/true, /*write=*/true);
@@ -1631,6 +1728,20 @@ TEST_P(FileSystemAccessDirectoryHandleImplRemoveTest, NonExistent) {
             blink::mojom::FileSystemAccessStatus::kFileError);
 }
 
+TEST_P(FileSystemAccessDirectoryHandleImplRemoveTest, Recurse_NonExistent) {
+  const base::FilePath dir = dir_.GetPath().AppendASCII("non_existent_dir");
+  auto handle = GetHandleWithPermissions(dir, /*read=*/true, /*write=*/true);
+  if (GetParam().is_feature_enabled) {
+    EXPECT_CALL(permission_context_,
+                NotifyEntryRemovalAttempted(_, PathInfo(dir)));
+  }
+
+  base::test::TestFuture<blink::mojom::FileSystemAccessErrorPtr> future;
+  handle->Remove(/*recurse=*/true, future.GetCallback());
+
+  EXPECT_EQ(future.Get()->file_error, base::File::FILE_ERROR_NOT_FOUND);
+}
+
 // Verifies that `Remove()` requests the correct permissions before removing a
 // directory. When `kFileSystemAccessWriteMode` is
 // - disabled: it should request both read and write permissions.
@@ -1641,7 +1752,8 @@ TEST_P(FileSystemAccessDirectoryHandleImplRemoveTest,
   auto test_dir_path = dir_.GetPath().AppendASCII("test_dir");
 
   if (GetParam().is_feature_enabled) {
-    EXPECT_CALL(permission_context_, NotifyEntryRemoved(_, _)).Times(1);
+    EXPECT_CALL(permission_context_, NotifyEntryRemovalAttempted(_, _))
+        .Times(1);
   } else {
     SetUpGrantExpectations(*mock_read_grant_, PermissionStatus::GRANTED,
                            FileSystemAccessPermissionGrant::
@@ -1655,6 +1767,23 @@ TEST_P(FileSystemAccessDirectoryHandleImplRemoveTest,
   handle->Remove(/*recurse=*/false, future.GetCallback());
   EXPECT_EQ(future.Get()->status, blink::mojom::FileSystemAccessStatus::kOk);
   EXPECT_FALSE(base::PathExists(test_dir_path));
+}
+
+TEST_P(FileSystemAccessDirectoryHandleImplRemoveTest, SensitiveEntryBlocked) {
+  base::FilePath dir = dir_.GetPath().AppendASCII("blocked_dir");
+  ASSERT_TRUE(base::CreateDirectory(dir));
+  auto handle = GetHandleWithPermissions(dir, /*read=*/true, /*write=*/true);
+
+  EXPECT_CALL(permission_context_, ConfirmSensitiveEntryAccess_(
+                                       _, PathInfo(dir), HandleType::kDirectory,
+                                       AccessTrigger::kProgrammaticWrite, _, _))
+      .WillOnce(base::test::RunOnceCallback<5>(SensitiveEntryResult::kAbort));
+
+  base::test::TestFuture<blink::mojom::FileSystemAccessErrorPtr> future;
+  handle->Remove(/*recurse=*/false, future.GetCallback());
+  EXPECT_EQ(future.Get()->status,
+            blink::mojom::FileSystemAccessStatus::kSecurityError);
+  EXPECT_TRUE(base::DirectoryExists(dir));
 }
 
 INSTANTIATE_TEST_SUITE_P(
@@ -1686,6 +1815,16 @@ class FileSystemAccessDirectoryHandleImplRemoveEntryTest
     }
   }
 
+  // testing::Test:
+  void SetUp() override {
+    FileSystemAccessDirectoryHandleImplPermissionTestBase::SetUp();
+    EXPECT_CALL(permission_context_,
+                ConfirmSensitiveEntryAccess_(
+                    _, _, _, AccessTrigger::kProgrammaticWrite, _, _))
+        .WillRepeatedly(base::test::RunOnceCallbackRepeatedly<5>(
+            SensitiveEntryResult::kAllowed));
+  }
+
  private:
   base::test::ScopedFeatureList scoped_feature_list_;
 };
@@ -1706,7 +1845,8 @@ TEST_P(FileSystemAccessDirectoryHandleImplRemoveEntryTest, RemoveEntry) {
   LockType wfs_siloed_lock_type = manager_->GetWFSSiloedLockType();
 
   if (GetParam().is_feature_enabled) {
-    EXPECT_CALL(permission_context_, NotifyEntryRemoved(_, _)).Times(1);
+    EXPECT_CALL(permission_context_, NotifyEntryRemovalAttempted(_, _))
+        .Times(1);
   }
 
   // Calling removeEntry() on an unlocked file should succeed.
@@ -1810,7 +1950,8 @@ TEST_P(FileSystemAccessDirectoryHandleImplRemoveEntryTest,
   base::FilePath file_path = subdir_path.AppendASCII("test_file.txt");
   ASSERT_TRUE(base::WriteFile(file_path, "test data"));
   if (GetParam().is_feature_enabled) {
-    EXPECT_CALL(permission_context_, NotifyEntryRemoved(_, _)).Times(1);
+    EXPECT_CALL(permission_context_, NotifyEntryRemovalAttempted(_, _))
+        .Times(1);
   }
 
   base::test::TestFuture<blink::mojom::FileSystemAccessErrorPtr> future;
@@ -1849,7 +1990,8 @@ TEST_P(FileSystemAccessDirectoryHandleImplRemoveEntryTest,
   ASSERT_TRUE(base::WriteFile(file_path, "test data"));
 
   if (GetParam().is_feature_enabled) {
-    EXPECT_CALL(permission_context_, NotifyEntryRemoved(_, _)).Times(1);
+    EXPECT_CALL(permission_context_, NotifyEntryRemovalAttempted(_, _))
+        .Times(1);
   } else {
     SetUpGrantExpectations(*mock_read_grant_, PermissionStatus::GRANTED,
                            FileSystemAccessPermissionGrant::
@@ -1863,6 +2005,107 @@ TEST_P(FileSystemAccessDirectoryHandleImplRemoveEntryTest,
   handle->RemoveEntry("test_file.txt", /*recurse=*/false, future.GetCallback());
   EXPECT_EQ(future.Get()->status, blink::mojom::FileSystemAccessStatus::kOk);
   EXPECT_FALSE(base::PathExists(file_path));
+}
+
+TEST_P(FileSystemAccessDirectoryHandleImplRemoveEntryTest,
+       SensitiveEntryBlocked) {
+  base::FilePath file_path = dir_.GetPath().AppendASCII("blocked.txt");
+  ASSERT_TRUE(base::WriteFile(file_path, "keep"));
+
+  EXPECT_CALL(
+      permission_context_,
+      ConfirmSensitiveEntryAccess_(_, PathInfo(file_path), HandleType::kFile,
+                                   AccessTrigger::kProgrammaticWrite, _, _))
+      .WillOnce(base::test::RunOnceCallback<5>(SensitiveEntryResult::kAbort));
+
+  base::test::TestFuture<blink::mojom::FileSystemAccessErrorPtr> future;
+  handle_->RemoveEntry("blocked.txt", /*recurse=*/false, future.GetCallback());
+  EXPECT_EQ(future.Get()->status,
+            blink::mojom::FileSystemAccessStatus::kSecurityError);
+  EXPECT_TRUE(base::PathExists(file_path));
+}
+
+TEST_P(FileSystemAccessDirectoryHandleImplRemoveEntryTest,
+       SensitiveDirectoryEntryBlocked) {
+  base::FilePath subdir_path = dir_.GetPath().AppendASCII("blocked_dir");
+  ASSERT_TRUE(base::CreateDirectory(subdir_path));
+
+  EXPECT_CALL(permission_context_,
+              ConfirmSensitiveEntryAccess_(
+                  _, PathInfo(subdir_path), HandleType::kDirectory,
+                  AccessTrigger::kProgrammaticWrite, _, _))
+      .WillOnce(base::test::RunOnceCallback<5>(SensitiveEntryResult::kAbort));
+
+  base::test::TestFuture<blink::mojom::FileSystemAccessErrorPtr> future;
+  handle_->RemoveEntry("blocked_dir", /*recurse=*/true, future.GetCallback());
+  EXPECT_EQ(future.Get()->status,
+            blink::mojom::FileSystemAccessStatus::kSecurityError);
+  EXPECT_TRUE(base::DirectoryExists(subdir_path));
+
+  storage::FileSystemURL subdir_url;
+  ASSERT_EQ(handle_->GetChildURL("blocked_dir", &subdir_url)->file_error,
+            base::File::Error::FILE_OK);
+  EXPECT_TRUE(TakeLockSync(kBindingContext, subdir_url,
+                           manager_->GetExclusiveLockType()));
+}
+
+TEST_P(FileSystemAccessDirectoryHandleImplRemoveEntryTest,
+       RemoveAndMoveSourceBlocklistCheckDisabled) {
+  base::test::ScopedFeatureList feature_list;
+  feature_list.InitAndDisableFeature(
+      features::kFileSystemAccessRemoveAndMoveSourceBlocklistCheck);
+
+  base::FilePath file_path = dir_.GetPath().AppendASCII("allowed.txt");
+  ASSERT_TRUE(base::WriteFile(file_path, "data"));
+
+  EXPECT_CALL(permission_context_, ConfirmSensitiveEntryAccess_).Times(0);
+  if (GetParam().is_feature_enabled) {
+    EXPECT_CALL(permission_context_, NotifyEntryRemovalAttempted(_, _))
+        .Times(1);
+  }
+
+  base::test::TestFuture<blink::mojom::FileSystemAccessErrorPtr> future;
+  handle_->RemoveEntry("allowed.txt", /*recurse=*/false, future.GetCallback());
+  EXPECT_EQ(future.Get()->status, blink::mojom::FileSystemAccessStatus::kOk);
+  EXPECT_FALSE(base::PathExists(file_path));
+}
+
+TEST_P(FileSystemAccessDirectoryHandleImplRemoveEntryTest,
+       ExternalMountSkipsBlocklistCheck) {
+  storage::ExternalMountPoints* mount_points =
+      storage::ExternalMountPoints::GetSystemInstance();
+  constexpr char kMountName[] = "ext_remove_test_mount";
+  mount_points->RevokeFileSystem(kMountName);
+  ASSERT_TRUE(mount_points->RegisterFileSystem(
+      kMountName, storage::kFileSystemTypeTest,
+      storage::FileSystemMountOption(), base::FilePath()));
+  base::ScopedClosureRunner revoke_mount(base::BindOnce(
+      base::IgnoreResult(&storage::ExternalMountPoints::RevokeFileSystem),
+      base::Unretained(mount_points), kMountName));
+
+  base::FilePath virtual_root = mount_points->CreateVirtualRootPath(kMountName);
+  storage::FileSystemURL dir_url = manager_->CreateFileSystemURLFromPath(
+      PathInfo(PathType::kExternal, virtual_root));
+  storage::FileSystemURL file_url = manager_->CreateFileSystemURLFromPath(
+      PathInfo(PathType::kExternal, virtual_root.AppendASCII("entry.txt")));
+  ASSERT_EQ(base::File::FILE_OK, storage::AsyncFileTestHelper::CreateFile(
+                                     file_system_context_.get(), file_url));
+  auto handle = std::make_unique<FileSystemAccessDirectoryHandleImpl>(
+      manager_.get(), kBindingContext, dir_url,
+      FileSystemAccessManagerImpl::SharedHandleState(allow_grant_,
+                                                     allow_grant_));
+
+  EXPECT_CALL(permission_context_, ConfirmSensitiveEntryAccess_).Times(0);
+  // `DidRemove` skips `NotifyEntryRemovalAttempted` for `kFileSystemTypeTest`
+  // because `ShouldTrackUsage()` returns false.
+  EXPECT_CALL(permission_context_, NotifyEntryRemovalAttempted(_, _)).Times(0);
+
+  base::test::TestFuture<blink::mojom::FileSystemAccessErrorPtr> future;
+  handle->RemoveEntry("entry.txt", /*recurse=*/false, future.GetCallback());
+  EXPECT_EQ(future.Get()->status, blink::mojom::FileSystemAccessStatus::kOk);
+  EXPECT_FALSE(storage::AsyncFileTestHelper::FileExists(
+      file_system_context_.get(), file_url,
+      storage::AsyncFileTestHelper::kDontCheckSize));
 }
 
 INSTANTIATE_TEST_SUITE_P(

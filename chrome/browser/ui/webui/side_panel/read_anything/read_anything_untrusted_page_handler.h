@@ -57,6 +57,10 @@ class NavigationHandle;
 class ScopedAccessibilityMode;
 }
 
+namespace translate {
+class ContentTranslateDriver;
+}
+
 class ReadAnythingIphController;
 class ReadAnythingUntrustedPageHandler;
 
@@ -418,6 +422,12 @@ class ReadAnythingUntrustedPageHandler :
   // Sends whether the tab is currently translated to the page.
   void SendTranslationState(bool is_translated);
 
+  // Returns the tab's ContentTranslateDriver if PDF translation is available,
+  // or null otherwise. PDF translations are tracked on the tab's driver, which
+  // is attached to the tab's contents rather than to the inner contents hosting
+  // the PDF.
+  translate::ContentTranslateDriver* GetPdfTranslateDriver();
+
   // Triggers the tab's pending PDF translation, if any. A PDF translation
   // requested while Reading Mode was closed stays pending on the tab's
   // ContentTranslateDriver until Reading Mode has distilled the PDF's content,
@@ -431,8 +441,6 @@ class ReadAnythingUntrustedPageHandler :
 
   void SetUpPdfObserver();
   void CheckIfActiveAXTreeChangedToPdf();
-
-  ReadAnythingController* GetReadAnythingController();
 
   // Called when reading_mode_hidden_ack_timer_ times out without hearing back
   // from the page_.

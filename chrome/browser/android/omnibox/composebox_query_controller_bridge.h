@@ -10,6 +10,7 @@
 #include <memory>
 
 #include "base/android/jni_string.h"
+#include "base/callback_list.h"
 #include "base/functional/callback_forward.h"
 #include "base/memory/weak_ptr.h"
 #include "chrome/browser/contextual_tasks/contextual_tasks_composebox_handler_interface.h"
@@ -19,11 +20,16 @@
 #include "components/contextual_search/internal/composebox_query_controller.h"
 #include "components/contextual_tasks/public/query_contextualizer.h"
 #include "components/lens/proto/server/lens_overlay_response.pb.h"
+#include "components/omnibox/common/input_state.h"
 #include "third_party/jni_zero/jni_zero.h"
 
 namespace content {
 class WebContents;
 }  //  namespace content
+
+namespace omnibox {
+class AimEligibilityResponse;
+}  // namespace omnibox
 
 namespace optimization_guide::proto {
 class PageContext;
@@ -71,10 +77,27 @@ class ComposeboxQueryControllerBridge
   static void ApplyInputStateToRequest(
       contextual_search::InputStateModel* model,
       ComposeboxQueryController::CreateSearchUrlRequestInfo& request_info);
+  // Enables dynamic AIM fulfillment on `InputStateModel` and sets its server
+  // SRP input mode from `AimEligibilityResponse`. If the response has no SRP
+  // input mode, `InputStateModel` uses the `srp_input_mode` feature param.
+  static void EnableDynamicAimFulfillment(
+      contextual_search::InputStateModel& model,
+      const omnibox::AimEligibilityResponse& response);
+  // Refreshes the server SRP input mode on `model` from `response` when dynamic
+  // AIM fulfillment is enabled, clearing it to `std::nullopt` if `response` is
+  // null or has no SRP input mode.
+  static void UpdateServerSrpInputMode(
+      contextual_search::InputStateModel& model,
+      const omnibox::AimEligibilityResponse* response);
   void RemoveAttachment(const std::string& token);
+  // Deletes `token` from `session_handle`, removing any orphaned entry from the
+  // uploaded context token list when no controller `FileInfo` exists.
+  static void RemoveAttachmentFromSession(
+      contextual_search::ContextualSearchSessionHandle& session_handle,
+      const base::UnguessableToken& token);
   bool IsFuseboxEligible();
-  void SetActiveTool(omnibox::ToolMode tool_mode);
-  void SetActiveModel(omnibox::ModelMode model_mode);
+  void SetActiveTool(omnibox::ToolKey tool_mode);
+  void SetActiveModel(omnibox::ModelKey model_mode);
   // Enters AI Mode explicitly (e.g. from the AI Mode button). Leaving it needs
   // no separate call: clearing the model with `SetActiveModel()` does that.
   void EnterExplicitAimMode();
@@ -135,6 +158,9 @@ class ComposeboxQueryControllerBridge
       base::TimeTicks start_time,
       std::unique_ptr<lens::ContextualInputData> page_content_data);
   void OnInputStateChanged(const contextual_search::InputState& state);
+  // Refreshes `input_state_model_` identity state, config, and server SRP input
+  // mode when AIM eligibility changes.
+  void OnAimEligibilityChanged();
 
   std::unique_ptr<ComposeboxQueryController::CreateSearchUrlRequestInfo>
   CreateSearchUrlRequestInfoFromUrl(GURL url);
@@ -143,10 +169,6 @@ class ComposeboxQueryControllerBridge
       std::unique_ptr<ComposeboxQueryController::CreateSearchUrlRequestInfo>
           search_url_request_info,
       base::OnceCallback<void(GURL)> callback);
-  contextual_search::ContextualSearchContextController* query_controller()
-      const {
-    return session_handle_->GetController();
-  }
 
   raw_ptr<Profile> profile_;
   // The WebContents of the active tab where the search query was initiated.
@@ -155,6 +177,7 @@ class ComposeboxQueryControllerBridge
       session_handle_;
   std::unique_ptr<contextual_search::InputStateModel> input_state_model_;
   base::CallbackListSubscription input_state_subscription_;
+  base::CallbackListSubscription aim_eligibility_subscription_;
   std::unique_ptr<contextual_tasks::QueryContextualizer> query_contextualizer_;
   base::android::ScopedJavaGlobalRef<jobject> java_obj_;
   base::WeakPtrFactory<ComposeboxQueryControllerBridge> weak_ptr_factory_{this};

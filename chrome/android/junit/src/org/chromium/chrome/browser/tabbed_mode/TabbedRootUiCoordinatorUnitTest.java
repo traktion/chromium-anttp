@@ -21,10 +21,13 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import android.app.Activity;
+import android.app.ActivityManager;
+import android.content.Context;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
 import android.graphics.Color;
 import android.os.Looper;
+import android.view.View;
 import android.view.ViewStub;
 import android.widget.FrameLayout;
 
@@ -42,13 +45,19 @@ import org.mockito.junit.MockitoJUnit;
 import org.mockito.junit.MockitoRule;
 import org.mockito.quality.Strictness;
 import org.robolectric.Robolectric;
+import org.robolectric.RuntimeEnvironment;
 import org.robolectric.Shadows;
 import org.robolectric.android.controller.ActivityController;
+import org.robolectric.shadow.api.Shadow;
+import org.robolectric.shadows.ShadowContextImpl;
 import org.robolectric.shadows.ShadowLooper;
 
+import org.chromium.base.BaseSwitches;
 import org.chromium.base.Callback;
 import org.chromium.base.CallbackUtils;
+import org.chromium.base.CommandLine;
 import org.chromium.base.DeviceInfo;
+import org.chromium.base.ResettersForTesting;
 import org.chromium.base.UnownedUserDataHost;
 import org.chromium.base.UserDataHost;
 import org.chromium.base.supplier.MonotonicObservableSupplier;
@@ -84,12 +93,17 @@ import org.chromium.chrome.browser.lifecycle.ActivityResultWithNativeObserver;
 import org.chromium.chrome.browser.lifecycle.PauseResumeWithNativeObserver;
 import org.chromium.chrome.browser.messages.MessageContainerCoordinator;
 import org.chromium.chrome.browser.multiwindow.MultiWindowModeStateDispatcher;
+import org.chromium.chrome.browser.multiwindow.MultiWindowTestUtils;
+import org.chromium.chrome.browser.multiwindow.MultiWindowUtils;
+import org.chromium.chrome.browser.net.connectivitydetector.ConnectivityDetector;
+import org.chromium.chrome.browser.offlinepages.indicator.OfflineIndicatorControllerV2;
 import org.chromium.chrome.browser.omaha.UpdateMenuItemHelper;
 import org.chromium.chrome.browser.omaha.inline.InAppUpdateController;
 import org.chromium.chrome.browser.omaha.inline.InAppUpdateDiscoveryEvent;
 import org.chromium.chrome.browser.omaha.inline.InAppUpdateRestartScheduler;
 import org.chromium.chrome.browser.profiles.Profile;
 import org.chromium.chrome.browser.reader_mode.ReaderModeBottomSheetManager;
+import org.chromium.chrome.browser.status_indicator.StatusIndicatorCoordinator;
 import org.chromium.chrome.browser.tab.MockTab;
 import org.chromium.chrome.browser.tab.Tab;
 import org.chromium.chrome.browser.tab.TabAssociatedApp;
@@ -119,11 +133,16 @@ import org.chromium.components.browser_ui.bottomsheet.ManagedBottomSheetControll
 import org.chromium.components.browser_ui.widget.MenuOrKeyboardActionController;
 import org.chromium.components.browser_ui.widget.loading.LoadingFullscreenCoordinator;
 import org.chromium.components.browser_ui.widget.scrim.ScrimManager;
+import org.chromium.components.feature_engagement.FeatureConstants;
+import org.chromium.components.feature_engagement.FeatureProperties;
 import org.chromium.components.feature_engagement.Tracker;
+import org.chromium.components.feature_engagement.UiFormat;
 import org.chromium.components.prefs.PrefService;
 import org.chromium.components.tab_group_sync.TabGroupSyncService;
 import org.chromium.components.user_prefs.UserPrefs;
 import org.chromium.components.user_prefs.UserPrefsJni;
+import org.chromium.content_public.common.ContentSwitches;
+import org.chromium.net.NetworkChangeNotifier;
 import org.chromium.ui.base.ActivityKeyboardVisibilityDelegate;
 import org.chromium.ui.base.ActivityResultTracker;
 import org.chromium.ui.base.ActivityWindowAndroid;
@@ -185,6 +204,7 @@ public class TabbedRootUiCoordinatorUnitTest {
     @Mock private ActivityKeyboardVisibilityDelegate mKeyboardVisibilityDelegate;
 
     @Captor private ArgumentCaptor<Runnable> mRunnableCaptor;
+    @Captor private ArgumentCaptor<Callback<Boolean>> mBooleanCallbackCaptor;
     @Captor private ArgumentCaptor<TabGroupSyncService.Observer> mTabGroupSyncObserverCaptor;
     @Spy private Callback<Boolean> mSyncReadyCallback;
     @Spy private Callback<Boolean> mPostSyncReadyCallback;
@@ -410,17 +430,48 @@ public class TabbedRootUiCoordinatorUnitTest {
 
     @Test
     @EnableFeatures(ChromeFeatureList.IN_APP_UPDATE_FLOW)
-    public void testInAppUpdate_deferredStartupAfterDestroy_doesNotThrowOrResurrectController() {
+    public void testInAppUpdate_deferredStartupAfterDestroy_doesNotRunOrResurrectController() {
+        InAppUpdateRestartScheduler mockScheduler = mock(InAppUpdateRestartScheduler.class);
+        InAppUpdateRestartScheduler.setInstanceForTesting(mockScheduler);
+
         mCoordinator.scheduleInAppUpdateDeferredStartup();
         verify(mDeferredStartupHandler).addDeferredTask(mRunnableCaptor.capture());
 
         // Simulate coordinator destruction before deferred startup task executes.
         mCoordinator.onDestroy();
 
-        // Executing the deferred task must not throw NullPointerException or resurrect the
-        // controller.
+        // The task is canceled when the coordinator is destroyed, so running it afterwards does
+        // nothing: no scheduler start, no exception and no new controller. This covers the
+        // post-destroy behavior only. Whether the queued task still keeps the coordinator
+        // reachable is covered by LeakCanary in instrumentation tests.
         mRunnableCaptor.getValue().run();
+        verify(mockScheduler, never()).start();
         assertNull(mCoordinator.getInAppUpdateControllerForTesting());
+
+        // A destroyed coordinator does not queue the task again.
+        clearInvocations(mDeferredStartupHandler);
+        mCoordinator.scheduleInAppUpdateDeferredStartup();
+        verify(mDeferredStartupHandler, never()).addDeferredTask(any());
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.IN_APP_UPDATE_FLOW)
+    public void testInAppUpdate_scheduleAfterDestroy_doesNotQueueTask() {
+        // Covers a coordinator that is destroyed before the startup check was ever scheduled. Its
+        // CallbackController is destroyed by then and asserts if asked to wrap a new task.
+        mCoordinator.onDestroy();
+
+        mCoordinator.scheduleInAppUpdateDeferredStartup();
+        verify(mDeferredStartupHandler, never()).addDeferredTask(any());
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.IN_APP_UPDATE_FLOW)
+    public void testInAppUpdate_scheduleWhenFinishing_doesNotQueueTask() {
+        mActivity.finish();
+
+        mCoordinator.scheduleInAppUpdateDeferredStartup();
+        verify(mDeferredStartupHandler, never()).addDeferredTask(any());
     }
 
     @Test
@@ -997,6 +1048,174 @@ public class TabbedRootUiCoordinatorUnitTest {
         assertEquals(
                 mActivity.getResources().getString(R.string.app_name),
                 mCoordinator.getApplicationLabelForTesting());
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.IN_APP_WINDOW_MANAGER_DEPRECATION)
+    public void testMaybeShowMultiInstanceIph_recentTabs_skipsWhenTrackerBlocks() {
+        ActivityManager mockActivityManager = setUpMultiInstanceIphTest(/* closedCount= */ 1);
+
+        mCoordinator.maybeShowMultiInstanceIph(
+                mOriginalProfile, new View(mActivity), mAppMenuHandler);
+
+        verify(mTracker)
+                .wouldTriggerHelpUi(
+                        FeatureConstants.RECENT_TABS, new FeatureProperties(UiFormat.UNKNOWN));
+        verify(mTracker, never()).wouldTriggerHelpUi(eq(FeatureConstants.INSTANCE_SWITCHER), any());
+        verify(mockActivityManager, never()).getAppTasks();
+        verify(mTracker, never()).addOnInitializedCallback(any());
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.IN_APP_WINDOW_MANAGER_DEPRECATION)
+    @DisableFeatures({
+        ChromeFeatureList.SUBMENUS_IN_APP_MENU,
+        ChromeFeatureList.SUBMENUS_IN_APP_MENU_LFF
+    })
+    public void testMaybeShowMultiInstanceIph_recentTabs_triggersWhenAllowed() {
+        setUpMultiInstanceIphTest(/* closedCount= */ 1);
+        when(mOriginalProfile.getOriginalProfile()).thenReturn(mOriginalProfile);
+        when(mTracker.wouldTriggerHelpUi(
+                        FeatureConstants.RECENT_TABS, new FeatureProperties(UiFormat.UNKNOWN)))
+                .thenReturn(true);
+
+        mCoordinator.maybeShowMultiInstanceIph(
+                mOriginalProfile, new View(mActivity), mAppMenuHandler);
+
+        verify(mTracker, never()).wouldTriggerHelpUi(eq(FeatureConstants.INSTANCE_SWITCHER), any());
+        verify(mTracker).addOnInitializedCallback(mBooleanCallbackCaptor.capture());
+        mBooleanCallbackCaptor.getValue().onResult(true);
+        verify(mTracker).shouldTriggerHelpUi(FeatureConstants.RECENT_TABS);
+    }
+
+    @Test
+    @DisableFeatures(ChromeFeatureList.IN_APP_WINDOW_MANAGER_DEPRECATION)
+    public void testMaybeShowMultiInstanceIph_instanceSwitcher_skipsWhenTrackerBlocks() {
+        DeviceInfo.setIsDesktopForTesting(false);
+        ActivityManager mockActivityManager = setUpMultiInstanceIphTest(/* closedCount= */ 2);
+
+        mCoordinator.maybeShowMultiInstanceIph(
+                mOriginalProfile, new View(mActivity), mAppMenuHandler);
+
+        verify(mTracker)
+                .wouldTriggerHelpUi(
+                        FeatureConstants.INSTANCE_SWITCHER,
+                        new FeatureProperties(UiFormat.UNKNOWN));
+        verify(mTracker, never()).wouldTriggerHelpUi(eq(FeatureConstants.RECENT_TABS), any());
+        verify(mockActivityManager, never()).getAppTasks();
+        verify(mTracker, never()).addOnInitializedCallback(any());
+    }
+
+    @Test
+    @DisableFeatures(ChromeFeatureList.IN_APP_WINDOW_MANAGER_DEPRECATION)
+    public void testMaybeShowMultiInstanceIph_instanceSwitcher_triggersWhenAllowed() {
+        DeviceInfo.setIsDesktopForTesting(false);
+        setUpMultiInstanceIphTest(/* closedCount= */ 2);
+        when(mOriginalProfile.getOriginalProfile()).thenReturn(mOriginalProfile);
+        when(mTracker.wouldTriggerHelpUi(
+                        FeatureConstants.INSTANCE_SWITCHER,
+                        new FeatureProperties(UiFormat.UNKNOWN)))
+                .thenReturn(true);
+
+        mCoordinator.maybeShowMultiInstanceIph(
+                mOriginalProfile, new View(mActivity), mAppMenuHandler);
+
+        verify(mTracker, never()).wouldTriggerHelpUi(eq(FeatureConstants.RECENT_TABS), any());
+        verify(mTracker).addOnInitializedCallback(mBooleanCallbackCaptor.capture());
+        mBooleanCallbackCaptor.getValue().onResult(true);
+        verify(mTracker).shouldTriggerHelpUi(FeatureConstants.INSTANCE_SWITCHER);
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.IN_APP_WINDOW_MANAGER_DEPRECATION)
+    public void testMaybeShowMultiInstanceIph_skipsWhenFinishing() {
+        ActivityManager mockActivityManager = setUpMultiInstanceIphTest(/* closedCount= */ 1);
+        mActivity.finish();
+
+        mCoordinator.maybeShowMultiInstanceIph(
+                mOriginalProfile, new View(mActivity), mAppMenuHandler);
+
+        verify(mTracker, never()).wouldTriggerHelpUi(any(), any());
+        verify(mockActivityManager, never()).getAppTasks();
+    }
+
+    @Test
+    public void testMaybeInitOfflineIndicatorController_respectsCommandLineSwitches() {
+        NetworkChangeNotifier.init();
+        ResettersForTesting.register(() -> NetworkChangeNotifier.resetInstanceForTests(null));
+        ConnectivityDetector.Delegate connectivityDelegate =
+                mock(ConnectivityDetector.Delegate.class);
+        when(connectivityDelegate.inferConnectionStateFromSystem())
+                .thenReturn(ConnectivityDetector.ConnectionState.VALIDATED);
+        ConnectivityDetector.setDelegateForTesting(connectivityDelegate);
+        StatusIndicatorCoordinator statusIndicatorCoordinator =
+                mock(StatusIndicatorCoordinator.class);
+
+        assertOfflineIndicatorSkippedWithSwitch(
+                statusIndicatorCoordinator,
+                ContentSwitches.FORCE_ONLINE_CONNECTION_STATE_FOR_INDICATOR,
+                null);
+        assertOfflineIndicatorSkippedWithSwitch(
+                statusIndicatorCoordinator, BaseSwitches.ENABLE_BENCHMARKING, null);
+        assertOfflineIndicatorSkippedWithSwitch(
+                statusIndicatorCoordinator,
+                BaseSwitches.ENABLE_BENCHMARKING,
+                "enable-field-trial-config");
+
+        mCoordinator.maybeInitOfflineIndicatorController(
+                statusIndicatorCoordinator, ObservableSuppliers.createNonNull(false));
+        OfflineIndicatorControllerV2 controller =
+                mCoordinator.getOfflineIndicatorControllerForTesting();
+        try {
+            assertNotNull(controller);
+        } finally {
+            if (controller != null) {
+                controller.destroy();
+            }
+        }
+    }
+
+    private void assertOfflineIndicatorSkippedWithSwitch(
+            StatusIndicatorCoordinator statusIndicatorCoordinator,
+            String switchName,
+            @Nullable String value) {
+        CommandLine commandLine = CommandLine.getInstance();
+        if (value == null) {
+            commandLine.appendSwitch(switchName);
+        } else {
+            commandLine.appendSwitchWithValue(switchName, value);
+        }
+        try {
+            mCoordinator.maybeInitOfflineIndicatorController(
+                    statusIndicatorCoordinator, ObservableSuppliers.createNonNull(false));
+            assertNull(mCoordinator.getOfflineIndicatorControllerForTesting());
+        } finally {
+            commandLine.removeSwitch(switchName);
+        }
+    }
+
+    private ActivityManager setUpMultiInstanceIphTest(int closedCount) {
+        // Drain posted startup tasks (including waitForTrackerInit()) before asserting on mTracker.
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        clearInvocations(mTracker);
+        ActivityManager mockActivityManager = mock(ActivityManager.class);
+        ShadowContextImpl shadowAppContext =
+                Shadow.extract(RuntimeEnvironment.getApplication().getBaseContext());
+        Object originalActivityManager =
+                RuntimeEnvironment.getApplication().getSystemService(Context.ACTIVITY_SERVICE);
+        shadowAppContext.setSystemService(Context.ACTIVITY_SERVICE, mockActivityManager);
+        ResettersForTesting.register(
+                () ->
+                        shadowAppContext.setSystemService(
+                                Context.ACTIVITY_SERVICE, originalActivityManager));
+        MultiWindowTestUtils.enableMultiInstance();
+        MultiWindowTestUtils.resetInstanceInfo();
+        ResettersForTesting.register(MultiWindowTestUtils::resetInstanceInfo);
+        for (int i = 0; i < closedCount; i++) {
+            MultiWindowTestUtils.createInstance(
+                    i, "https://example.com", /* tabCount= */ 2, MultiWindowUtils.INVALID_TASK_ID);
+        }
+        return mockActivityManager;
     }
 
     private AtomicInteger attachLoadingStub() {

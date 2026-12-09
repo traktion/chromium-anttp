@@ -14,7 +14,7 @@ import type {VisualBrowserProxy} from '../app/visual_browser_proxy.js';
 import {VisualBrowserProxyImpl} from '../app/visual_browser_proxy.js';
 import {ToolbarEvent} from '../content/read_anything_types.js';
 import type {ShowAtConfigPrefs} from '../content/read_anything_types.js';
-import {LetterSpacing} from '../read_anything_webui_enums.mojom-webui.js';
+import {LetterSpacing, LineSpacing} from '../read_anything_webui_enums.mojom-webui.js';
 
 import type {GroupedActionMenuElement} from './grouped_action_menu.js';
 import type {MenuGroup, MenuStateItem, ToolbarMenu} from './menu_util.js';
@@ -51,8 +51,8 @@ export class TextMenuElement extends TextMenuElementBase implements
   }
 
   accessor font: string = '';
-  accessor lineSpacing: number = 0;
-  accessor letterSpacing: number = 0;
+  accessor lineSpacing: LineSpacing = LineSpacing.kLoose;
+  accessor letterSpacing: LetterSpacing = LetterSpacing.kStandard;
   accessor nonModal: boolean = false;
   accessor areFontsLoaded: boolean = false;
   accessor pageLanguage: string = '';
@@ -61,25 +61,25 @@ export class TextMenuElement extends TextMenuElementBase implements
       VisualBrowserProxyImpl.getInstance();
 
   private fontOptions_: Array<MenuStateItem<string>> = [];
-  private lineSpacingOptions_: Array<MenuStateItem<number>> = [
+  private lineSpacingOptions_: Array<MenuStateItem<LineSpacing>> = [
     {
       title: loadTimeData.getString('lineSpacingStandardTitle'),
       icon: 'read-anything:line-spacing-standard-custom',
-      data: this.visualBrowserProxy_.getStandardLineSpacing(),
+      data: LineSpacing.kStandard,
     },
     {
       title: loadTimeData.getString('lineSpacingLooseTitle'),
       icon: 'read-anything:line-spacing-loose-custom',
-      data: this.visualBrowserProxy_.getLooseLineSpacing(),
+      data: LineSpacing.kLoose,
     },
     {
       title: loadTimeData.getString('lineSpacingVeryLooseTitle'),
       icon: 'read-anything:line-spacing-very-loose-custom',
-      data: this.visualBrowserProxy_.getVeryLooseLineSpacing(),
+      data: LineSpacing.kVeryLoose,
     },
   ];
 
-  private letterSpacingOptions_: Array<MenuStateItem<number>> = [
+  private letterSpacingOptions_: Array<MenuStateItem<LetterSpacing>> = [
     {
       title: loadTimeData.getString('letterSpacingStandardTitle'),
       icon: loadTimeData.getBoolean('webuiRoundedIconsEnabled')?
@@ -103,8 +103,9 @@ export class TextMenuElement extends TextMenuElementBase implements
     },
   ];
 
-  protected accessor groups_: Array<MenuGroup<number|string>> =
-      this.computeGroups_();
+  protected accessor groups_:
+      Array<MenuGroup<LineSpacing|LetterSpacing|string>> =
+          this.computeGroups_();
 
   override willUpdate(changedProperties: PropertyValues<this>) {
     super.willUpdate(changedProperties);
@@ -122,7 +123,7 @@ export class TextMenuElement extends TextMenuElementBase implements
     }
   }
 
-  private computeGroups_(): Array<MenuGroup<number|string>> {
+  private computeGroups_(): Array<MenuGroup<LineSpacing|LetterSpacing|string>> {
     return [
       {
         header: {

@@ -86,6 +86,7 @@
 #include "content/browser/renderer_host/concurrent_navigations_commit_deferring_condition.h"
 #include "content/browser/renderer_host/cookie_utils.h"
 #include "content/browser/renderer_host/debug_urls.h"
+#include "content/browser/renderer_host/document_associated_data.h"
 #include "content/browser/renderer_host/frame_navigation_entry.h"
 #include "content/browser/renderer_host/frame_tree.h"
 #include "content/browser/renderer_host/frame_tree_node.h"
@@ -151,6 +152,7 @@
 #include "content/public/browser/tracing_support.h"
 #include "content/public/browser/visibility.h"
 #include "content/public/browser/weak_document_ptr.h"
+#include "content/public/browser/webui_config_map.h"
 #include "content/public/common/content_client.h"
 #include "content/public/common/content_features.h"
 #include "content/public/common/content_switches.h"
@@ -1857,63 +1859,72 @@ NavigationRequest::NavigationRequest(
   // Whether this is an initial WebUI navigation is only decided below, so the
   // code that created `commit_params_` must have left it unset.
   CHECK(!commit_params_->is_initial_webui);
-  // A navigation is an initial WebUI navigation only if it targets an initial
-  // WebUI URL in a WebContents that the embedder created for the initial WebUI
-  // (see `WebContents::CreateParams::is_for_initial_webui`). In any other
-  // WebContents, e.g. a tab navigated to the same URL, it is a regular
-  // navigation. This is decided once here and stored in `commit_params_`, which
-  // is what `IsInitialWebUINavigation()` returns.
-  const bool web_contents_is_for_initial_webui =
-      GetDelegate()->IsForInitialWebUI();
-  commit_params_->is_initial_webui =
-      web_contents_is_for_initial_webui &&
-      GetContentClient()->browser()->IsInitialWebUIURL(common_params_->url);
+  // A navigation is an initial WebUI navigation only in a WebContents that the
+  // embedder created for a specific initial WebUI (see
+  // `WebContents::CreateParams::is_for_initial_webui`) when it loads or reloads
+  // that initial WebUI. In any other WebContents, e.g. a tab navigated to the
+  // same URL, it is a regular navigation. This is decided once here and stored
+  // in `commit_params_`, which is what `IsInitialWebUINavigation()` returns.
+  if (GetDelegate()->IsForInitialWebUI()) {
+    BrowserContext* const navigation_browser_context =
+        frame_tree_node_->navigator().controller().GetBrowserContext();
+    const GURL& current_site_url = frame_tree_node_->current_frame_host()
+                                       ->GetSiteInstance()
+                                       ->GetSiteInfo()
+                                       .site_url();
+    // Whether the current frame's `SiteInstance` is for an initial WebUI.
+    const bool current_rfh_is_initial_webui =
+        WebUIConfigMap::GetInstance().GetInitialWebUIConfig(
+            navigation_browser_context, current_site_url) != nullptr;
+    // Whether this navigation is an initial WebUI navigation: either a load or
+    // same-origin reload of the `WebContents`'s initial WebUI, or returning to
+    // it after navigating away to `about:blank` under `kDebugTopChromeWebUI`
+    // (which switches to a different BrowsingInstance, making
+    // `current_rfh_is_initial_webui` false).
+    commit_params_->is_initial_webui =
+        WebUIConfigMap::GetInstance().GetInitialWebUIConfig(
+            navigation_browser_context, common_params_->url) != nullptr &&
+        (!current_rfh_is_initial_webui ||
+         url::IsSameOriginWith(common_params_->url, current_site_url));
 
-  // It should not be possible to navigate away from the initial WebUI page,
-  // except when recovering from a crash. We allow navigating away to
-  // about:blank if `kDebugTopChromeWebUI` is enabled so that DevTools can
-  // reload.
-  bool current_rfh_is_initial_webui =
-      web_contents_is_for_initial_webui &&
-      GetContentClient()->browser()->IsInitialWebUIURL(
-          frame_tree_node_->current_frame_host()
-              ->GetSiteInstance()
-              ->GetSiteInfo()
-              .site_url());
-  if (current_rfh_is_initial_webui && !IsInitialWebUINavigation() &&
-      !(base::FeatureList::IsEnabled(features::kDebugTopChromeWebUI) &&
-        GetURL().IsAboutBlank())) {
-    // TODO(crbug.com/511971445): Turn this into a CHECK again once
-    // investigation on what can cause this is finished.
-    base::debug::DumpWithoutCrashing();
-    // We should not allow navigating away from initial WebUI. Mark this
-    // request for cancellation in BeginNavigation().
-    should_cancel_on_leaving_initial_webui_ = true;
-  }
-  if (IsInitialWebUINavigation()) {
-    // Initial WebUI navigations must satisfy all these conditions
-    // - Is browser initiated
-    // - Occur on the outermost main frame
-    // - Have not navigated before, or is navigating away from the initial
-    // WebUI in the cases mentioned above.
-    // TODO(crbug.com/474228715): `browser_initiated` will be used to set the
-    // `is_browser_initiated` field in `commit_params_`, but it might be
-    // overridden by the NTP checks (`OverrideNavigationParams()`). NTP override
-    // should not affect initial WebUI page so it should be acceptable to ignore
-    // that, but we may consider moving the override logic to a earlier place so
-    // that we have as many final values as possible before we perform all the
-    // CHECKs.
-    CHECK(browser_initiated);
-    CHECK(!frame_tree_node_->GetParentOrOuterDocumentOrEmbedder());
-    bool is_navigating_from_initial_empty_document =
-        frame_tree_node_->is_on_initial_empty_document() &&
-        frame_tree_node_->navigator()
-            .controller()
-            .GetLastCommittedEntry()
-            ->IsInitialEntry();
-    CHECK(base::FeatureList::IsEnabled(features::kDebugTopChromeWebUI) ||
-          is_navigating_from_initial_empty_document ||
-          current_rfh_is_initial_webui);
+    // It should not be possible to navigate away from the initial WebUI page,
+    // except to `about:blank` when `kDebugTopChromeWebUI` is enabled so that
+    // DevTools can reload.
+    if (current_rfh_is_initial_webui && !IsInitialWebUINavigation() &&
+        !(base::FeatureList::IsEnabled(features::kDebugTopChromeWebUI) &&
+          GetURL().IsAboutBlank())) {
+      // TODO(crbug.com/511971445): Turn this into a CHECK again once
+      // investigation on what can cause this is finished.
+      base::debug::DumpWithoutCrashing();
+      // We should not allow navigating away from initial WebUI. Mark this
+      // request for cancellation in BeginNavigation().
+      should_cancel_on_leaving_initial_webui_ = true;
+    }
+    if (IsInitialWebUINavigation()) {
+      // Initial WebUI navigations must satisfy all these conditions
+      // - Is browser initiated
+      // - Occur on the outermost main frame
+      // - Have not navigated before, or is navigating away from the initial
+      // WebUI in the cases mentioned above.
+      // TODO(crbug.com/474228715): `browser_initiated` will be used to set the
+      // `is_browser_initiated` field in `commit_params_`, but it might be
+      // overridden by the NTP checks (`OverrideNavigationParams()`). NTP
+      // override should not affect initial WebUI page so it should be
+      // acceptable to ignore that, but we may consider moving the override
+      // logic to a earlier place so that we have as many final values as
+      // possible before we perform all the CHECKs.
+      CHECK(browser_initiated);
+      CHECK(!frame_tree_node_->GetParentOrOuterDocumentOrEmbedder());
+      bool is_navigating_from_initial_empty_document =
+          frame_tree_node_->is_on_initial_empty_document() &&
+          frame_tree_node_->navigator()
+              .controller()
+              .GetLastCommittedEntry()
+              ->IsInitialEntry();
+      CHECK(base::FeatureList::IsEnabled(features::kDebugTopChromeWebUI) ||
+            is_navigating_from_initial_empty_document ||
+            current_rfh_is_initial_webui);
+    }
   }
 
   if (GetInitiatorFrameToken().has_value()) {
@@ -2803,8 +2814,13 @@ void NavigationRequest::UpdateNavigationStartTime(const base::TimeTicks& time,
 bool NavigationRequest::MaybeStartPrerenderingActivationChecks() {
   // Find an available prerendered page for this request. If it's found, this
   // request may activate it instead of loading a page via network.
+  base::WeakPtr<NavigationRequest> weak_self = weak_factory_.GetWeakPtr();
   PrerenderHostId candidate_prerender_host_id =
       GetPrerenderHostRegistry().FindPotentialHostToActivate(*this);
+  if (!weak_self) {
+    CHECK(candidate_prerender_host_id.is_null());
+    return false;
+  }
   if (candidate_prerender_host_id.is_null()) {
     return false;
   }
@@ -2856,12 +2872,19 @@ void NavigationRequest::OnPrerenderingActivationChecksComplete(
   // Attempt to reserve the potential PrerenderHost.
   //
   // If it has been requested to cancel prerendered page activation during
-  // CommitDeferringConditions, ReserveHostToActivate() returns an invalid
-  // PrerenderHostId, and then NavigationRequest continues as regular
-  // navigation.
-  reserved_prerender_host_info_ =
+  // CommitDeferringConditions, ReserveHostToActivate() returns std::nullopt,
+  // and then NavigationRequest continues as regular navigation.
+  base::WeakPtr<NavigationRequest> this_ptr(weak_factory_.GetWeakPtr());
+  std::optional<ReservedPrerenderHostInfo> reserved_prerender_host_info =
       GetPrerenderHostRegistry().ReserveHostToActivate(
           *this, candidate_prerender_host_id.value());
+  if (!this_ptr) {
+    CHECK(!reserved_prerender_host_info.has_value());
+    // DO NOT ADD CODE after this. The previous call to
+    // ReserveHostToActivate() has destroyed the NavigationRequest.
+    return;
+  }
+  reserved_prerender_host_info_ = std::move(reserved_prerender_host_info);
 
   activating_prerender_host_id_ =
       reserved_prerender_host_info_.has_value()
@@ -4330,33 +4353,28 @@ bool NavigationRequest::IsAdTaggedByHostFilter() const {
 }
 
 bool NavigationRequest::HasSameSiteAdAncestor() {
+  CHECK_GE(state_, WILL_PROCESS_RESPONSE);
+
   // A main frame has no ad ancestor. Return before GetOriginToCommit(), which
   // CHECKs for a RenderFrameHost that a page activation does not have yet.
   if (!frame_tree_node_->parent()) {
     return false;
   }
 
-  std::optional<url::Origin> target_origin =
-      state_ < WILL_PROCESS_RESPONSE ? GetTentativeOriginAtRequestTime()
-                                     : GetOriginToCommit();
+  std::optional<url::Origin> target_origin = GetOriginToCommit();
   if (!target_origin.has_value()) {
     return false;
   }
 
   for (RenderFrameHostImpl* ancestor_rfh = frame_tree_node_->parent();
        ancestor_rfh; ancestor_rfh = ancestor_rfh->GetParent()) {
-    if (!ancestor_rfh->IsAdFrame()) {
-      continue;
-    }
-
-    // Check if the ancestor was forced site-keyed by default. Under
-    // OriginKeyedProcessesByDefault, kSiteKeyedByDefault is assigned to an ad
-    // frame only when its URL matched the ad host filter list (which excludes
-    // script-tagged ads).
-    const SiteInfo& ancestor_site_info =
-        ancestor_rfh->GetSiteInstance()->GetSiteInfo();
-    if (ancestor_site_info.agent_cluster_key().oac_status() !=
-        AgentClusterKey::OACStatus::kSiteKeyedByDefault) {
+    // Check the per-document ad exclusion bit on `DocumentAssociatedData`. We
+    // explicitly don't want to use `RenderFrameHostImpl::IsAdFrame()` or the
+    // `SiteInstance` `oac_status` for this check, because those values persist
+    // across navigations, so a non-ad document can inherit their values and be
+    // erroneously excluded from origin isolation. See: crbug.com/586169668
+    if (!ancestor_rfh->document_associated_data()
+             .is_ad_excluded_from_origin_keyed_process()) {
       continue;
     }
 
@@ -4368,6 +4386,10 @@ bool NavigationRequest::HasSameSiteAdAncestor() {
   }
 
   return false;
+}
+
+bool NavigationRequest::ShouldExcludeAdFromOriginKeyedProcess() const {
+  return exclude_ad_from_origin_keyed_process_.value_or(false);
 }
 
 void NavigationRequest::ComputeDownloadPolicyForTesting() {
@@ -4524,7 +4546,7 @@ void NavigationRequest::AddOriginAgentClusterStateIfNecessary(
   }
 
   if (!oac_isolation_state.has_value() &&
-      exclude_ad_from_origin_keyed_process_.value_or(false)) {
+      ShouldExcludeAdFromOriginKeyedProcess()) {
     // If it's an ad frame, OAC is on by default, and we know that there isn't
     // an OAC response header, force the eventual process to be site-keyed for
     // process isolation for this BrowsingInstance, bypassing the default
@@ -4968,20 +4990,13 @@ UrlInfo NavigationRequest::GetUrlInfo() {
   // After the final response, use the decision from
   // FreezeExcludeAdFromOriginKeyedProcess(). This makes the process selection
   // and the commit validation use the same decision as the global walk.
-  // Before the final response, use the current inputs, because that result
-  // affects only the speculative RenderFrameHost.
-  bool is_ad_tagged_for_site_keying = false;
-  if (exclude_ad_from_origin_keyed_process_.has_value()) {
-    is_ad_tagged_for_site_keying =
-        exclude_ad_from_origin_keyed_process_.value();
-  } else if (SiteIsolationPolicy::AreAdsExcludedFromOriginKeyedProcesses(
-                 frame_tree_node_->navigator()
-                     .controller()
-                     .GetBrowserContext())) {
-    is_ad_tagged_for_site_keying =
-        (response() && IsAdTaggedByHostFilter()) || HasSameSiteAdAncestor();
-  }
-  url_info_init.WithIsAdTaggedForSiteKeying(is_ad_tagged_for_site_keying);
+  // Before the final response, the navigation is not excluded. The final
+  // origin is not known yet, and the BrowsingInstance has no OAC state for
+  // it, so security checks cannot validate a site-keyed process. A
+  // speculative RenderFrameHost selected here is origin-keyed, and the
+  // navigation can swap to a site-keyed RenderFrameHost at response time.
+  url_info_init.WithIsAdTaggedForSiteKeying(
+      ShouldExcludeAdFromOriginKeyedProcess());
 
   // Compute the CrossOriginIsolationKey for the navigation.
   std::optional<AgentClusterKey::CrossOriginIsolationKey>
@@ -5942,12 +5957,13 @@ void NavigationRequest::SelectFrameHostForOnResponseStarted(
     if (nav_entry && !nav_entry->GetURL().IsAboutBlank() &&
         !SiteInstance::ShouldAssignSiteForURL(nav_entry->GetURL()) &&
         SiteInstanceImpl::ShouldAssignSiteForUrlInfo(GetUrlInfo())) {
-      scoped_refptr<FrameNavigationEntry> frame_entry =
-          nav_entry->root_node()->frame_entry;
+      base::WeakPtr<NavigationRequest> weak_self(weak_factory_.GetWeakPtr());
       if (!base::FeatureList::IsEnabled(
               features::
                   kKeepUnassignedSiteInstanceInOriginalBrowsingInstance) ||
-          frame_entry->site_instance() == instance) {
+          nav_entry->root_node()->frame_entry->site_instance() == instance) {
+        scoped_refptr<FrameNavigationEntry> frame_entry =
+            nav_entry->root_node()->frame_entry;
         scoped_refptr<SiteInstanceImpl> new_site_instance =
             base::WrapRefCounted<SiteInstanceImpl>(
                 static_cast<SiteInstanceImpl*>(
@@ -5967,6 +5983,18 @@ void NavigationRequest::SelectFrameHostForOnResponseStarted(
             frame_entry->policy_container_policies()
                 ? frame_entry->policy_container_policies()->ClonePtr()
                 : nullptr);
+      }
+      // When the `SiteInstance` changes, `AddOrUpdateFrameEntry()` replaces the
+      // root `FrameNavigationEntry` and clears its child entries. Dropping
+      // those child entries (or releasing `frame_entry` at the end of the `if`
+      // block above) can drop the last `SiteInstanceImpl` reference in a
+      // `SiteInstanceGroup` and synchronously run
+      // `RenderProcessHostImpl::Cleanup()`, which may evict a BackForwardCache
+      // entry and destroy `this`.
+      if (!weak_self) {
+        // DO NOT ADD CODE after this. Replacing the root `FrameNavigationEntry`
+        // above has destroyed the NavigationRequest.
+        return;
       }
     }
   }
@@ -6548,10 +6576,13 @@ void NavigationRequest::OnStartChecksComplete(
   bool report_raw_headers = false;
   GURL devtools_referrer_override;
   headers_before_devtools_overrides_ = begin_params_->headers;
-  devtools_instrumentation::ApplyNetworkRequestOverrides(
-      frame_tree_node_, common_params_->url, begin_params_.get(),
-      &report_raw_headers, &devtools_user_agent_override_,
-      &devtools_accept_language_override_, &devtools_referrer_override);
+  const auto devtools_overrides =
+      devtools_instrumentation::ApplyNetworkRequestOverrides(
+          frame_tree_node_, common_params_->url, begin_params_.get(),
+          &report_raw_headers, &devtools_referrer_override);
+  devtools_user_agent_override_ = devtools_overrides.user_agent_overridden;
+  devtools_accept_language_override_ =
+      devtools_overrides.accept_language_overridden;
 
   if (!devtools_referrer_override.is_empty()) {
     // When the `Referer` header is overridden by DevTools (e.g. by CDP command
@@ -8898,6 +8929,17 @@ NavigationRequest::CheckCSPEmbeddedEnforcement() {
 
   if (!required_csp_) {
     return CSPEmbeddedEnforcementResult::ALLOW_RESPONSE;
+  }
+
+  if (base::FeatureList::IsEnabled(
+          network::features::kCSPEmbeddedEnforcementTrustedTypes) &&
+      (required_csp_->trusted_types ||
+       required_csp_->require_trusted_types_for ==
+           network::mojom::CSPRequireTrustedTypesFor::Script)) {
+    // Attribute usage to the embedder, even if the frame is later blocked.
+    GetContentClient()->browser()->LogWebFeatureForCurrentPage(
+        GetParentFrame(),
+        blink::mojom::WebFeature::kCSPEmbeddedEnforcementTrustedTypes);
   }
 
   // The |response()| can be null for navigations that do not require a

@@ -1190,7 +1190,6 @@ public class BookmarkTest {
 
     @Test
     @MediumTest
-    @DisabledTest(message = "https://crbug.com/344981899, this test needs to be fixed post-UNO")
     @Restriction(DeviceFormFactor.PHONE)
     public void testSmallDrag_Up_BookmarksOnly() throws Exception {
         List<BookmarkId> initial = new ArrayList<>();
@@ -1219,8 +1218,11 @@ public class BookmarkTest {
         expected.add(aId);
         expected.add(googleId);
 
+        // Hide the sign-in promo so all bookmark rows fit within the RecyclerView viewport for drag
+        // simulation.
+        SigninPromoCoordinator.disablePromoForTesting();
         openBookmarkManager();
-        BookmarkTestUtil.openMobileBookmarks(mItemsContainer, mDelegate, mBookmarkModel);
+        openMobileBookmarks();
 
         // Callback occurs upon changes inside of the bookmark model.
         CallbackHelper modelReorderHelper = new CallbackHelper();
@@ -1271,7 +1273,6 @@ public class BookmarkTest {
 
     @Test
     @MediumTest
-    @DisabledTest(message = "https://crbug.com/344981899, this test needs to be fixed post-UNO")
     @Restriction(DeviceFormFactor.PHONE)
     public void testSmallDrag_Down_FoldersOnly() throws Exception {
         List<BookmarkId> initial = new ArrayList<>();
@@ -1301,8 +1302,11 @@ public class BookmarkTest {
         expected.add(aId);
         expected.add(testId);
 
+        // Hide the sign-in promo so all folder rows fit within the RecyclerView viewport for drag
+        // simulation.
+        SigninPromoCoordinator.disablePromoForTesting();
         openBookmarkManager();
-        BookmarkTestUtil.openMobileBookmarks(mItemsContainer, mDelegate, mBookmarkModel);
+        openMobileBookmarks();
 
         // Callback occurs upon changes inside of the bookmark model.
         CallbackHelper modelReorderHelper = new CallbackHelper();
@@ -1562,22 +1566,26 @@ public class BookmarkTest {
 
     @Test
     @MediumTest
-    @DisabledTest(message = "crbug.com/40116541")
     public void testMoveButtonsGoneInSearchMode() throws Exception {
         addFolder(TEST_FOLDER_TITLE);
+        addFolder(TEST_FOLDER_TITLE2);
+        addFolder(TEST_FOLDER_TITLE + " 3");
         openBookmarkManager();
+        BookmarkId defaultFolder =
+                runOnUiThreadBlocking(() -> mBookmarkModel.getDefaultBookmarkFolder());
+        openFolder(defaultFolder);
 
-        enterSearch();
-        ImprovedBookmarkRow testFolder = getNthBookmarkRow(1);
-        assertEquals(
-                "Wrong bookmark item selected.",
-                TEST_FOLDER_TITLE,
-                testFolder.getTitleForTesting());
-        View more = testFolder.findViewById(R.id.more);
+        enterSearchAndQuery(TEST_FOLDER_TITLE, 3);
+
+        RecyclerViewTestUtils.waitForView(mItemsContainer, getNthBookmarkIndex(2));
+        ImprovedBookmarkRow middleRow = getNthBookmarkRow(2);
+        ListMenuButton more = middleRow.findViewById(R.id.more);
         runOnUiThreadBlocking(more::callOnClick);
 
+        onView(withText("Show in folder")).check(matches(isDisplayed()));
         onView(withText("Move up")).check(doesNotExist());
         onView(withText("Move down")).check(doesNotExist());
+        runOnUiThreadBlocking(more::dismiss);
     }
 
     @Test
@@ -2431,6 +2439,11 @@ public class BookmarkTest {
         if (mItemsContainer.getVisibility() == View.VISIBLE) {
             RecyclerViewTestUtils.waitForStableMvcRecyclerView(mItemsContainer);
         }
+    }
+
+    private void openMobileBookmarks() {
+        BookmarkTestUtil.openMobileBookmarks(mItemsContainer, mDelegate, mBookmarkModel);
+        RecyclerViewTestUtils.waitForStableMvcRecyclerView(mItemsContainer);
     }
 
     private void pressBackButton() throws Exception {

@@ -81,7 +81,6 @@
 #include "chrome/browser/ui/side_panel/side_panel_action_callback.h"
 #include "chrome/browser/ui/side_panel/side_panel_enums.h"
 #include "chrome/browser/ui/startup/default_browser_prompt/default_browser_prompt_manager.h"
-#include "chrome/browser/ui/tabs/features.h"
 #include "chrome/browser/ui/tabs/other_device_tabs_sub_menu_model.h"
 #include "chrome/browser/ui/tabs/recent_tabs_sub_menu_model.h"
 #include "chrome/browser/ui/tabs/remote_tabs_menu_util.h"
@@ -233,6 +232,9 @@ DEFINE_CLASS_ELEMENT_IDENTIFIER_VALUE(AppMenuModel,
                                       kAskGoogleAboutThisPageItem);
 DEFINE_CLASS_ELEMENT_IDENTIFIER_VALUE(AppMenuModel,
                                       kContextualTasksSubmenuItem);
+DEFINE_CLASS_ELEMENT_IDENTIFIER_VALUE(AppMenuModel, kFindAndEditMenuItem);
+DEFINE_CLASS_ELEMENT_IDENTIFIER_VALUE(AppMenuModel, kCutMenuItem);
+DEFINE_CLASS_ELEMENT_IDENTIFIER_VALUE(AppMenuModel, kPasteMenuItem);
 DEFINE_CLASS_ELEMENT_IDENTIFIER_VALUE(AppMenuModel, kSaveAndShareMenuItem);
 DEFINE_CLASS_ELEMENT_IDENTIFIER_VALUE(AppMenuModel, kCastTitleItem);
 DEFINE_CLASS_ELEMENT_IDENTIFIER_VALUE(AppMenuModel, kInstallAppItem);
@@ -802,9 +804,9 @@ PasswordsAndAutofillSubMenuModel::PasswordsAndAutofillSubMenuModel(
                          AppMenuModel::kTravelMenuItem);
   if (base::FeatureList::IsEnabled(
           autofill::features::kAutofillEnableOffersAndLoyaltyCardsSettings)) {
-    AddItemWithStringIdAndVectorIcon(
-        this, IDC_SHOW_OFFERS_AND_LOYALTY_CARDS,
-        IDS_OFFERS_AND_LOYALTY_CARDS_SUBMENU_OPTION, vector_icons::kSellIcon);
+    AddItemWithStringIdAndVectorIcon(this, IDC_SHOW_OFFERS_AND_LOYALTY_CARDS,
+                                     IDS_DEALS_AND_REWARDS_SUBMENU_OPTION,
+                                     vector_icons::kSellIcon);
     SetElementIdentifierAt(
         GetIndexOfCommandId(IDC_SHOW_OFFERS_AND_LOYALTY_CARDS).value(),
         AppMenuModel::kOffersAndLoyaltyCardsMenuItem);
@@ -837,6 +839,10 @@ FindAndEditSubMenuModel::FindAndEditSubMenuModel(
                                    features::IsRoundedIconsEnabled()
                                        ? kContentPasteIcon
                                        : kPasteMenuOldIcon);
+  SetElementIdentifierAt(GetIndexOfCommandId(IDC_CUT).value(),
+                         AppMenuModel::kCutMenuItem);
+  SetElementIdentifierAt(GetIndexOfCommandId(IDC_PASTE).value(),
+                         AppMenuModel::kPasteMenuItem);
 }
 
 class SaveAndShareSubMenuModel : public ui::SimpleMenuModel {
@@ -916,29 +922,20 @@ SaveAndShareSubMenuModel::SaveAndShareSubMenuModel(
       features::IsRoundedIconsEnabled() ? kDriveShortcutIcon
                                         : kDriveShortcutChromeRefreshOldIcon);
   SetElementIdentifierAt(GetItemCount() - 1, AppMenuModel::kCreateShortcutItem);
-  if (!sharing_hub::SharingIsDisabledByPolicy(browser->GetProfile()) ||
-      sharing_hub::DesktopScreenshotsFeatureEnabled(browser->GetProfile())) {
+  if (!sharing_hub::SharingIsDisabledByPolicy(browser->GetProfile())) {
     AddSeparator(ui::NORMAL_SEPARATOR);
     AddTitle(l10n_util::GetStringUTF16(IDS_SAVE_AND_SHARE_MENU_SHARE));
-    if (!sharing_hub::SharingIsDisabledByPolicy(browser->GetProfile())) {
-      AddItemWithStringIdAndVectorIcon(
-          this, IDC_COPY_URL, IDS_APP_MENU_COPY_LINK,
-          features::IsRoundedIconsEnabled() ? vector_icons::kLinkIcon
-                                            : kLinkChromeRefreshOldIcon);
+    AddItemWithStringIdAndVectorIcon(this, IDC_COPY_URL, IDS_APP_MENU_COPY_LINK,
+                                     features::IsRoundedIconsEnabled()
+                                         ? vector_icons::kLinkIcon
+                                         : kLinkChromeRefreshOldIcon);
 
-      BuildSendTabToSelfItem(browser);
+    BuildSendTabToSelfItem(browser);
 
-      AddItemWithStringIdAndVectorIcon(
-          this, IDC_QRCODE_GENERATOR, IDS_APP_MENU_CREATE_QR_CODE,
-          features::IsRoundedIconsEnabled() ? kQrCodeIcon
-                                            : kQrCodeChromeRefreshOldIcon);
-    }
-    if (sharing_hub::DesktopScreenshotsFeatureEnabled(browser->GetProfile())) {
-      AddItemWithStringIdAndVectorIcon(
-          this, IDC_SHARING_HUB_SCREENSHOT, IDS_SHARING_HUB_SCREENSHOT_LABEL,
-          features::IsRoundedIconsEnabled() ? kScreenshotRegionIcon
-                                            : kSharingHubScreenshotOldIcon);
-    }
+    AddItemWithStringIdAndVectorIcon(
+        this, IDC_QRCODE_GENERATOR, IDS_APP_MENU_CREATE_QR_CODE,
+        features::IsRoundedIconsEnabled() ? kQrCodeIcon
+                                          : kQrCodeChromeRefreshOldIcon);
   }
 }
 
@@ -1118,11 +1115,6 @@ void ToolsMenuModel::Build(BrowserWindowInterface* browser) {
                                     : kDockToRightOldIcon
           : features::IsRoundedIconsEnabled() ? kDockToRightIcon
                                               : kDockToLeftOldIcon);
-      const user_education::DisplayNewBadge show_badge =
-          UserEducationService::MaybeShowNewBadge(browser->GetProfile(),
-                                                  tabs::kVerticalTabsNewBadge);
-      SetIsNewFeatureAt(GetIndexOfCommandId(IDC_TOGGLE_VERTICAL_TABS).value(),
-                        show_badge, ui::NewBadgeType::kNew);
     }
   }
 
@@ -2592,6 +2584,9 @@ void AppMenuModel::CreateFindAndEditSubMenu() {
       this, kFindAndEditMenuPlaceholder, IDS_FIND_AND_EDIT_MENU,
       sub_menus_.back().get(),
       features::IsRoundedIconsEnabled() ? kFindInPageIcon : kSearchMenuOldIcon);
+  SetElementIdentifierAt(
+      GetIndexOfCommandId(kFindAndEditMenuPlaceholder).value(),
+      kFindAndEditMenuItem);
 }
 
 void AppMenuModel::CreateZoomMenu() {

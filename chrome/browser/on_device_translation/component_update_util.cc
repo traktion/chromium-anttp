@@ -5,11 +5,17 @@
 #include "chrome/browser/on_device_translation/component_update_util.h"
 
 #include "base/feature_list.h"
+#include "build/build_config.h"
 #include "components/component_updater/component_updater_service.h"
 #include "components/on_device_translation/features.h"
 #include "components/update_client/crx_update_item.h"
 #include "components/update_client/update_client.h"
 #include "net/base/network_change_notifier.h"
+#include "third_party/blink/public/common/features_generated.h"
+
+#if BUILDFLAG(IS_ANDROID)
+#include "base/android/device_info.h"
+#endif  // BUILDFLAG(IS_ANDROID)
 
 namespace on_device_translation {
 
@@ -70,6 +76,15 @@ std::optional<InstallError> GetOnDemandUpdateError(
     default:
       return std::nullopt;
   }
+}
+
+bool ShouldRegisterLanguagePackUpdates() {
+#if BUILDFLAG(IS_ANDROID)
+  if (base::android::device_info::is_automotive()) {
+    return false;
+  }
+#endif  // BUILDFLAG(IS_ANDROID)
+  return base::FeatureList::IsEnabled(blink::features::kTranslationAPI);
 }
 
 }  // namespace on_device_translation

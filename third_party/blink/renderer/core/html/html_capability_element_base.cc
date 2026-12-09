@@ -335,7 +335,7 @@ void HTMLCapabilityElementBase::MaybeRegisterCacheClient() {
 }
 
 void HTMLCapabilityElementBase::AttachLayoutTree(AttachContext& context) {
-  Element::AttachLayoutTree(context);
+  HTMLElement::AttachLayoutTree(context);
   if (fallback_mode_) {
     return;
   }
@@ -365,7 +365,7 @@ void HTMLCapabilityElementBase::AttachLayoutTree(AttachContext& context) {
 }
 
 void HTMLCapabilityElementBase::DetachLayoutTree(bool performing_reattach) {
-  Element::DetachLayoutTree(performing_reattach);
+  HTMLElement::DetachLayoutTree(performing_reattach);
   if (auto* view = GetDocument().View()) {
     view->UnregisterFromLifecycleNotifications(this);
   }
@@ -442,7 +442,7 @@ bool HTMLCapabilityElementBase::CanGeneratePseudoElement(PseudoId id) const {
     case PseudoId::kPseudoIdInterestButton:
       return false;
     default:
-      return Element::CanGeneratePseudoElement(id);
+      return HTMLElement::CanGeneratePseudoElement(id);
   }
 }
 
@@ -775,7 +775,7 @@ void HTMLCapabilityElementBase::DidAddUserAgentShadowRoot(ShadowRoot& root) {
 }
 
 void HTMLCapabilityElementBase::AdjustStyle(ComputedStyleBuilder& builder) {
-  Element::AdjustStyle(builder);
+  HTMLElement::AdjustStyle(builder);
 
   // As the permission element's type is invalid the permission element starts
   // behaving as an HTMLUnknownElement.
@@ -1095,14 +1095,9 @@ String HTMLCapabilityElementBase::GetActivationErrorMessage() const {
     }
     StringBuilder builder;
     builder.Append("The permission element is disabled due to: ");
-    for (wtf_size_t i = 0; i < reasons.size(); ++i) {
-      if (i > 0) {
-        builder.Append(", ");
-      }
-      builder.Append(reasons[i]);
-    }
+    builder.AppendRange(reasons, ", ");
     builder.Append(".");
-    error_message = builder.ToString();
+    error_message = builder.ReleaseString();
   }
 
   return error_message;

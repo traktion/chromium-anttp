@@ -28,6 +28,7 @@
 #include "base/types/optional_util.h"
 #include "base/values.h"
 #include "content/browser/bad_message.h"
+#include "content/browser/connection_allowlist_utils.h"
 #include "content/browser/devtools/devtools_instrumentation.h"
 #include "content/browser/renderer_host/render_frame_host_impl.h"
 #include "content/browser/web_contents/web_contents_impl.h"
@@ -42,7 +43,6 @@
 #include "content/browser/webid/user_info_request.h"
 #include "content/browser/webid/webid_utils.h"
 #include "content/public/browser/browser_context.h"
-#include "content/public/browser/connection_allowlist_util.h"
 #include "content/public/browser/content_browser_client.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_handle.h"
@@ -63,6 +63,7 @@
 #include "third_party/blink/public/mojom/webid/federated_request.mojom.h"
 #include "ui/base/page_transition_types.h"
 #include "url/gurl.h"
+#include "url/origin.h"
 
 namespace content::webid {
 
@@ -1550,7 +1551,10 @@ void RequestHandler::ShowModalDialog(DialogType dialog_type,
     return;
   }
 
-  if (!content::FrameConnectionAllowlistAllowsRequestAndReportIfNeeded(
+  // Modal dialog URLs (`continue_on`, `login_url`, `error.url`) are supplied by
+  // the IDP and must not be disclosed to the RP via Connection-Allowlist
+  // violation reports.
+  if (!content::FrameConnectionAllowlistAllowsRequestWithoutReporting(
           &render_frame_host(), url_to_show, /*is_redirect=*/false)) {
     CompleteRequestWithError(
         FederatedRequestResult::kPopupBlockedByConnectionAllowlist,
@@ -1709,9 +1713,17 @@ void RequestHandler::RedirectTo(const GURL& idp_config_url,
 
   NavigationController::LoadURLParams params(redirect_to);
   params.transition_type = ui::PAGE_TRANSITION_LINK;
+  // The IdP chose this URL, so the request must look like it came from the IdP,
+  // like the redirect or form post that the IdP's page sends without
+  // interception: the `Origin` header, `Sec-Fetch-Site` and which SameSite
+  // cookies are sent depend on the initiator origin. Unlike FedCM pop-ups,
+  // which use an opaque initiator origin, this uses the IdP's origin so that
+  // the RP gets the same headers and cookies as without interception. Keep the
+  // RP's frame, process, navigation state and `SiteInstance`, so the RP's
+  // policies, e.g. its Connection-Allowlist, still apply.
   params.initiator_frame_token = render_frame_host().GetFrameToken();
   params.initiator_process_id = render_frame_host().GetProcess()->GetID();
-  params.initiator_origin = origin();
+  params.initiator_origin = url::Origin::Create(idp_config_url);
   params.initiator_navigation_state =
       RenderFrameHostImpl::From(&render_frame_host())
           ->GetCurrentInitiatorNavigationState();

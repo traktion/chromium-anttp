@@ -347,7 +347,7 @@ class MEDIA_EXPORT ManifestDemuxer : public Demuxer, ManifestDemuxerEngineHost {
   // can be used to set the current media time. ChunkDemuxer's streams live
   // forever due to the use of raw pointers in the pipeline, so these must
   // also live for the duration of `this` lifetime.
-  base::flat_map<DemuxerStream*, std::unique_ptr<ManifestDemuxerStream>>
+  base::flat_map<raw_ptr<DemuxerStream>, std::unique_ptr<ManifestDemuxerStream>>
       streams_;
 
   // Flags for the two part asynchronous initialization process.
@@ -367,6 +367,10 @@ class MEDIA_EXPORT ManifestDemuxer : public Demuxer, ManifestDemuxerEngineHost {
   // seek or a playback rate change.
   base::CancelableOnceClosure cancelable_next_event_;
 
+  // Initialized in the constructor so main-thread calls (`StartWaitingForSeek`
+  // and `CancelPendingSeek`) can post tasks to `media_task_runner_` without
+  // touching `weak_factory_` across sequences or after `Stop()`.
+  base::WeakPtr<ManifestDemuxer> weak_this_;
   base::WeakPtrFactory<ManifestDemuxer> weak_factory_{this};
 };
 

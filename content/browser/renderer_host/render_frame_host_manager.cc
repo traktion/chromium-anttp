@@ -635,7 +635,7 @@ void RecordWastedSpeculativeRFHCase(bool from_ad_click,
 
 void RecordWastedAndReplacementRFHDiff(
     bool from_ad_click,
-    bool is_ad_tagged_by_host_filter,
+    bool should_exclude_ad_from_origin_keyed_process,
     scoped_refptr<SiteInstanceImpl> wasted_rfh_site_instance,
     scoped_refptr<SiteInstanceImpl> new_site_instance) {
   std::string initiator_types[] = {"All",
@@ -676,7 +676,8 @@ void RecordWastedAndReplacementRFHDiff(
         AgentClusterKey::OACStatus::kSiteKeyedByDefault;
 
     bool is_ad_excluded_from_origin_isolation =
-        is_ad_tagged_by_host_filter && wasted_rfh_was_origin_keyed_by_default &&
+        should_exclude_ad_from_origin_keyed_process &&
+        wasted_rfh_was_origin_keyed_by_default &&
         replacement_rfh_is_site_keyed_by_default &&
         wasted_site_info.GetNonOriginKeyedEquivalentForMetrics(
             wasted_rfh_site_instance->GetIsolationContext()) == new_site_info;
@@ -1503,7 +1504,7 @@ void RenderFrameHostManager::DiscardUnusedFrame(
   // ensure that the pending RenderFrameHost is replaced by a
   // RenderFrameProxyHost to allow other frames to communicate to this frame.
   SiteInstanceImpl* site_instance = render_frame_host->GetSiteInstance();
-  RenderFrameProxyHost* proxy = nullptr;
+  std::optional<GlobalRoutingID> proxy_id;
   if (site_instance->HasSite() &&
       site_instance->group()->active_frame_count() > 1) {
     // A proxy already exists for the SiteInstanceGroup that |site_instance|
@@ -1511,19 +1512,33 @@ void RenderFrameHostManager::DiscardUnusedFrame(
     // |render_frame_host|, as this method is only called to discard a pending
     // or speculative RenderFrameHost, i.e. one that has never hosted an actual
     // document.
-    proxy =
+    RenderFrameProxyHost* proxy =
         render_frame_host->browsing_context_state()->GetRenderFrameProxyHost(
             site_instance->group());
     CHECK(proxy);
+    // Remember the proxy's ID rather than a raw pointer. Destroying
+    // `render_frame_host` also destroys the NavigationRequests it owns, which
+    // can synchronously discard other speculative RenderFrameHosts in the same
+    // SiteInstanceGroup (e.g. via SubframeHistoryNavigationThrottle::Cancel()).
+    // If that leaves the group with no active frames, its proxies, including
+    // this one, are deleted.
+    proxy_id = proxy->GetGlobalID();
   }
 
   render_frame_host.reset();
 
+  if (!proxy_id) {
+    return;
+  }
+
   // If the old proxy isn't live, create the `blink::RemoteFrame` in the
   // renderer, so that other frames can still communicate with this frame.  See
-  // https://crbug.com/653746.
-  if (proxy && !proxy->is_render_frame_proxy_live())
+  // https://crbug.com/653746. If the proxy is gone, no other frames in its
+  // SiteInstanceGroup are left to communicate with this frame.
+  RenderFrameProxyHost* proxy = RenderFrameProxyHost::FromID(*proxy_id);
+  if (proxy && !proxy->is_render_frame_proxy_live()) {
     proxy->InitRenderFrameProxy(/*navigation_metrics_token=*/std::nullopt);
+  }
 }
 
 bool RenderFrameHostManager::DeleteFromPendingList(
@@ -2065,7 +2080,7 @@ RenderFrameHostManager::GetFrameHostForNavigation(
         // TODO(crbug.com/401175298): Figure out how the speculative RFH can be
         // gone at this point.
         RecordWastedAndReplacementRFHDiff(
-            from_ad_click, request->IsAdTaggedByHostFilter(),
+            from_ad_click, request->ShouldExcludeAdFromOriginKeyedProcess(),
             speculative_render_frame_host_->GetSiteInstance(),
             render_frame_host_->GetSiteInstance());
       }
@@ -2087,7 +2102,7 @@ RenderFrameHostManager::GetFrameHostForNavigation(
         // TODO(crbug.com/401175298): Figure out how the speculative RFH can be
         // gone at this point.
         RecordWastedAndReplacementRFHDiff(
-            from_ad_click, request->IsAdTaggedByHostFilter(),
+            from_ad_click, request->ShouldExcludeAdFromOriginKeyedProcess(),
             speculative_render_frame_host_->GetSiteInstance(),
             dest_site_instance);
       }
@@ -2452,16 +2467,6 @@ void RenderFrameHostManager::DiscardSpeculativeRFH(
       }
     }
     DiscardUnusedFrame(UnsetSpeculativeRenderFrameHost(reason));
-    // If we were navigating away from a crashed main frame then we will have
-    // set the RVH's main frame routing ID to IPC::mojom::kRoutingIdNone. We
-    // need to set it back to the crashed frame to avoid having a situation
-    // where it's pointing to nothing even though there is no pending commit.
-    if (ShouldSkipEarlyCommitPendingForCrashedFrame() &&
-        frame_tree_node_->IsMainFrame() &&
-        !render_frame_host_->IsRenderFrameLive()) {
-      render_frame_host_->render_view_host()->SetMainFrameRoutingId(
-          render_frame_host_->GetRoutingID());
-    }
     if (was_loading)
       frame_tree_node_->DidStopLoading();
   }
@@ -4203,18 +4208,16 @@ void RenderFrameHostManager::CreateProxiesForNewRenderFrameHost(
         navigation_metrics_token);
   }
 
-  // When navigating same-site and recovering from a crash, create a proxy
-  // in the new process. This will be swapped for a frame if we commit.
+  // When a subframe is navigating same-site and recovering from a crash,
+  // create a proxy in the new process. This will be swapped for a frame if we
+  // commit. Main frames don't need this: they use a speculative RenderViewHost
+  // whose provisional main frame starts out with a placeholder RemoteFrame in
+  // the renderer (see RenderViewHostImpl::CreateRenderView()), so a
+  // same-SiteInstanceGroup RenderFrameProxyHost isn't needed.
   // TODO(https://crbug.com/40052076): Consider handling this case in
   // FrameTree::CreateProxiesForSiteInstanceGroup.
-  if (recovering_without_early_commit &&
+  if (recovering_without_early_commit && !frame_tree_node_->IsMainFrame() &&
       render_frame_host_->GetSiteInstance()->group() == new_group) {
-    if (frame_tree_node_->IsMainFrame()) {
-      frame_tree_node_->frame_tree()
-          .GetRenderViewHost(new_group)
-          ->SetMainFrameRoutingId(IPC::mojom::kRoutingIdNone);
-    }
-
     // As there is an explicit check for |render_frame_host_|'s SiteInstance
     // being the same as the "new" RenderFrameHost,
     // |render_frame_host_->browsing_context_state()| is the right
@@ -4293,19 +4296,29 @@ RenderFrameHostManager::CreateRenderFrameHost(
             ->GetNextRoutingID();
   }
 
-  // Check to see if a speculative RenderViewHost is needed. It is needed for
-  // cross-page same-SiteInstanceGroup navigations when the feature is enabled.
-  // TODO(rakina, crbug.com/40228869): Handle the cross-SiteInstanceGroup and
-  // crashed frame cases.
-  CreateRenderViewHostCase create_rvh_case =
-      (render_frame_host_ &&
-       create_frame_case == CreateFrameCase::kCreateSpeculative &&
-       static_cast<SiteInstanceImpl*>(site_instance)->group() ==
-           render_frame_host_->GetSiteInstance()->group() &&
-       frame_tree_node_->IsMainFrame() &&
-       !render_frame_host_->must_be_replaced_for_crash())
-          ? CreateRenderViewHostCase::kSpeculative
-          : CreateRenderViewHostCase::kDefault;
+  // Check if a new speculative RenderFrameHost also needs a speculative
+  // RenderViewHost.  Speculative RenderViewHosts can only be used for
+  // cross-page (i.e., main frame) same-SiteInstanceGroup navigations.  This
+  // includes all such navigations when RenderDocument is enabled for main
+  // frames, as well as navigations that recover from a crash without the early
+  // commit optimization.
+  //
+  // TODO(rakina, crbug.com/40228869): Handle the cross-SiteInstanceGroup case
+  // and the early commit crashed frame case.
+  CreateRenderViewHostCase create_rvh_case = CreateRenderViewHostCase::kDefault;
+  if (render_frame_host_ &&
+      create_frame_case == CreateFrameCase::kCreateSpeculative &&
+      frame_tree_node_->IsMainFrame() &&
+      static_cast<SiteInstanceImpl*>(site_instance)->group() ==
+          render_frame_host_->GetSiteInstance()->group()) {
+    if (render_frame_host_->must_be_replaced_for_crash()) {
+      if (ShouldSkipEarlyCommitPendingForCrashedFrame()) {
+        create_rvh_case = CreateRenderViewHostCase::kSpeculative;
+      }
+    } else {
+      create_rvh_case = CreateRenderViewHostCase::kSpeculative;
+    }
+  }
 
   scoped_refptr<RenderViewHostImpl> render_view_host = nullptr;
   std::optional<viz::FrameSinkId> frame_sink_id;
@@ -4566,11 +4579,16 @@ RenderFrameHostManager::CreateSpeculativeRenderFrame(
       new_render_frame_host->render_view_host();
   if (frame_tree_node_->IsMainFrame()) {
     if (render_view_host == render_frame_host_->render_view_host()) {
-      // We are replacing the main frame's host with |new_render_frame_host|.
-      // RenderViewHost is reused after a crash and in order for InitRenderView
-      // to find |new_render_frame_host| as the new main frame, we set the
-      // routing ID now. This is safe to do as we will call CommitPending() in
-      // GetFrameHostForNavigation() before yielding to other tasks.
+      // We are replacing the main frame's host with |new_render_frame_host|,
+      // but reusing the RenderViewHost.  This can happen with the early commit
+      // optimization when recovering after a crash.  In order for
+      // InitRenderView to find |new_render_frame_host| as the new main frame,
+      // we set the routing ID now. This is safe to do as we will call
+      // CommitPending() in GetFrameHostForNavigation() before yielding to
+      // other tasks.  Note that this won't happen if the early commit is
+      // skipped for crash recovery, as that case creates a new speculative
+      // RenderViewHost instead.
+      CHECK(!ShouldSkipEarlyCommitPendingForCrashedFrame());
       render_view_host->SetMainFrameRoutingId(
           new_render_frame_host->GetRoutingID());
     }
@@ -4591,14 +4609,6 @@ RenderFrameHostManager::CreateSpeculativeRenderFrame(
       // Then we should remove the null-check for the RenderWidgetHostView in
       // RenderWidgetHostImpl::RendererWidgetCreated().
       delegate_->CreateRenderWidgetHostViewForRenderManager(render_view_host);
-      // If we are recovering a crashed frame in the same SiteInstanceGroup and
-      // we are not skipping early commit then we will create a proxy and that
-      // will prevent the regular outer delegate reattach path in
-      // CreateRenderViewForRenderManager() from working.
-      if (recovering_without_early_commit &&
-          render_frame_host_->GetSiteInstance()->group() == instance->group()) {
-        delegate_->ReattachOuterDelegateIfNeeded();
-      }
     }
     // And since we are reusing the RenderViewHost make sure it is hidden, like
     // a new RenderViewHost would be, until navigation commits.

@@ -207,7 +207,7 @@ class GPU_GLES2_EXPORT GLES2DecoderPassthroughImpl : public GLES2Decoder {
                        int num_entries,
                        int* entries_processed);
 
-  base::WeakPtr<DecoderContext> AsWeakPtr() override;
+  base::WeakPtr<GLES2Decoder> AsWeakPtr() override;
 
   gpu::ContextResult Initialize(const scoped_refptr<gl::GLSurface>& surface,
                                 const scoped_refptr<gl::GLContext>& context,
@@ -560,6 +560,11 @@ class GPU_GLES2_EXPORT GLES2DecoderPassthroughImpl : public GLES2Decoder {
   bool CheckSharedImageAttachment(GLenum attachment,
                                   GLuint texture_client_id,
                                   const char* function_name);
+
+  // Checks whether the texture with client id `texture_client_id` is a shared
+  // image with SHARED_IMAGE_USAGE_GLES2_WRITE.
+  bool CheckSharedImageTextureWriteUsage(GLuint texture_client_id,
+                                         const char* function_name);
 
   PassthroughProgramCache* get_passthrough_program_cache() const;
 

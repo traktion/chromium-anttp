@@ -7,6 +7,7 @@ import("//build/config/features.gni")
 import("//build/config/ozone.gni")
 import("//build/config/ui.gni")
 import("//chrome/common/features.gni")
+import("//components/bidi_mapper/buildflags.gni")
 import("//components/enterprise/buildflags/buildflags.gni")
 import("//components/guest_view/buildflags/buildflags.gni")
 import("//components/safe_browsing/buildflags.gni")
@@ -38,6 +39,46 @@ source_set("external_loader") {
     "//extensions/browser",
     "//extensions/buildflags",
   ]
+}
+
+source_set("settings_api_helpers") {
+  sources = [
+    "settings_api_helpers.cc",
+    "settings_api_helpers.h",
+  ]
+  public_deps = [
+    "//chrome/common/extensions",
+    "//extensions/buildflags",
+  ]
+  deps = [
+    "//chrome/common",
+    "//components/proxy_config",
+    "//components/search_engines",
+    "//content/public/browser",
+    "//extensions/browser",
+    "//extensions/common",
+    "//url",
+  ]
+}
+
+source_set("profile_util") {
+  sources = [
+    "profile_util.cc",
+    "profile_util.h",
+  ]
+  public_deps = [ "//extensions/buildflags" ]
+  deps = [
+    "//build:chromeos_buildflags",
+    "//chrome/browser:browser_process",
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/profiles:profile_manager",
+  ]
+  if (is_chromeos) {
+    deps += [
+      "//chrome/browser/ash/profiles",
+      "//components/user_manager",
+    ]
+  }
 }
 
 source_set("extensions") {
@@ -411,12 +452,8 @@ source_set("extensions") {
     "pref_mapping.h",
     "preference/preference_helpers.cc",
     "preference/preference_helpers.h",
-    "profile_util.cc",
-    "profile_util.h",
     "safe_browsing_verdict_handler.cc",
     "safe_browsing_verdict_handler.h",
-    "settings_api_helpers.cc",
-    "settings_api_helpers.h",
     "shared_module_service_factory.cc",
     "shared_module_service_factory.h",
     "side_panel_helper.cc",
@@ -472,14 +509,6 @@ source_set("extensions") {
   allow_circular_includes_from = [
     # enterprise headers include extension_management.h.
     "//chrome/browser/enterprise",
-
-    # password_manager:impl includes
-    # extensions/api/settings_private/generated_pref.h
-    "//chrome/browser/password_manager:impl",
-
-    # ssl includes extensions/api/settings_private/generated_pref.h via
-    # generated_https_first_mode_pref.h.
-    "//chrome/browser/ssl",
 
     # TODO(crbug.com/40161499): Remove this circular dependency.
     "//chrome/browser/devtools",
@@ -653,12 +682,15 @@ source_set("extensions") {
     "//storage/browser",
     "//third_party/zlib/google:zip",
     "//ui/base/accelerators/global_accelerator_listener",
+    "//ui/base/idle",
     "//ui/base/unowned_user_data",
     "//ui/menus",
     "//ui/native_window_tracker",
     "//ui/shell_dialogs",
   ]
   public_deps = [
+    ":profile_util",
+    ":settings_api_helpers",
     "//chrome/browser/extensions/api/messaging",
     "//chrome/browser/media/webrtc",
     "//chrome/browser/supervised_user",
@@ -822,24 +854,6 @@ source_set("extensions") {
       "api/mime_handlers/dispatch_mime_handler_event.h",
       "api/proxy_override_rules/proxy_override_rules_transformer.cc",
       "api/proxy_override_rules/proxy_override_rules_transformer.h",
-      "api/settings_private/generated_pref.cc",
-      "api/settings_private/generated_pref.h",
-      "api/settings_private/generated_prefs.cc",
-      "api/settings_private/generated_prefs.h",
-      "api/settings_private/generated_prefs_factory.cc",
-      "api/settings_private/generated_prefs_factory.h",
-      "api/settings_private/prefs_util.cc",
-      "api/settings_private/prefs_util.h",
-      "api/settings_private/settings_private_api.cc",
-      "api/settings_private/settings_private_api.h",
-      "api/settings_private/settings_private_delegate.cc",
-      "api/settings_private/settings_private_delegate.h",
-      "api/settings_private/settings_private_delegate_factory.cc",
-      "api/settings_private/settings_private_delegate_factory.h",
-      "api/settings_private/settings_private_event_router.cc",
-      "api/settings_private/settings_private_event_router.h",
-      "api/settings_private/settings_private_event_router_factory.cc",
-      "api/settings_private/settings_private_event_router_factory.h",
       "api/system_private/system_private_api.cc",
       "api/system_private/system_private_api.h",
       "app_tab_helper.cc",
@@ -884,10 +898,6 @@ source_set("extensions") {
     }
 
     allow_circular_includes_from += [
-      # autofill generated pref includes
-      # extensions/api/settings_private/generated_pref.h.
-      "//chrome/browser/autofill:generated_find_and_fill_with_gemini_pref",
-
       # TODO(b/40251079): Remove this circular dependency.
       "//chrome/browser/apps/app_service/app_icon",
 
@@ -914,6 +924,7 @@ source_set("extensions") {
     # browser, then we can clean up these dependencies.
     public_deps += [
       "//chrome/browser/extensions/api:api_registration",
+      "//chrome/browser/extensions/api/settings_private",
       "//chrome/browser/task_manager",
       "//chrome/browser/ui:browser_tab_strip",
       "//chrome/browser/ui/bookmarks",
@@ -945,7 +956,9 @@ source_set("extensions") {
       "//chrome/browser/affiliations",
       "//chrome/browser/apps:user_type_filter",
       "//chrome/browser/chooser_controller",
+      "//chrome/browser/content_settings",
       "//chrome/browser/device_identity",
+      "//chrome/browser/extensions/api/settings_private:impl",
       "//chrome/browser/feedback",
       "//chrome/browser/glic",
       "//chrome/browser/glic/gemini_enterprise",
@@ -992,7 +1005,6 @@ source_set("extensions") {
 
       # Only for allow_circular_includes_from
       "//chrome/browser/apps/app_service/app_icon",
-      "//chrome/browser/autofill:generated_find_and_fill_with_gemini_pref",
       "//chrome/browser/browsing_data:constants",
       "//chrome/browser/devtools",
       "//chrome/browser/image_decoder",
@@ -1123,7 +1135,6 @@ source_set("extensions") {
       "//ui/base:ozone_buildflags",
       "//ui/base/clipboard",
       "//ui/base/dragdrop/mojom:mojom_shared",
-      "//ui/base/idle",
       "//ui/base/ime",
       "//ui/gfx",
       "//ui/gfx/geometry",
@@ -1261,12 +1272,6 @@ source_set("extensions") {
       "api/media_perception_private/media_perception_api_delegate_chromeos.h",
       "api/networking_private/networking_private_ui_delegate_chromeos.cc",
       "api/networking_private/networking_private_ui_delegate_chromeos.h",
-      "api/settings_private/chromeos_resolve_time_zone_by_geolocation_method_short.cc",
-      "api/settings_private/chromeos_resolve_time_zone_by_geolocation_method_short.h",
-      "api/settings_private/chromeos_resolve_time_zone_by_geolocation_on_off.cc",
-      "api/settings_private/chromeos_resolve_time_zone_by_geolocation_on_off.h",
-      "api/settings_private/generated_time_zone_pref_base.cc",
-      "api/settings_private/generated_time_zone_pref_base.h",
       "api/virtual_keyboard_private/chrome_virtual_keyboard_delegate.cc",
       "api/virtual_keyboard_private/chrome_virtual_keyboard_delegate.h",
       "chrome_kiosk_delegate_chromeos.cc",
@@ -1348,6 +1353,7 @@ source_set("extensions") {
       "//chrome/browser/ash/ownership",
       "//chrome/browser/ash/platform_keys",
       "//chrome/browser/ash/policy/core",
+      "//chrome/browser/ash/policy/dlp",
       "//chrome/browser/ash/policy/handlers",
       "//chrome/browser/ash/printing",
       "//chrome/browser/ash/profiles",
@@ -1366,7 +1372,6 @@ source_set("extensions") {
       # TODO(crbug.com/40230380): Find an appropriate spot for vpn_provider.
       "//chrome/browser/chromeos/extensions/vpn_provider",
       "//chrome/browser/chromeos/extensions/wm",
-      "//chrome/browser/chromeos/policy/dlp",
       "//chrome/browser/devtools",
       "//chrome/browser/nearby_sharing/common",
       "//chrome/browser/policy:system_features_disable_list",
@@ -1491,19 +1496,16 @@ source_set("extensions") {
       "//chrome/browser/ash/app_list/app_service",
       "//chrome/browser/ash/app_mode",
       "//chrome/browser/ash/app_mode/web_app",
-      "//chrome/browser/ash/arc/optin",
       "//chrome/browser/ash/child_accounts/time_limits",
       "//chrome/browser/ash/customization",
       "//chrome/browser/ash/extensions",
       "//chrome/browser/ash/extensions/autotest_private",
       "//chrome/browser/ash/extensions/file_manager",
-      "//chrome/browser/ash/extensions/users_private",
       "//chrome/browser/ash/file_manager",
       "//chrome/browser/ash/file_system_provider",
       "//chrome/browser/ash/input_method",
       "//chrome/browser/ash/login",
       "//chrome/browser/ash/login/app_mode",
-      "//chrome/browser/ash/net",
       "//chrome/browser/ash/policy/core",
       "//chrome/browser/ash/policy/handlers",
       "//chrome/browser/ash/system_web_apps/apps",
@@ -1781,6 +1783,11 @@ static_library("test_support") {
       "extension_api_unittest.h",
     ]
 
+    public_deps += [
+      "//chrome/browser/extensions/api/settings_private:generated_pref",
+      "//chrome/common/extensions/api",
+    ]
+
     deps += [
       ":extensions",
       "//base",
@@ -1826,9 +1833,12 @@ source_set("chrome_extensions_browser_client") {
   sources = [
     "chrome_extensions_browser_client.cc",
     "chrome_extensions_browser_client.h",
+    "service_worker_startup_deferral.cc",
+    "service_worker_startup_deferral.h",
   ]
 
   deps = [
+    "//base",
     "//chrome/browser:browser_process",
     "//chrome/browser/app_mode",
     "//chrome/browser/content_settings:content_settings_factory",
@@ -1862,6 +1872,8 @@ source_set("chrome_extensions_browser_client") {
     "//components/safe_browsing/core/browser:safe_browsing_metrics_collector",
     "//components/sessions",
     "//components/update_client",
+    "//content/public/browser",
+    "//extensions/browser",
     "//extensions/browser:crx_installer",
     "//extensions/browser:keepalive",
     "//extensions/browser/api/content_settings",
@@ -1878,7 +1890,6 @@ source_set("chrome_extensions_browser_client") {
       "//chrome/common",
       "//components/signin/core/browser",
       "//components/version_info",
-      "//extensions/browser",
       "//extensions/browser/kiosk",
     ]
   } else {
@@ -1895,8 +1906,8 @@ source_set("chrome_extensions_browser_client") {
   if (is_chromeos) {
     deps += [
       "//chrome/browser/ash/login/demo_mode",
+      "//chrome/browser/ash/policy/dlp",
       "//chrome/browser/ash/profiles",
-      "//chrome/browser/chromeos/policy/dlp",
       "//chromeos/ash/components/demo_mode",
       "//chromeos/components/mgs",
     ]
@@ -2049,6 +2060,7 @@ source_set("unit_tests") {
     "permissions_based_management_policy_provider_unittest.cc",
     "policy_handlers_unittest.cc",
     "profile_util_unittest.cc",
+    "service_worker_startup_deferral_unittest.cc",
     "shared_module_service_unittest.cc",
     "standard_management_policy_provider_unittest.cc",
     "sync/account_extension_tracker_unittest.cc",
@@ -2067,6 +2079,7 @@ source_set("unit_tests") {
   ]
 
   deps = [
+    ":chrome_extensions_browser_client",
     ":extensions",
     ":test_support",
     "//base",
@@ -2292,10 +2305,11 @@ source_set("unit_tests") {
       "//chrome/browser/ash/login/smart_lock",
       "//chrome/browser/ash/login/test:user_session_test_environment_delegate",
       "//chrome/browser/ash/login/users",
+      "//chrome/browser/ash/policy/dlp",
       "//chrome/browser/ash/printing",
       "//chrome/browser/ash/scanning",
       "//chrome/browser/ash/scanning:test_support",
-      "//chrome/browser/chromeos/policy/dlp",
+      "//chrome/browser/ash/settings:test_support",
       "//chrome/browser/extensions/api/braille_display_private",
       "//chrome/browser/extensions/api/terminal:startup_status",
       "//chrome/browser/prefs:util",
@@ -2304,7 +2318,9 @@ source_set("unit_tests") {
       "//chromeos/ash/components/browser_context_helper",
       "//chromeos/ash/components/disks:test_support",
       "//chromeos/ash/components/file_manager:constants",
+      "//chromeos/ash/components/install_attributes:test_support",
       "//chromeos/ash/components/network:test_support",
+      "//chromeos/ash/components/policy/device_local_account",
       "//chromeos/ash/components/policy/external_storage",
       "//chromeos/ash/components/policy/external_storage:test_support",
       "//chromeos/ash/components/system",
@@ -2381,6 +2397,7 @@ source_set("browser_tests") {
   sources = [
     "alert_apitest.cc",
     "all_urls_apitest.cc",
+    "api/agent/agent_apitest.cc",
     "api/alarms/alarms_apitest.cc",
     "api/bookmarks/bookmarks_apitest.cc",
     "api/browsing_data/browsing_data_test.cc",
@@ -2475,6 +2492,7 @@ source_set("browser_tests") {
     "content_capabilities_browsertest.cc",
     "content_script_apitest.cc",
     "content_script_matching_browsertest.cc",
+    "content_script_reload_browsertest.cc",
     "content_security_policy_apitest.cc",
     "content_verifier_browsertest.cc",
     "content_verifier_hash_fetch_behavior_browsertest.cc",
@@ -2575,10 +2593,12 @@ source_set("browser_tests") {
     "//chrome/browser:chrome_content_browser_client",
     "//chrome/browser:platform_util_internal",
     "//chrome/browser/actor:test_support",
+    "//chrome/browser/agents",
     "//chrome/browser/autocomplete:aim_eligibility_service",
     "//chrome/browser/bookmarks",
     "//chrome/browser/content_settings",
     "//chrome/browser/content_settings:content_settings_factory",
+    "//chrome/browser/contextual_tasks",
     "//chrome/browser/devtools",
     "//chrome/browser/devtools:test_support",
     "//chrome/browser/download:test_support",
@@ -2587,6 +2607,7 @@ source_set("browser_tests") {
     "//chrome/browser/feedback",
     "//chrome/browser/gcm",
     "//chrome/browser/glic",
+    "//chrome/browser/glic:glic_metrics",
     "//chrome/browser/glic/test_support",
     "//chrome/browser/infobars",
     "//chrome/browser/lifetime:termination_notification",
@@ -2638,6 +2659,7 @@ source_set("browser_tests") {
     "//chrome/browser/ui/tabs/alert:tab_alert",
     "//chrome/browser/ui/toolbar",
     "//chrome/browser/ui/webui:theme_source",
+    "//chrome/browser/ui/webui:webui_util",
     "//chrome/browser/ui/webui/extensions:browser_tests",
     "//chrome/browser/ui/zoom",
     "//chrome/browser/web_applications/proto",
@@ -2657,6 +2679,7 @@ source_set("browser_tests") {
     "//components/guest_view/browser:test_support",
     "//components/policy/core/common:test_support",
     "//components/search_engines:test_support",
+    "//components/signin/public/base:signin_buildflags",
     "//components/signin/public/base:test_support",
     "//components/signin/public/identity_manager:test_support",
     "//components/sync:test_support",
@@ -2689,7 +2712,6 @@ source_set("browser_tests") {
     "//components/embedder_support",
     "//components/enterprise:test_support",
     "//components/enterprise/browser/promotion",
-    "//components/enterprise/device_trust/core:device_trust_service",
     "//components/enterprise/isolated_mode:test_support",
     "//components/infobars/content",
     "//components/infobars/core",
@@ -2771,6 +2793,7 @@ source_set("browser_tests") {
       "//chrome/test:test_support_jni_headers",
       "//components/feed:feature_list",
       "//components/messages/android:test_support",
+      "//ui/base/accelerators/global_accelerator_listener",
     ]
 
     if (enable_desktop_android_extensions) {
@@ -2888,6 +2911,7 @@ source_set("browser_tests") {
       "//chrome/browser/ash/platform_keys/key_permissions:test_support",
       "//chrome/browser/ash/policy/affiliation:test_support",
       "//chrome/browser/ash/policy/core:test_support",
+      "//chrome/browser/ash/policy/dlp/test:test_support",
       "//chrome/browser/ash/policy/test_support",
       "//chrome/browser/ash/remote_apps",
       "//chrome/browser/ash/scanning",
@@ -2899,7 +2923,6 @@ source_set("browser_tests") {
       "//chrome/browser/chromeos/extensions/telemetry/api:browser_tests",
       "//chrome/browser/chromeos/extensions/vpn_provider",
       "//chrome/browser/chromeos/extensions/wm",
-      "//chrome/browser/chromeos/policy/dlp/test:test_support",
       "//chrome/browser/error_reporting:test_support",
       "//chrome/browser/extensions/api/enterprise_platform_keys_private:browser_tests",
       "//chrome/browser/guest_view",
@@ -3096,7 +3119,23 @@ source_set("browser_tests") {
     deps += [
       "//chrome/browser/ui/views/autofill/popup",
       "//chrome/browser/ui/views/extensions:extensions_toolbar_desktop",
+      "//components/download/public/common:test_support",
     ]
+
+    if (enable_bidi_mapper) {
+      sources += [
+        "api/driver/driver_api_test_base.cc",
+        "api/driver/driver_api_test_base.h",
+        "api/driver/driver_apitest.cc",
+        "api/driver/driver_lifecycle_apitest.cc",
+        "api/driver/driver_navigable_apitest.cc",
+        "api/driver/driver_security_apitest.cc",
+      ]
+      deps += [
+        "//chrome/browser/extensions/api/driver",
+        "//components/bidi_mapper:features",
+      ]
+    }
 
     if (use_brlapi) {
       deps += [ "//third_party/libbrlapi" ]
@@ -3158,31 +3197,14 @@ source_set("browser_tests") {
       deps += [
         "//chrome/browser/enterprise/connectors/test:test_support",
         "//chrome/browser/ui/webui:chrome_web_contents_handler",
+        "//components/device_signals/test:test_support",
         "//components/enterprise/buildflags",
         "//components/enterprise/connectors/core",
       ]
     }
-    if (is_win || is_linux || is_mac || is_chromeos) {
-      sources += [ "//chrome/browser/enterprise/connectors/device_trust/device_trust_browsertest.cc" ]
-
-      deps += [
-        "//chrome/browser/enterprise/connectors/device_trust:features",
-        "//chrome/browser/enterprise/connectors/device_trust/test:test_support",
-        "//components/device_signals/core/common",
-        "//components/device_signals/core/common:features",
-        "//components/device_signals/test:test_support",
-        "//components/enterprise/connectors/core",
-        "//components/enterprise/device_trust/core:metrics",
-      ]
-    }
 
     if (is_win || is_linux || is_mac) {
-      deps += [
-        "//chrome/browser/enterprise/connectors/device_trust/key_management/browser/commands:test_support",
-        "//chrome/browser/enterprise/connectors/device_trust/key_management/core/persistence:test_support",
-        "//chrome/browser/ui/webui/app_home:mojo_bindings",
-        "//components/device_signals/core/browser",
-      ]
+      deps += [ "//chrome/browser/ui/webui/app_home:mojo_bindings" ]
     }
 
     deps += [
@@ -3324,7 +3346,7 @@ source_set("browser_tests") {
       "//extensions/test/data/",
       "//third_party/blink/web_tests/external/wpt/resources/testharness.js",
       "//third_party/blink/web_tests/http/tests/wasm/resources/large.wasm",
-      "//third_party/wpt_tools/wpt/resources/testdriver.js",
+      "//third_party/wpt_tools/src/resources/testdriver.js",
     ]
   }  # enable_extensions
 
@@ -3429,6 +3451,9 @@ source_set("interactive_ui_tests") {
       "//net:test_support",
       "//ui/base:ozone_buildflags",
       "//ui/base:test_support",
+      "//ui/base/accelerators/global_accelerator_listener",
+      "//ui/base/idle",
+      "//ui/base/idle:test_support",
       "//ui/views:test_support",
     ]
 

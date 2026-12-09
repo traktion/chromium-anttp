@@ -10,16 +10,25 @@
 #include <optional>
 #include <string>
 #include <variant>
+#include <vector>
 
 #include "base/auto_reset.h"
 #include "base/callback_list.h"
 #include "base/check.h"
+#include "base/feature_list.h"
+#include "base/functional/bind.h"
+#include "base/location.h"
 #include "base/memory/raw_ptr.h"
+#include "base/notreached.h"
+#include "base/task/single_thread_task_runner.h"
 #include "chrome/app/chrome_command_ids.h"
 #include "chrome/app/vector_icons/vector_icons.h"
 #include "chrome/browser/background/glic/glic_launcher_configuration.h"
+#include "chrome/browser/context_hub/record_replay/skill_recording_service.h"
+#include "chrome/browser/context_hub/record_replay/skill_recording_service_factory.h"
 #include "chrome/browser/glic/browser_ui/glic_vector_icon_manager.h"
 #include "chrome/browser/glic/glic_pref_names.h"
+#include "chrome/browser/glic/public/features.h"
 #include "chrome/browser/glic/public/glic_enabling.h"
 #include "chrome/browser/glic/public/glic_provider_spec.h"
 #include "chrome/browser/glic/resources/grit/glic_browser_resources.h"
@@ -31,32 +40,51 @@
 #include "chrome/browser/ui/color/chrome_color_id.h"
 #include "chrome/browser/ui/views/glic/glic_base_shim.h"
 #include "chrome/browser/ui/views/glic/glic_button_interface.h"
+#include "chrome/browser/ui/views/glic/wayfinding_cue.h"
+#include "chrome/browser/ui/webui/context_hub/context_hub.mojom-features.h"
 #include "chrome/common/buildflags.h"
 #include "chrome/common/chrome_features.h"
 #include "chrome/grit/branded_strings.h"
 #include "chrome/grit/generated_resources.h"
 #include "components/prefs/pref_service.h"
+#include "components/vector_icons/vector_icons.h"
+#include "third_party/skia/include/core/SkBitmap.h"
+#include "third_party/skia/include/core/SkColor.h"
+#include "third_party/skia/include/core/SkPath.h"
+#include "third_party/skia/include/core/SkRRect.h"
+#include "third_party/skia/include/core/SkRect.h"
 #include "ui/base/l10n/l10n_util.h"
 #include "ui/base/metadata/metadata_header_macros.h"
 #include "ui/base/resource/resource_bundle.h"
 #include "ui/base/ui_base_features.h"
 #include "ui/color/color_variant.h"
 #include "ui/compositor/layer.h"
+#include "ui/gfx/geometry/skia_conversions.h"
+#include "ui/gfx/image/image_skia.h"
 #include "ui/gfx/vector_icon_types.h"
 #include "ui/menus/simple_menu_model.h"
 #include "ui/views/animation/animation_builder.h"
+#include "ui/views/animation/ink_drop.h"
 #include "ui/views/background.h"
 #include "ui/views/controls/button/button.h"
 #include "ui/views/controls/button/label_button.h"
+#include "ui/views/controls/highlight_path_generator.h"
+#include "ui/views/controls/image_view.h"
 #include "ui/views/controls/menu/menu_item_view.h"
 #include "ui/views/controls/menu/menu_model_adapter.h"
+#include "ui/views/interaction/element_tracker_views.h"
 #include "ui/views/layout/box_layout.h"
 #include "ui/views/layout/fill_layout.h"
+#include "ui/views/style/platform_style.h"
 #include "ui/views/view_class_properties.h"
 
 class BrowserWindowInterface;
 class Profile;
 class TabStripNudgeButton;
+
+namespace gfx {
+class Canvas;
+}  // namespace gfx
 
 namespace views {
 class MenuModelAdapter;
@@ -84,6 +112,12 @@ template <typename T>
 class GlicButton : public GlicBaseShim<T>,
                    public ui::SimpleMenuModel::Delegate {
  public:
+  // Local context menu command ID for toggling Record & Replay skill recording.
+  // TODO(crbug.com/582753237): Remove once Record & Replay has a dedicated
+  // entry point.
+  static constexpr int kRecordReplayToggleCommandId = 1;
+  static_assert(kRecordReplayToggleCommandId != IDC_GLIC_TOGGLE_PIN);
+
   // These states represent the button's width and label contents.
   enum class WidthState {
     // Spark icon and "Gemini".
@@ -194,7 +228,6 @@ class GlicButton : public GlicBaseShim<T>,
                       BaseArgs&&... base_args)
       : GlicBaseShim<T>(std::move(base_args)...),
         browser_window_interface_(browser_window_interface),
-        menu_model_(CreateMenuModel()),
         profile_(browser_window_interface
                      ? browser_window_interface->GetProfile()
                      : nullptr) {
@@ -311,12 +344,45 @@ class GlicButton : public GlicBaseShim<T>,
   }
 
   void SetGlicPanelIsOpen(bool open) {
+    // A newer change replaces any close still waiting to be applied.
+    pending_panel_closed_ = false;
+    pending_panel_closed_weak_ptr_factory_.InvalidateWeakPtrs();
     if (glic_panel_is_open_ == open) {
       return;
     }
+    if (!open &&
+        base::FeatureList::IsEnabled(features::kGlicAskGeminiWayfinding) &&
+        features::kGlicAskGeminiWayfindingShowUi.Get()) {
+      // Whether a Wayfinding cue plays is decided in a task posted on close.
+      // Keep the open look until then, so the cue starts from it without the
+      // normal look flashing first.
+      pending_panel_closed_ = true;
+      base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+          FROM_HERE,
+          base::BindOnce(&GlicButton<T>::ApplyPendingPanelClosed,
+                         pending_panel_closed_weak_ptr_factory_.GetWeakPtr()));
+      return;
+    }
+    ApplyGlicPanelIsOpen(open);
+  }
 
+  void ApplyPendingPanelClosed() {
+    if (pending_panel_closed_) {
+      pending_panel_closed_ = false;
+      ApplyGlicPanelIsOpen(false);
+    }
+  }
+
+  void ApplyGlicPanelIsOpen(bool open) {
     glic_panel_is_open_ = open;
-    UpdateTextAndBackgroundColors();
+    if (open) {
+      StopWayfindingCue();
+    }
+    // While the Wayfinding cue fades out the open look, keep the colors that
+    // draw it. They update when the fade ends.
+    if (open || !keep_open_highlight_) {
+      UpdateTextAndBackgroundColors();
+    }
     UpdateIcon();
 
     // The tooltip reflects whether clicking will open or close glic.
@@ -331,6 +397,66 @@ class GlicButton : public GlicBaseShim<T>,
         open
             ? l10n_util::GetStringUTF16(IDS_GLIC_TAB_STRIP_BUTTON_TOOLTIP_CLOSE)
             : GetLabelText());
+  }
+
+  // Shows where Gemini lives, see `WayfindingCue`.
+  void PlayWayfindingCue() {
+    StopWayfindingCue();
+    // The cue starts from the open look: copy its icon and keep its
+    // highlight, then apply the close under them.
+    auto* image_view =
+        static_cast<views::ImageView*>(this->image_container_view());
+    // If the close was already applied, the button shows its normal icon.
+    const ui::ImageModel open_icon =
+        pending_panel_closed_ || glic_panel_is_open_
+            ? image_view->GetImageModel()
+            : GetIconForHighlight(icon_size_);
+    const gfx::Size open_icon_size = image_view->GetImageBounds().size();
+    keep_open_highlight_ = true;
+    if (pending_panel_closed_) {
+      ApplyPendingPanelClosed();
+    } else {
+      // The close was already applied, so turn the highlight back on.
+      UpdateTextAndBackgroundColors();
+    }
+    const ui::ImageModel icon = image_view->GetImageModel();
+    const gfx::Size icon_size = image_view->GetImageBounds().size();
+    // Both icons turn on their own layers, the open one on top, while the
+    // button's own icon is hidden. The button can drop its icon's layer at
+    // any time, which would lose the turn for a frame.
+    // The image view is a direct child, so its bounds are already in this
+    // view's unmirrored coordinates.
+    const gfx::Rect icon_bounds = image_view->bounds();
+    AddOrUpdateWayfindingSpark(wayfinding_spark_, icon, icon_size, icon_bounds);
+    AddOrUpdateWayfindingSpark(wayfinding_open_spark_, open_icon,
+                               open_icon_size, icon_bounds);
+    if (!wayfinding_cue_) {
+      wayfinding_cue_ = std::make_unique<WayfindingCue>(
+          this, wayfinding_spark_.get(), wayfinding_open_spark_.get(),
+          base::BindRepeating(&GlicButton<T>::FadeOpenHighlight,
+                              base::Unretained(this)),
+          base::BindRepeating(&GlicButton<T>::EndWayfindingSparkTurn,
+                              base::Unretained(this)));
+    }
+    SkBitmap transparent;
+    transparent.allocN32Pixels(icon_size.width(), icon_size.height());
+    transparent.eraseColor(SK_ColorTRANSPARENT);
+    hidden_icon_ = ui::ImageModel::FromImageSkia(
+        gfx::ImageSkia::CreateFrom1xBitmap(transparent));
+    UpdateIcon();
+    wayfinding_cue_->Play();
+    views::ElementTrackerViews::GetInstance()->NotifyCustomEvent(
+        kGlicWayfindingCuePlayedEventId, this);
+  }
+
+  WayfindingCue* wayfinding_cue_for_testing() { return wayfinding_cue_.get(); }
+
+  // The opacity of the Gemini-open highlight, which the Wayfinding cue fades.
+  float GetOpenHighlightOpacityForTesting() {
+    const std::vector<ui::Layer*> layers =
+        this->ink_drop_container()->GetLayersInOrder(
+            views::ViewLayer::kExclude);
+    return layers.empty() ? 1.0f : layers.front()->opacity();
   }
 
   void SetIsShowingNudge(bool is_showing) override {
@@ -412,6 +538,7 @@ class GlicButton : public GlicBaseShim<T>,
   }
 
   void RemovedFromWidget() override {
+    StopWayfindingCue();
     window_did_become_active_subscription_ = {};
     window_did_become_inactive_subscription_ = {};
     T::RemovedFromWidget();
@@ -425,6 +552,12 @@ class GlicButton : public GlicBaseShim<T>,
       return;
     }
 
+    menu_runner_.reset();
+    menu_model_adapter_.reset();
+    menu_model_ = CreateMenuModel();
+
+    // The cue would fade the menu's highlight too.
+    StopWayfindingCue();
     menu_anchor_higlight_ = this->AddAnchorHighlight();
 
     menu_model_adapter_ = std::make_unique<views::MenuModelAdapter>(
@@ -444,13 +577,38 @@ class GlicButton : public GlicBaseShim<T>,
 
   // ui::SimpleMenuModel::Delegate:
   void ExecuteCommand(int command_id, int event_flags) override {
-    CHECK(command_id == IDC_GLIC_TOGGLE_PIN);
-    this->GetPrefService()->SetBoolean(glic::prefs::kGlicPinnedToTabstrip,
-                                       false);
+    if (command_id == IDC_GLIC_TOGGLE_PIN) {
+      this->GetPrefService()->SetBoolean(glic::prefs::kGlicPinnedToTabstrip,
+                                         false);
+      return;
+    }
+    if (command_id == kRecordReplayToggleCommandId) {
+      // TODO(crbug.com/582753237): Remove once Record & Replay has a dedicated
+      // entry point.
+      if (!base::FeatureList::IsEnabled(
+              browser::context_hub::mojom::kRecordReplay) ||
+          !GlicEnabling::IsEnabledAndConsentForProfile(profile_)) {
+        return;
+      }
+      if (context_hub::SkillRecordingService* service =
+              SkillRecordingServiceFactory::GetForProfile(profile_)) {
+        if (service->is_recording()) {
+          service->StopRecording();
+        } else {
+          service->StartRecording();
+        }
+      }
+      return;
+    }
+    NOTREACHED();
   }
 
   bool IsContextMenuShowingForTest() {
     return menu_runner_ && menu_runner_->IsRunning();
+  }
+
+  const ui::MenuModel* GetMenuModelForTesting() const {
+    return menu_model_.get();
   }
 
   // Sets the button back to its default colors.
@@ -546,6 +704,8 @@ class GlicButton : public GlicBaseShim<T>,
 
     this->SetTooltipText(tooltip);
     this->GetViewAccessibility().SetName(tooltip);
+    this->SetAppearDisabledInInactiveWidget(
+        views::PlatformStyle::kInactiveWidgetControlsAppearDisabled);
 
     SetDefaultColors();
 
@@ -560,7 +720,8 @@ class GlicButton : public GlicBaseShim<T>,
   }
 
   void UpdateIcon() override {
-    const ui::ImageModel model = glic_panel_is_open_
+    const ui::ImageModel model = !hidden_icon_.IsEmpty() ? hidden_icon_
+                                 : glic_panel_is_open_
                                      ? GetIconForHighlight(icon_size_)
                                      : GetNormalIcon(icon_size_);
 
@@ -643,6 +804,20 @@ class GlicButton : public GlicBaseShim<T>,
   // Used to ensure the button remains highlighted while the menu is active.
   std::optional<views::Button::ScopedAnchorHighlight> menu_anchor_higlight_;
 
+  // The Ask Gemini Wayfinding cue, which shows where Gemini lives after the
+  // user leaves its panel, and the open icon it turns away. Created the first
+  // time the cue plays.
+  std::unique_ptr<WayfindingCue> wayfinding_cue_;
+  raw_ptr<views::ImageView> wayfinding_spark_ = nullptr;
+  raw_ptr<views::ImageView> wayfinding_open_spark_ = nullptr;
+  // Shown in place of the button's icon while the cue's icons turn.
+  ui::ImageModel hidden_icon_;
+  // Whether the panel closed but the button still shows it open, see
+  // `SetGlicPanelIsOpen()`.
+  bool pending_panel_closed_ = false;
+  // Whether the Gemini-open highlight stays on while the cue fades it out.
+  bool keep_open_highlight_ = false;
+
   // Menu runner for the context menu.
   std::unique_ptr<views::MenuRunner> menu_runner_;
 
@@ -667,6 +842,118 @@ class GlicButton : public GlicBaseShim<T>,
     }
   }
 
+  void PaintButtonContents(gfx::Canvas* canvas) override {
+    T::PaintButtonContents(canvas);
+    if (wayfinding_cue_ && wayfinding_cue_->is_animating()) {
+      wayfinding_cue_->Paint(*canvas, GetHighlightShape());
+    }
+  }
+
+  // The shape of the button's highlight. In the tab strip it's inset from the
+  // button's bounds and has smaller corners than a pill.
+  SkRRect GetHighlightShape() const {
+    if (views::HighlightPathGenerator* generator =
+            this->GetProperty(views::kHighlightPathGeneratorKey)) {
+      const SkPath path = generator->GetHighlightPath(this);
+      // Empty before layout, or when the insets fill the button.
+      if (path.isEmpty()) {
+        return SkRRect::MakeEmpty();
+      }
+      SkRRect shape;
+      SkRect rect;
+      if (path.isRRect(&shape)) {
+        return shape;
+      }
+      if (path.isOval(&rect)) {
+        return SkRRect::MakeOval(rect);
+      }
+      if (path.isRect(&rect)) {
+        return SkRRect::MakeRect(rect);
+      }
+    }
+    const SkRect bounds = gfx::RectToSkRect(this->GetLocalBounds());
+    return SkRRect::MakeRectXY(bounds, bounds.height() / 2,
+                               bounds.height() / 2);
+  }
+
+  // Shows `icon` at `bounds` on `spark`, an icon the Wayfinding cue turns,
+  // first adding it as a hidden child on its own layer if needed.
+  void AddOrUpdateWayfindingSpark(raw_ptr<views::ImageView>& spark,
+                                  const ui::ImageModel& icon,
+                                  const gfx::Size& icon_size,
+                                  const gfx::Rect& bounds) {
+    if (!spark) {
+      auto new_spark = std::make_unique<views::ImageView>();
+      new_spark->SetProperty(views::kViewIgnoredByLayoutKey, true);
+      new_spark->SetCanProcessEventsWithinSubtree(false);
+      new_spark->SetPaintToLayer();
+      new_spark->layer()->SetFillsBoundsOpaquely(false);
+      new_spark->SetVisible(false);
+      spark = this->AddChildView(std::move(new_spark));
+    }
+    spark->SetImage(icon);
+    spark->SetImageSize(icon_size);
+    spark->SetBoundsRect(bounds);
+  }
+
+  // Stops the Wayfinding cue, if it's playing, and undoes what it changed.
+  void StopWayfindingCue() {
+    if (!wayfinding_cue_) {
+      return;
+    }
+    wayfinding_cue_->Stop();
+    for (ui::Layer* layer : this->ink_drop_container()->GetLayersInOrder(
+             views::ViewLayer::kExclude)) {
+      layer->SetOpacity(1.0f);
+    }
+    if (keep_open_highlight_) {
+      keep_open_highlight_ = false;
+      UpdateTextAndBackgroundColors();
+    }
+  }
+
+  // Fades the Gemini-open highlight to `opacity`. At 0, the highlight ends.
+  void FadeOpenHighlight(float opacity) {
+    // Ignore calls after the highlight ended, like a repeat at 0.
+    if (!keep_open_highlight_) {
+      return;
+    }
+    // The highlight is the ink drop's activated state. Its layers sit beside
+    // the ink drop container's own layer.
+    const std::vector<ui::Layer*> layers =
+        this->ink_drop_container()->GetLayersInOrder(
+            views::ViewLayer::kExclude);
+    for (ui::Layer* layer : layers) {
+      layer->SetOpacity(opacity);
+    }
+    if (opacity > 0.0f) {
+      return;
+    }
+    keep_open_highlight_ = false;
+    UpdateTextAndBackgroundColors();
+    if (!glic_panel_is_open_) {
+      views::InkDrop* ink_drop =
+          views::InkDrop::Get(this->ink_drop_view())->GetInkDrop();
+      ink_drop->SnapToHidden();
+      // `SnapToHidden()` only hides the ripple. The highlight starts its own
+      // fade out, which would flash once the layers are opaque again.
+      // Recreating the ink drop drops it, since it isn't fading in.
+      ink_drop->HostViewThemeChanged();
+    }
+    // The ink drop reuses these layers for hover and later highlights, so make
+    // them fully opaque again now that the highlight is hidden.
+    for (ui::Layer* layer : layers) {
+      layer->SetOpacity(1.0f);
+    }
+  }
+
+  // The cue's icons are done turning, or the cue stopped, so show the button's
+  // own icon again.
+  void EndWayfindingSparkTurn() {
+    hidden_icon_ = ui::ImageModel();
+    UpdateIcon();
+  }
+
   void NotifyClick(const ui::Event& event) override {
     // T likely manipulates the ink drop in its NotifyClick(), so
     // if we're using the ink drop to show the button's pressed state, skip
@@ -684,6 +971,28 @@ class GlicButton : public GlicBaseShim<T>,
         ui::ImageModel::FromVectorIcon(
             features::IsRoundedIconsEnabled() ? kKeepOffIcon : kKeepOffOldIcon,
             ui::kColorIcon, 16));
+    // TODO(crbug.com/582753237): Remove once Record & Replay has a dedicated
+    // entry point.
+    if (base::FeatureList::IsEnabled(
+            browser::context_hub::mojom::kRecordReplay) &&
+        GlicEnabling::IsEnabledAndConsentForProfile(profile_)) {
+      if (context_hub::SkillRecordingService* service =
+              SkillRecordingServiceFactory::GetForProfile(profile_)) {
+        model->AddSeparator(ui::NORMAL_SEPARATOR);
+        if (service->is_recording()) {
+          model->AddItemWithStringIdAndIcon(
+              kRecordReplayToggleCommandId,
+              IDS_GLIC_BUTTON_CXMENU_STOP_RECORDING,
+              ui::ImageModel::FromVectorIcon(vector_icons::kStopCircleIcon,
+                                             ui::kColorIcon, 16));
+        } else {
+          model->AddItemWithStringIdAndIcon(
+              kRecordReplayToggleCommandId, IDS_GLIC_BUTTON_CXMENU_RECORD_SKILL,
+              ui::ImageModel::FromVectorIcon(
+                  vector_icons::kRadioButtonCheckedIcon, ui::kColorIcon, 16));
+        }
+      }
+    }
     return model;
   }
 
@@ -723,7 +1032,7 @@ class GlicButton : public GlicBaseShim<T>,
     this->SetTextColor(views::Button::STATE_DISABLED, kTextDisabled);
 
     if (this->GetWidget()) {
-      this->SetHighlighted(glic_panel_is_open_);
+      this->SetHighlighted(glic_panel_is_open_ || keep_open_highlight_);
     }
 
     UpdateColors();
@@ -921,6 +1230,8 @@ class GlicButton : public GlicBaseShim<T>,
   base::CallbackListSubscription window_did_become_active_subscription_;
   base::CallbackListSubscription window_did_become_inactive_subscription_;
 
+  // Only for the task that applies a close, so a newer change can cancel it.
+  base::WeakPtrFactory<GlicButton> pending_panel_closed_weak_ptr_factory_{this};
   base::WeakPtrFactory<GlicButton> weak_ptr_factory_{this};
 };
 

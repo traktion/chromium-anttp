@@ -75,7 +75,8 @@ void SecuritySection::RegisterSearchItems(Profile* profile) {
 #if BUILDFLAG(IS_CHROMEOS)
   // Mirrors loadTimeData "showSecureDnsSettingLink".
   security.Add(SettingId::kOpenChromeOsSecureDnsSettings,
-               IDS_SETTINGS_SECURE_DNS_OPEN_CHROME_OS_SETTINGS_LABEL);
+               IDS_SETTINGS_SECURE_DNS_OPEN_CHROME_OS_SETTINGS_LABEL,
+               IDS_SETTINGS_TAG_SECURE_DNS);
 #else
   // Mirrors loadTimeData "showSecureDnsSetting".
   security.Add(SettingId::kSecureDns, IDS_SETTINGS_SECURE_DNS,
@@ -86,8 +87,12 @@ void SecuritySection::RegisterSearchItems(Profile* profile) {
       &SecuritySection::UpdateSecureDnsProviderItem, base::Unretained(this)));
   UpdateSecureDnsProviderItem();
 #endif
-  security.Add(SettingId::kJavascriptOptimization,
-               IDS_SETTINGS_SECURITY_JAVASCRIPT_OPTIMIZATION_LINK_TITLE);
+  // The ID is in the Site settings block because the row opens that page's
+  // content/v8 subpage. Registered here until the Site settings section
+  // exists.
+  security.Add(SettingId::kSiteSettingsJavascriptOptimizer,
+               IDS_SETTINGS_SECURITY_JAVASCRIPT_OPTIMIZATION_LINK_TITLE,
+               IDS_SETTINGS_TAG_JAVASCRIPT_OPTIMIZATION);
   // Mirrors loadTimeData "enableSecurityKeysSubpage" and
   // "enableSecurityKeysBioEnrollment".
   if (settings_utils::IsSecurityKeysSubpageEnabled()) {
@@ -109,7 +114,8 @@ void SecuritySection::RegisterSearchItems(Profile* profile) {
   security.Add(SettingId::kManageCertificates, IDS_SETTINGS_MANAGE_CERTIFICATES,
                IDS_SETTINGS_TAG_MANAGE_CERTIFICATES);
   security.Add(SettingId::kAdvancedProtectionProgram,
-               IDS_SETTINGS_ADVANCED_PROTECTION_PROGRAM);
+               IDS_SETTINGS_ADVANCED_PROTECTION_PROGRAM,
+               IDS_SETTINGS_TAG_ADVANCED_PROTECTION_PROGRAM);
 }
 
 #if !BUILDFLAG(IS_CHROMEOS)

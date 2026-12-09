@@ -1185,6 +1185,7 @@
     "tabbed",
     "picture-in-picture",
     "unframed",
+    "application",
 
     // (display-state:) media feature
     // normal
@@ -2117,10 +2118,8 @@
     "pause",
     // "reset",
     "play-once",
-    "play-alternate",
     "play-forwards",
     "play-backwards",
-    "play-pause",
     "replay",
     // "none",
 

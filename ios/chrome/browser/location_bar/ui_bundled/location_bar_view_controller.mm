@@ -329,7 +329,13 @@ const CGFloat kGeminiLiveCircleSize = 20.0;
   }
 
   if (IsChromeNextIaEnabled() && !IsNextOldDesignEnabled()) {
-    BOOL shouldShowVoiceSearch = IsCompactHeight(self);
+    // In the iPhone Duo folded layout, the share button moves from the toolbar
+    // into the omnibox, also in landscape (compact height). The Next IA toolbar
+    // hides its own in the same layout (see `-[ToolbarViewController
+    // updateTrailingShareButtonForDuoFoldedLayout]`), as only one of them may
+    // claim `kShareButtonGuide`.
+    BOOL shouldShowVoiceSearch =
+        IsCompactHeight(self) && !IsDuoFoldedLayout(self.traitCollection);
 
     self.trailingButtonState =
         shouldShowVoiceSearch ? kVoiceSearchButton : kShareButton;
@@ -337,16 +343,14 @@ const CGFloat kGeminiLiveCircleSize = 20.0;
   }
 
   // In the iPhone Duo folded layout, the share button moves from the toolbar
-  // into the omnibox, also in landscape (compact height). A width that isn't
+  // into the omnibox, also in landscape (compact height); the toolbar hides
+  // its own in the same layout, as only one of them may claim
+  // `kShareButtonGuide`. A width that isn't
   // compact, including the unspecified one before the view is in a window,
   // keeps voice search, so that Share isn't shown (and logged) spuriously.
-  // TODO(crbug.com/585168435): Also in the Next IA old design, once the
-  // vertical sidebar hides its toolbar's share button.
-  BOOL isDuoFoldedWithSidebar =
-      !IsChromeNextIaEnabled() && IsDuoFoldedLayout(self.traitCollection);
   BOOL shouldShowVoiceSearch =
       !IsCompactWidth(self) ||
-      (IsCompactHeight(self) && !isDuoFoldedWithSidebar);
+      (IsCompactHeight(self) && !IsDuoFoldedLayout(self.traitCollection));
 
   self.trailingButtonState =
       shouldShowVoiceSearch ? kVoiceSearchButton : kShareButton;
@@ -1120,13 +1124,13 @@ const CGFloat kGeminiLiveCircleSize = 20.0;
     [menuElements addObject:sendTabAction];
   }
 
-  std::optional<std::set<ClipboardContentType>> clipboard_content_types =
+  std::optional<ClipboardContentTypeSet> clipboard_content_types =
       ClipboardRecentContent::GetInstance()->GetCachedClipboardContentTypes();
 
   if (clipboard_content_types.has_value()) {
-    std::set<ClipboardContentType> clipboard_content_types_values =
+    ClipboardContentTypeSet clipboard_content_types_values =
         clipboard_content_types.value();
-    if (clipboard_content_types_values.contains(ClipboardContentType::Image)) {
+    if (clipboard_content_types_values.Has(ClipboardContentType::Image)) {
       // Either add an option to search the copied image with Lens, or via the
       // default search engine's reverse image search functionality.
       if (self.shouldUseLensInLongPressMenu) {
@@ -1152,8 +1156,7 @@ const CGFloat kGeminiLiveCircleSize = 20.0;
                               handler:searchCopiedImageHandler];
         [menuElements addObject:searchCopiedImageAction];
       }
-    } else if (clipboard_content_types_values.contains(
-                   ClipboardContentType::URL)) {
+    } else if (clipboard_content_types_values.Has(ClipboardContentType::URL)) {
       id visitCopiedLinkHandler = ^(UIAction* action) {
         [self visitCopiedLink:nil];
       };
@@ -1163,8 +1166,7 @@ const CGFloat kGeminiLiveCircleSize = 20.0;
                identifier:nil
                   handler:visitCopiedLinkHandler];
       [menuElements addObject:visitCopiedLinkAction];
-    } else if (clipboard_content_types_values.contains(
-                   ClipboardContentType::Text)) {
+    } else if (clipboard_content_types_values.Has(ClipboardContentType::Text)) {
       id searchCopiedTextHandler = ^(UIAction* action) {
         [self searchCopiedText:nil];
       };

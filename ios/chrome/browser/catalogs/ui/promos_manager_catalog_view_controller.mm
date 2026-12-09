@@ -403,6 +403,10 @@ constexpr char kPreviewGaiaId[] = "preview_gaia";
       // and `PostRestoreSignInFullscreen` / `DockingPromo` are legacy enum
       // values without coordinator handlers), so no catalog rows are shown.
       NOTREACHED();
+    case promos_manager::Promo::DeferredFirstRun:
+      // Replays the First Run screens deferred in Local State, so it can't
+      // be previewed on its own and has no catalog row.
+      NOTREACHED();
   }
 }
 
@@ -512,10 +516,9 @@ constexpr char kPreviewGaiaId[] = "preview_gaia";
   }
 
   PostRestoreSignInProvider* provider = [[PostRestoreSignInProvider alloc]
-        initWithSyncService:nullptr
-      authenticationService:nullptr
-            identityManager:nullptr
-                prefService:_previewPrefService.get()];
+      initWithAuthenticationService:nullptr
+                    identityManager:nullptr
+                        prefService:_previewPrefService.get()];
   [self presentAlertProviderPromo:provider];
 }
 

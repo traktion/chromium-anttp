@@ -458,7 +458,7 @@ String LayoutText::PlainText() const {
             StringView(mapping->GetText(), unit.TextContentStart(),
                        unit.TextContentEnd() - unit.TextContentStart()));
       }
-      return result.ToString();
+      return result.ReleaseString();
     }
     // TODO(crbug.com/591099): Remove this branch when legacy layout is removed.
     return blink::PlainText(EphemeralRange::RangeOfContents(*GetNode()));
@@ -484,7 +484,7 @@ String LayoutText::PlainText() const {
                       .SimplifyWhiteSpace(kDoNotStripWhiteSpace);
     plain_text_builder.Append(text);
   }
-  return plain_text_builder.ToString();
+  return plain_text_builder.ReleaseString();
 }
 
 template <typename PhysicalRectCollector>
@@ -940,14 +940,19 @@ std::pair<String, TextOffsetMap> LayoutText::SecureText(const String& plain,
     return std::make_pair(plain, TextOffsetMap());
   }
 
-  if (Node* node = GetNode()) {
-    auto ancestors = FlatTreeTraversal::InclusiveAncestorsOf(*node);
-    auto it = std::ranges::find_if(ancestors, [](Node& n) {
-      return n.IsElementNode() && !n.IsInUserAgentShadowRoot();
-    });
-
-    if (it != ancestors.end()) {
-      To<Element>(*it).SetHasBeenHeuristicCustomPasswordCSS();
+  // Skip marking during layout-tree detach to avoid allocating rare data or
+  // invalidating paint/box-fragment state on ancestors mid-teardown.
+  if (Node* node = GetNode(); node && !GetDocument().Lifecycle().InDetach()) {
+    // Walk DOM / shadow-host ancestors rather than the flat tree so we never
+    // trigger synchronous slot assignment recalculation (which is forbidden
+    // during layout tree detach and DOM mutations).
+    for (Node* ancestor = node; ancestor;
+         ancestor = ancestor->ParentOrShadowHostNode()) {
+      if (auto* element = DynamicTo<Element>(ancestor);
+          element && !element->IsInUserAgentShadowRoot()) {
+        element->SetHasBeenHeuristicCustomPasswordCSS();
+        break;
+      }
     }
   }
 
@@ -979,7 +984,7 @@ std::pair<String, TextOffsetMap> LayoutText::SecureText(const String& plain,
       offset_map.Append(offset, builder.length());
     }
   }
-  return std::make_pair(builder.ToString(), offset_map);
+  return std::make_pair(builder.ReleaseString(), offset_map);
 }
 
 void LayoutText::SetVariableLengthTransformResult(

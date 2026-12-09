@@ -625,7 +625,8 @@ public class SearchActivityUnitTest {
         mActivity.finishNativeInitialization();
 
         ArgumentCaptor<Callback<Boolean>> captor = MockitoHelper.callbackCaptor();
-        verify(mDelegate).showSearchEngineDialogIfNeeded(eq(mActivity), captor.capture());
+        verify(mDelegate)
+                .showSearchEngineDialogIfNeeded(eq(mActivity), eq(mProfile), captor.capture());
 
         // Notify Activity that the search engine promo dialog was canceled.
         captor.getValue().onResult(false);
@@ -643,7 +644,8 @@ public class SearchActivityUnitTest {
         mActivity.finishNativeInitialization();
 
         ArgumentCaptor<Callback<Boolean>> captor = MockitoHelper.callbackCaptor();
-        verify(mDelegate).showSearchEngineDialogIfNeeded(eq(mActivity), captor.capture());
+        verify(mDelegate)
+                .showSearchEngineDialogIfNeeded(eq(mActivity), eq(mProfile), captor.capture());
 
         // "should never happen".
         captor.getValue().onResult(null);
@@ -661,7 +663,8 @@ public class SearchActivityUnitTest {
         mActivity.finishNativeInitialization();
 
         ArgumentCaptor<Callback<Boolean>> captor = MockitoHelper.callbackCaptor();
-        verify(mDelegate).showSearchEngineDialogIfNeeded(eq(mActivity), captor.capture());
+        verify(mDelegate)
+                .showSearchEngineDialogIfNeeded(eq(mActivity), eq(mProfile), captor.capture());
 
         // Notify Activity that the search engine promo dialog was completed.
         captor.getValue().onResult(true);
@@ -691,7 +694,8 @@ public class SearchActivityUnitTest {
         mActivity.finishNativeInitialization();
 
         ArgumentCaptor<Callback<Boolean>> captor = MockitoHelper.callbackCaptor();
-        verify(mDelegate).showSearchEngineDialogIfNeeded(eq(mActivity), captor.capture());
+        verify(mDelegate)
+                .showSearchEngineDialogIfNeeded(eq(mActivity), eq(mProfile), captor.capture());
 
         // Cancel activity, and notify that the search engine promo dialog was completed.
         mActivity.finish(TerminationReason.ACTIVITY_FOCUS_LOST, null);
@@ -737,15 +741,15 @@ public class SearchActivityUnitTest {
     }
 
     @Test
-    public void cancelSearch_onTapOutside() {
+    public void tapOutside_doesNotCancelSearch() {
         mActivity.handleNewIntent(new Intent(), false);
 
         assertFalse(mActivity.isFinishing());
         assertFalse(mActivity.isActivityFinishingOrDestroyed());
         var view = mActivity.createContentView();
         view.performClick();
-        assertTrue(mActivity.isActivityFinishingOrDestroyed());
-        assertTrue(mActivity.isFinishing());
+        assertFalse(mActivity.isActivityFinishingOrDestroyed());
+        assertFalse(mActivity.isFinishing());
     }
 
     @Test

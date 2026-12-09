@@ -7,8 +7,7 @@ import {html, nothing} from 'chrome://resources/lit/v3_0/lit.rollup.js';
 import type {LaunchpadTaskItemElement} from './launchpad_task_item.js';
 
 // TODO(b/585642638): Localize button title and aria-label strings via
-// I18nMixinLit (using htmlEscape() for dynamic task titles) once UX copy is
-// finalized.
+// I18nMixinLit once UX copy is finalized.
 export function getHtml(this: LaunchpadTaskItemElement) {
   return html`<!--_html_template_start_-->
 <div id="taskCard">
@@ -23,16 +22,20 @@ export function getHtml(this: LaunchpadTaskItemElement) {
     </div>
   </div>
   <div id="taskActions" ?hidden="${!this.hasTaskActions_()}">
-    ${this.task.canAutoBrowse ? html`
+    ${this.browserTaskPrompt_ ? html`
       <cr-button id="autoBrowseButton" class="tonal-button"
-          title="Use Chrome Autobrowse to complete task"
-          aria-label="Use Chrome Autobrowse to complete ${this.task.title}">
+          title="Complete this task agentically"
+          aria-label="Complete ${this.task.title} agentically"
+          ?disabled="${this.disableRunTask || this.isInvokingTask_}"
+          @click="${this.onAgentActuationClick_}">
         <cr-icon icon="launchpad:cursor-spark" aria-hidden="true"></cr-icon>
       </cr-button>
     ` : nothing}
     <cr-button id="ctaButton" class="tonal-button" aria-describedby="title"
-        title="${this.task.ctaLabel}" ?hidden="${!this.task.ctaLabel}">
-      <span id="ctaLabel">${this.task.ctaLabel}</span>
+        title="${this.openTabAction_?.label ?? ''}"
+        ?disabled="${this.isOpeningTabs_}" ?hidden="${!this.openTabAction_}"
+        @click="${this.onCtaClick_}">
+      <span id="ctaLabel">${this.openTabAction_?.label ?? ''}</span>
     </cr-button>
   </div>
   <cr-icon-button id="moreActionsButton" class="icon-more-vert no-overlap"

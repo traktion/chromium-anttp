@@ -897,7 +897,8 @@ public abstract class BaseCustomTabActivity extends ChromeActivity {
                         getCustomTabBrowserControlsVisibilityDelegate(),
                         getCustomTabToolbarColorController(),
                         getAppHeaderCoordinator(),
-                        getCustomTabCompositorContentInitializer());
+                        getCustomTabCompositorContentInitializer(),
+                        this::openTabSwitcher);
 
         CustomTabIntentHandlingStrategy customTabIntentHandlingStrategy =
                 new DefaultCustomTabIntentHandlingStrategy(
@@ -1188,8 +1189,8 @@ public abstract class BaseCustomTabActivity extends ChromeActivity {
     @Override
     protected boolean shouldApplyBrowserThemeToWindow() {
         // BaseCustomTabActivity (including popups) uses CustomTabNightModeStateController and
-        // returns false from maybeApplyCustomizedColors(), so keep its WindowAndroid on Activity
-        // night mode rather than Chrome's ThemeService.
+        // returns false from shouldApplyNtpThemeCustomization(), so keep its WindowAndroid on
+        // Activity night mode rather than Chrome's ThemeService.
         return false;
     }
 
@@ -1200,7 +1201,7 @@ public abstract class BaseCustomTabActivity extends ChromeActivity {
     }
 
     @Override
-    protected boolean maybeApplyCustomizedColors() {
+    protected boolean shouldApplyNtpThemeCustomization() {
         return false;
     }
 
@@ -1214,7 +1215,7 @@ public abstract class BaseCustomTabActivity extends ChromeActivity {
      * to call multiple times (e.g. when retiring tabs on finish in {@code onStopWithNative()} and
      * later during {@link #destroyTabModels()}).
      */
-    private void releaseAppTabModelOrchestrator() {
+    public void releaseAppTabModelOrchestrator() {
         if (mAppTabModelOrchestrator != null) {
             mAppTabModelOrchestrator.releaseActivity(this);
             mAppTabModelOrchestrator = null;
@@ -1343,6 +1344,9 @@ public abstract class BaseCustomTabActivity extends ChromeActivity {
                 mBaseCustomTabRootUiCoordinator.getOpenInAppMenuItemProvider(),
                 mBaseCustomTabRootUiCoordinator::getWebAppHeaderLayoutCoordinator);
     }
+
+    /** Opens the app tab switcher when Tabbed Custom Tabs is enabled. */
+    protected void openTabSwitcher() {}
 
     @Override
     protected int getControlContainerLayoutId() {
@@ -1918,7 +1922,8 @@ public abstract class BaseCustomTabActivity extends ChromeActivity {
         return mTabFactory;
     }
 
-    private CustomTabActivityTabController getCustomTabActivityTabController() {
+    /** Returns the {@link CustomTabActivityTabController} for this activity. */
+    public CustomTabActivityTabController getCustomTabActivityTabController() {
         return assertNonNull(mTabController);
     }
 

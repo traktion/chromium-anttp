@@ -9,6 +9,7 @@
 
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
+#include "base/metrics/histogram_functions.h"
 #include "base/strings/escape.h"
 #include "base/strings/strcat.h"
 #include "base/strings/utf_string_conversions.h"
@@ -27,6 +28,7 @@
 #include "chrome/browser/ui/views/app_menu/app_menu_action_item.h"
 #include "chrome/browser/ui/views/app_menu/app_menu_block_view.h"
 #include "chrome/browser/ui/views/app_menu/app_menu_chip_view.h"
+#include "chrome/browser/ui/views/app_menu/app_menu_context_menu_delegate.h"
 #include "chrome/browser/ui/views/app_menu/app_menu_focus_controller.h"
 #include "chrome/browser/ui/views/app_menu/app_menu_footer_view.h"
 #include "chrome/browser/ui/views/app_menu/app_menu_item_view.h"
@@ -53,6 +55,7 @@
 #include "ui/views/accessibility/view_accessibility.h"
 #include "ui/views/border.h"
 #include "ui/views/controls/button/menu_button_controller.h"
+#include "ui/views/controls/menu/menu_controller.h"
 #include "ui/views/controls/menu/menu_item_view.h"
 #include "ui/views/controls/menu/menu_runner.h"
 #include "ui/views/controls/menu/menu_scroll_view_container.h"
@@ -70,6 +73,10 @@ namespace {
 
 // If non-zero, overrides the maximum width of a menu item's submenu.
 DEFINE_UI_CLASS_PROPERTY_KEY(int, kSubmenuMaxWidthKey, 0)
+
+// Exclusive upper bound for SelectedResultPosition (exact buckets 0..15,
+// covering the 15 search result slots plus a reserved settings fallback slot).
+constexpr int kMaxSelectedResultPositionExclusive = 16;
 
 bool ShouldRoundBottomCorners(size_t index,
                               const actions::ActionListVector& items) {
@@ -462,9 +469,28 @@ void ActionAppMenu::ExecuteCommand(int id, int mouse_event_flags) {
 
   if (is_search_result) {
     NotifySearchResultClicked();
-    if (search_controller_) {
-      search_controller_->OnSearchResultSelected();
+  }
+
+  // Pinned notification rows stay above the search bar while search results
+  // are shown; only rows carrying search result metadata are search hits.
+  if (showing_search_results_) {
+    if (const AppMenuSearchController::SearchResultMetadata* metadata =
+            base_action->GetProperty(
+                AppMenuSearchController::kSearchResultMetadataKey)) {
+      base::UmaHistogramEnumeration("WrenchMenu.Search.SelectedResultCategory",
+                                    metadata->category);
+      base::UmaHistogramExactLinear("WrenchMenu.Search.SelectedResultPosition",
+                                    metadata->position,
+                                    kMaxSelectedResultPositionExclusive);
+      base::UmaHistogramEnumeration(
+          "WrenchMenu.Search.SelectedResultMatchSource",
+          metadata->match_source);
+      if (search_controller_) {
+        search_controller_->OnSearchResultSelected(metadata->category);
+      }
     }
+  } else if (search_controller_) {
+    search_controller_->OnNormalMenuItemSelected();
   }
 
   // A row's action runs before OnMenuClosed() gives the browser window its
@@ -507,6 +533,10 @@ void ActionAppMenu::OnMenuClosed(views::MenuItemView* menu) {
   }
 
   search_query_changed_subscription_ = {};
+  if (search_controller_) {
+    search_controller_->OnMenuClosed(search_focused_on_close_);
+  }
+  search_focused_on_close_ = false;
   search_bar_ = nullptr;
   owner_widget_.reset();
   menu_width_lock_.RunAndReset();
@@ -552,6 +582,19 @@ void ActionAppMenu::WillShowMenu(views::MenuItemView* menu) {
   if (base_action && base_action->HasPopulateChildActionsCallback()) {
     PopulateMenu(menu, base_action);
   }
+}
+
+void ActionAppMenu::WillHideMenu(views::MenuItemView* menu) {
+  if (menu != root_ || !search_bar_) {
+    return;
+  }
+  // MenuController blurs the focused textfield before OnMenuClosed(), so
+  // record whether the search row was still selected when the root menu began
+  // hiding.
+  views::MenuController* const controller = root_->GetMenuController();
+  search_focused_on_close_ =
+      search_bar_->was_focused() && controller &&
+      controller->GetSelectedMenuItem() == search_bar_->parent();
 }
 
 bool ActionAppMenu::IsItemChecked(int id) const {
@@ -679,6 +722,22 @@ views::View::DropCallback ActionAppMenu::GetDropCallback(
   return base::DoNothing();
 }
 
+bool ActionAppMenu::ShowContextMenu(views::MenuItemView* source,
+                                    int id,
+                                    const gfx::Point& p,
+                                    ui::mojom::MenuSourceType source_type) {
+  auto it = command_to_action_map_.find(id);
+  if (it == command_to_action_map_.end()) {
+    return false;
+  }
+  actions::BaseAction* action = it->second;
+  if (AppMenuContextMenuDelegate* delegate = GetContextMenuDelegate(action)) {
+    return delegate->ShowContextMenu(action, owner_widget_.get(), p,
+                                     source_type);
+  }
+  return false;
+}
+
 bool ActionAppMenu::CanDrag(views::MenuItemView* menu) {
   actions::BaseAction* action = GetActionForMenuItem(menu);
   if (AppMenuDragAndDropDelegate* delegate = GetDragAndDropDelegate(action)) {
@@ -774,6 +833,27 @@ views::MenuItemView* ActionAppMenu::GetMenuItemForAction(
   return nullptr;
 }
 
+AppMenuContextMenuDelegate* ActionAppMenu::GetContextMenuDelegate(
+    actions::BaseAction* action) {
+  auto find_delegate =
+      [](actions::BaseAction* start) -> AppMenuContextMenuDelegate* {
+    for (actions::BaseAction* curr = start; curr; curr = curr->GetParent()) {
+      if (AppMenuContextMenuDelegate* delegate =
+              curr->GetProperty(AppMenuActionItem::kContextMenuDelegateKey)) {
+        return delegate;
+      }
+    }
+    return nullptr;
+  };
+  if (AppMenuContextMenuDelegate* delegate = find_delegate(action)) {
+    return delegate;
+  }
+  if (action && action->GetActionItem() != action) {
+    return find_delegate(action->GetActionItem());
+  }
+  return nullptr;
+}
+
 AppMenuDragAndDropDelegate* ActionAppMenu::GetDragAndDropDelegate(
     actions::BaseAction* action) const {
   for (actions::BaseAction* curr = action; curr; curr = curr->GetParent()) {
@@ -812,6 +892,9 @@ void ActionAppMenu::CancelAndEvaluate(actions::ActionId action_id,
     CHECK(action_iterator != command_to_action_map_.end());
     actions::BaseAction* base_action = action_iterator->second;
     metrics_.LogMenuAction(base_action);
+    if (search_controller_) {
+      search_controller_->OnNormalMenuItemSelected();
+    }
     action_to_execute_on_close_ = {.action_id = action_id,
                                    .context = BuildActionInvocationContext(
                                        base_action, mouse_event_flags)};

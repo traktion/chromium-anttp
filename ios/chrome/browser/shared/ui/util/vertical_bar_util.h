@@ -52,7 +52,8 @@ class ScopedDuoVerticalBarSupportedForTesting {
 // to reserve the column, so it doesn't lag behind trait changes.
 bool IsDuoFoldedLayout(UITraitCollection* traits);
 
-// Returns whether the system vertical bar column is active for `traits`.
+// Returns whether the system vertical bar column is active for `traits`: in the
+// iPhone Duo folded layout, once the system reserved the column.
 bool IsVerticalBarActive(UITraitCollection* traits);
 
 // Returns the frame of a vertical bar column in `bounds` given
@@ -87,6 +88,11 @@ class ScopedVerticalBarColumnFrameForTesting {
  private:
   const std::optional<CGRect> previous_frame_for_testing_;
 };
+
+// Returns the left and right insets that keep content in `bounds` out of a
+// vertical bar column at `column`, in the same coordinates. Returns
+// `UIEdgeInsetsZero` when `column` is `CGRectNull`.
+UIEdgeInsets VerticalBarColumnInsetsForFrame(CGRect bounds, CGRect column);
 
 // Asks UIKit to re-query `view_controller`'s vertical bar preference after a
 // change that affects it. No-op when the vertical bar API is unavailable.

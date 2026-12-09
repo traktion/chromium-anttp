@@ -7,17 +7,22 @@ import 'chrome://webui-toolbar.top-chrome/webui_toolbar.js';
 import {browserProxyFactory} from 'chrome://resources/cr_components/help_bubble/help_bubble.mojom-webui.js';
 import type {HelpBubbleHandlerInterface} from 'chrome://resources/cr_components/help_bubble/help_bubble.mojom-webui.js';
 import {loadTimeData} from 'chrome://resources/js/load_time_data.js';
-import type {TrackedElementIdentifier} from 'chrome://resources/mojo/ui/webui/resources/js/tracked_element/tracked_element.mojom-webui.js';
+import type {TrackedElement, TrackedElementVisibilityChangedEvent} from 'chrome://resources/js/tracked_element/tracked_element_manager.js';
+import {getDeepActiveElement} from 'chrome://resources/js/util.js';
+import {TrackedElementManagerCallbackRouter} from 'chrome://resources/mojo/ui/webui/resources/js/tracked_element/tracked_element.mojom-webui.js';
+import type {TrackedElementHandlerInterface, TrackedElementIdentifier} from 'chrome://resources/mojo/ui/webui/resources/js/tracked_element/tracked_element.mojom-webui.js';
 import {assertDeepEquals, assertEquals, assertFalse, assertTrue} from 'chrome://webui-test/chai_assert.js';
 import {TestBrowserProxy} from 'chrome://webui-test/test_browser_proxy.js';
 import {microtasksFinished} from 'chrome://webui-test/test_util.js';
-import {AppMenuIconType, AppMenuSeverity, AvatarToolbarButtonState, BrowserProxyImpl, COLOR_PROVIDER_CHANGED, ColorChangeUpdater, ContentSettingImageType, createDefaultLocationBarState, INVALID_FOCUS_REQUEST_HANDLE, PageActionAnimationStyle, PageActionId, TrackedElementManager} from 'chrome://webui-toolbar.top-chrome/webui_toolbar.js';
+import {AppMenuIconType, AppMenuSeverity, AvatarToolbarButtonState, BrowserProxyImpl, COLOR_PROVIDER_CHANGED, ColorChangeUpdater, ContentSettingImageType, createDefaultLocationBarState, FocusRequestTarget, LocationBarElement, PageActionAnimationStyle, PageActionId, TRACKED_ELEMENT_VISIBILITY_CHANGED_EVENT, TrackedElementManager, TrackedElementProxyImpl} from 'chrome://webui-toolbar.top-chrome/webui_toolbar.js';
 import type {FocusRequestListener, GlicActorTaskIconElement, GlicButtonElement, ToolbarAppElement, ToolbarStateListener} from 'chrome://webui-toolbar.top-chrome/webui_toolbar.js';
 
 import {TestToolbarBrowserProxy as BaseTestToolbarBrowserProxy} from './test_toolbar_browser_proxy.js';
 
 class TestToolbarBrowserProxy extends BaseTestToolbarBrowserProxy {
   private listener_: ToolbarStateListener|null = null;
+  private focusListeners_: Map<number, FocusRequestListener> = new Map();
+  private nextFocusListenerHandle_ = 1;
 
   override addToolbarStateListener(listener: ToolbarStateListener) {
     this.methodCalled('addToolbarStateListener', listener);
@@ -27,7 +32,9 @@ class TestToolbarBrowserProxy extends BaseTestToolbarBrowserProxy {
 
   override addFocusRequestListener(listener: FocusRequestListener) {
     this.methodCalled('addFocusRequestListener', listener);
-    return INVALID_FOCUS_REQUEST_HANDLE;
+    const handle = this.nextFocusListenerHandle_++;
+    this.focusListeners_.set(handle, listener);
+    return handle;
   }
 
   override removeToolbarStateListener(handle: number) {
@@ -37,11 +44,19 @@ class TestToolbarBrowserProxy extends BaseTestToolbarBrowserProxy {
 
   override removeFocusRequestListener(handle: number) {
     this.methodCalled('removeFocusRequestListener', handle);
+    assertTrue(this.focusListeners_.has(handle));
+    this.focusListeners_.delete(handle);
   }
 
   fireToolbarStateListener(iconUpdates: any[], state: any) {
     if (this.listener_) {
       this.listener_(iconUpdates, state);
+    }
+  }
+
+  fireFocusRequestListeners(target: FocusRequestTarget) {
+    for (const listener of this.focusListeners_.values()) {
+      listener(target);
     }
   }
 }
@@ -83,6 +98,8 @@ function createMockToolbarState() {
       location: 0,
       isPinned: false,
       isContextMenuVisible: false,
+      shouldBeShown: false,
+      menuOpenToken: 0,
     },
     backForwardControlState: {
       backButtonState:
@@ -95,10 +112,24 @@ function createMockToolbarState() {
       shouldBeShown: false,
       isContextMenuVisible: false,
     },
+    batterySaverControlState: {
+      shouldBeShown: false,
+      preventOverflow: false,
+    },
+    performanceInterventionControlState: {
+      shouldBeShown: false,
+    },
+    mediaControlState: {
+      enabled: true,
+      shouldBeShown: false,
+      isContextMenuVisible: false,
+      preventOverflow: false,
+    },
     locationBarState: createDefaultLocationBarState(),
     avatarControlState: {
       state: AvatarToolbarButtonState.kNormal,
       icon: {handleId: 0n},
+      hoveredIcon: {handleId: 0n},
       text: '',
       tooltip: '',
       accessibilityName: '',
@@ -123,19 +154,23 @@ function createMockToolbarState() {
       useCustomThemeFallback: false,
       nudgeLabel: null as string | null,
       isSplit: false,
+      isCollapsed: false,
     },
     glicActorTaskIconState: {
       shouldShow: false,
       nudgeLabel: null as string | null,
       tooltip: '',
       isPressed: false,
+      icon: {handleId: 0n},
     },
     overflowButtonControlState: {
       isContextMenuVisible: false,
     },
     layoutConstantsVersion: 0,
     pinnedToolbarActionsState: [],
+    extensionsState: [],
     controlsAppearInactive: false,
+    keyboardNavigable: false,
   };
 }
 
@@ -164,6 +199,7 @@ suite('ToolbarAppTest', () => {
     },
     notifyElementActivated: (_element: HTMLElement) => {},
   };
+  let realTrackedElementManager: TrackedElementManager|null = null;
 
   setup(() => {
     document.body.innerHTML = window.trustedTypes!.emptyHTML;
@@ -192,8 +228,24 @@ suite('ToolbarAppTest', () => {
       splitTabsIndicatorWidth: 10,
       splitTabsIndicatorHeight: 10,
       splitTabsIndicatorSpacing: 10,
+      enableAppMenuButton: false,
+      enableBatterySaverButton: false,
+      enableExtensionsContainer: false,
+      enableGlicButton: false,
+      enableMediaButton: false,
+      enablePerformanceInterventionButton: false,
+      omniboxResizingPrioritizationEnabled: true,
       webUIToolbarFullyEnabled: false,
     });
+  });
+
+  teardown(() => {
+    if (realTrackedElementManager) {
+      realTrackedElementManager.reset();
+      realTrackedElementManager = null;
+    }
+    document.body.style.margin = '';
+    document.body.style.overflow = '';
   });
 
   test('Sync Disabled (Initial Sync Feature is False)', async () => {
@@ -657,6 +709,7 @@ suite('ToolbarAppTest', () => {
         state: AvatarToolbarButtonState.kNormal,
         text: 'Profile',
         icon: {handleId: 0n},
+        hoveredIcon: {handleId: 0n},
         tooltip: '',
         accessibilityName: '',
         accessibilityDescription: '',
@@ -864,6 +917,30 @@ suite('ToolbarAppTest', () => {
     assertEquals(3, handler.getCallCount('showAvatarMenu'));
   });
 
+  test('LocationBarTrackedWithoutHighlightCallback', async () => {
+    app = document.createElement('toolbar-app');
+    document.body.appendChild(app);
+    await microtasksFinished();
+
+    const locationBar =
+        app.shadowRoot.querySelector<HTMLElement>('#location-bar');
+    assertTrue(!!locationBar);
+    assertEquals('kLocationBarElementId', activeTracked.get(locationBar));
+    assertTrue(app.canShowHelpBubble('kLocationBarElementId'));
+
+    assertFalse(highlightCallbacks.has('kLocationBarElementId'));
+    assertTrue(highlightCallbacks.has('kReloadButtonElementId'));
+
+    const reloadButton = app.shadowRoot.querySelector<HTMLElement>('#reload');
+    assertTrue(!!reloadButton);
+    const setReloadHighlighted =
+        highlightCallbacks.get('kReloadButtonElementId')!;
+    setReloadHighlighted(true);
+    assertTrue(reloadButton.classList.contains('anchor-highlight'));
+    setReloadHighlighted(false);
+    assertFalse(reloadButton.classList.contains('anchor-highlight'));
+  });
+
   test('AvatarButtonDoesNotAnimateOnNewWindow', async () => {
     browserProxy.setInitialState({
       initialWebUISurfaceSyncEnabled: false,
@@ -892,6 +969,7 @@ suite('ToolbarAppTest', () => {
       state: AvatarToolbarButtonState.kIncognitoProfile,
       text: 'Incognito',
       icon: {handleId: 0n},
+      hoveredIcon: {handleId: 0n},
       tooltip: '',
       accessibilityName: '',
       accessibilityDescription: '',
@@ -951,6 +1029,7 @@ suite('ToolbarAppTest', () => {
       state: AvatarToolbarButtonState.kSyncError,
       text: 'Error',
       icon: {handleId: 0n},
+      hoveredIcon: {handleId: 0n},
       tooltip: '',
       accessibilityName: '',
       accessibilityDescription: '',
@@ -1218,6 +1297,7 @@ suite('ToolbarAppTest', () => {
     const splitState = createMockToolbarState();
     splitState.glicButtonState.shouldShow = true;
     splitState.glicButtonState.isSplit = true;
+    splitState.glicButtonState.isCollapsed = true;
     splitState.glicActorTaskIconState.shouldShow = true;
     splitState.glicActorTaskIconState.nudgeLabel = 'Check task';
     browserProxy.fireToolbarStateListener([], splitState);
@@ -1260,20 +1340,18 @@ suite('ToolbarAppTest', () => {
     // An active actor task shows the icon next to the split Glic button.
     state.glicButtonState.shouldShow = true;
     state.glicButtonState.isSplit = true;
+    state.glicButtonState.isCollapsed = true;
     state.glicActorTaskIconState.shouldShow = true;
     browserProxy.fireToolbarStateListener([], state);
     await microtasksFinished();
 
-    const reloadIconButton =
-        app.shadowRoot.querySelector('reload-button')!.$.button;
+    const reloadChip = app.shadowRoot.querySelector('reload-button')!.$.button;
     const appMenuChip = app.shadowRoot.querySelector('app-menu-button')!
                             .shadowRoot.querySelector('toolbar-chip-button')!;
     const actorIcon = app.shadowRoot.querySelector('glic-actor-task-icon')!
                           .shadowRoot.querySelector<HTMLElement>('#icon')!;
     function getFillColor(): string {
-      return getComputedStyle(reloadIconButton)
-          .getPropertyValue('--cr-icon-button-fill-color')
-          .trim();
+      return getComputedStyle(reloadChip).color;
     }
     assertFalse(app.hasAttribute('controls-appear-inactive'));
     assertEquals('rgb(1, 2, 3)', getFillColor());
@@ -1359,6 +1437,54 @@ suite('ToolbarAppTest', () => {
     }
   });
 
+  test('out-of-date focusFirst is cancelled', async () => {
+    // We have to be careful to only pay attention to DOM focus --- and not
+    // via events --- here, since this isn't an interactive_ui_test.
+
+    app = document.createElement('toolbar-app');
+    document.body.appendChild(app);
+    const state = createMockToolbarState();
+    state.keyboardNavigable = true;
+    state.backForwardControlState.forwardButtonState.enabled = true;
+    browserProxy.fireToolbarStateListener([], state);
+    await microtasksFinished();
+
+    // Focus forward button to start with.
+    browserProxy.fireFocusRequestListeners(FocusRequestTarget.kFirstFocusable);
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    let active = getDeepActiveElement();
+    assertEquals('button', active?.localName);
+    assertEquals('Forward', active?.getAttribute('aria-label'));
+
+    // Send another focus first request, and then immediately after request
+    // the location bar, which should win, despite the asynchrony in focus
+    // first.
+    browserProxy.fireFocusRequestListeners(FocusRequestTarget.kFirstFocusable);
+    browserProxy.fireFocusRequestListeners(FocusRequestTarget.kLocationBar);
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    active = getDeepActiveElement();
+    assertEquals('input', active?.localName);
+  });
+
+  test('pending focusFirst is cancelled on disconnect', async () => {
+    // We have to be careful to only pay attention to DOM focus --- and not
+    // via DOM events --- here, since this isn't an interactive_ui_test.
+
+    app = document.createElement('toolbar-app');
+    document.body.appendChild(app);
+    const state = createMockToolbarState();
+    state.keyboardNavigable = true;
+    state.backForwardControlState.forwardButtonState.enabled = true;
+    browserProxy.fireToolbarStateListener([], state);
+    await microtasksFinished();
+
+    // Send a focus first request, and then immediately after disconnect.
+    browserProxy.fireFocusRequestListeners(FocusRequestTarget.kFirstFocusable);
+    app.remove();
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    assertEquals(0, browserProxy.toolbarUIHandler.getCallCount('focusOut'));
+  });
+
   test('ControlsAppearInactiveLabels', async () => {
     loadTimeData.overrideValues({
       enableAvatarButton: true,
@@ -1377,6 +1503,7 @@ suite('ToolbarAppTest', () => {
     state.appMenuControlState.labelText = 'Update';
     state.glicButtonState.shouldShow = true;
     state.glicButtonState.isSplit = true;
+    state.glicButtonState.isCollapsed = true;
     state.glicActorTaskIconState.shouldShow = true;
     state.glicActorTaskIconState.nudgeLabel = 'Needs review';
     state.locationBarState.selectedKeyword = {
@@ -1390,6 +1517,7 @@ suite('ToolbarAppTest', () => {
       tooltip: '',
       accessibilityString: '',
       shouldRunAnimation: false,
+      shouldKeepLabelExpanded: false,
       explanatoryString: 'Pop-up blocked',
       identifier: {nativeIdentifier: '', secondaryIdentifier: ''},
     }];
@@ -1944,5 +2072,292 @@ suite('ToolbarAppTest', () => {
     ColorChangeUpdater.forDocument().eventTarget.dispatchEvent(
         new CustomEvent(COLOR_PROVIDER_CHANGED));
     assertEquals(0, document.adoptedStyleSheets.length);
+  });
+
+  // Flushes Lit microtasks and two animation frames so responsive toolbar
+  // layout settles before subsequent state updates run.
+  async function flushTrackedLayoutFrames(): Promise<void> {
+    await microtasksFinished();
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    // Exit the rAF callback so subsequent state updates run between frames,
+    // matching Mojo IPC delivery.
+    await microtasksFinished();
+  }
+
+  // Installs a real TrackedElementManager backed by a no-op proxy, mounts
+  // `toolbar-app` at `max-content` width, initializes it with `initialState`,
+  // and returns a helper for observing the first tracked visibility update and
+  // counting `layoutResponsiveControls()` calls.
+  async function mountRealTrackedToolbarApp(
+      overrides: {[key: string]: unknown}, initialState: any): Promise<{
+    observeTrackedShow: (nativeId: string, trigger: () => void) => Promise<{
+      update: TrackedElement,
+      widthMatchesWindow: boolean,
+      layoutCount: number,
+    }>,
+  }> {
+    loadTimeData.overrideValues({
+      enableAppMenuButton: true,
+      webUIToolbarFullyEnabled: true,
+      ...overrides,
+    });
+
+    const noopHandler: TrackedElementHandlerInterface = {
+      setManager: () => {},
+      trackedElementVisibilityChanged: () => {},
+      trackedElementActivated: () => {},
+      trackedElementCustomEvent: () => {},
+      trackedElementCanHighlightChanged: () => {},
+      focusAnchoredDialog: () => Promise.resolve({success: true}),
+    };
+    TrackedElementProxyImpl.setInstance({
+      getHandler: () => noopHandler,
+      callbackRouter: new TrackedElementManagerCallbackRouter(),
+    });
+    realTrackedElementManager = TrackedElementManager.getInstance();
+
+    document.body.style.margin = '0';
+    document.body.style.overflow = 'hidden';
+    app = document.createElement('toolbar-app');
+    app.style.width = 'max-content';
+    document.body.appendChild(app);
+
+    browserProxy.fireToolbarStateListener(/*iconUpdates=*/[], initialState);
+    await new Promise(resolve => requestIdleCallback(resolve));
+    await flushTrackedLayoutFrames();
+    assertTrue(app.toolbarWidthMatchesWindowWidth());
+
+    return {
+      observeTrackedShow: async (nativeId: string, trigger: () => void) => {
+        let layoutCount = 0;
+        const origLayout = (app as any).layoutResponsiveControls.bind(app);
+        (app as any).layoutResponsiveControls = () => {
+          layoutCount++;
+          origLayout();
+        };
+
+        let firstVisible: {update: TrackedElement, widthMatchesWindow: boolean}|
+            null = null;
+        const target =
+            realTrackedElementManager!.getVisibilityEventTarget(nativeId);
+        const listener = (e: Event) => {
+          const detail = (e as TrackedElementVisibilityChangedEvent).detail;
+          if (detail.visible && !firstVisible) {
+            firstVisible = {
+              update: detail,
+              widthMatchesWindow: app.toolbarWidthMatchesWindowWidth(),
+            };
+          }
+        };
+        target.addEventListener(
+            TRACKED_ELEMENT_VISIBILITY_CHANGED_EVENT, listener);
+        try {
+          trigger();
+          await new Promise(resolve => requestAnimationFrame(resolve));
+          await new Promise(resolve => requestAnimationFrame(resolve));
+        } finally {
+          target.removeEventListener(
+              TRACKED_ELEMENT_VISIBILITY_CHANGED_EVENT, listener);
+          (app as any).layoutResponsiveControls = origLayout;
+        }
+        assertTrue(!!firstVisible);
+        const result = firstVisible as
+            {update: TrackedElement, widthMatchesWindow: boolean};
+        return {...result, layoutCount};
+      },
+    };
+  }
+
+  test('PerformanceInterventionButtonLayoutBeforeTrackedBounds', async () => {
+    const {observeTrackedShow} = await mountRealTrackedToolbarApp(
+        {
+          enablePerformanceInterventionButton: true,
+          performanceInterventionButtonAccName: 'Performance issue alert',
+          performanceInterventionButtonTooltip: 'Performance issue alert',
+        },
+        {
+          ...createMockToolbarState(),
+          performanceInterventionControlState: {shouldBeShown: false},
+        });
+
+    const perfButton =
+        app.shadowRoot.querySelector<HTMLElement>('#performance-intervention')!;
+    assertTrue(!!perfButton);
+    assertTrue(perfButton.hidden);
+
+    const {update, widthMatchesWindow, layoutCount} = await observeTrackedShow(
+        'kToolbarPerformanceInterventionButtonElementId', () => {
+          browserProxy.fireToolbarStateListener(/*iconUpdates=*/[], {
+            ...createMockToolbarState(),
+            performanceInterventionControlState: {shouldBeShown: true},
+          });
+        });
+
+    assertFalse(perfButton.hidden);
+    assertTrue(widthMatchesWindow);
+    assertEquals(1, layoutCount);
+    assertEquals(perfButton.getBoundingClientRect().x, update.bounds.x);
+    assertTrue(update.bounds.width > 0);
+  });
+
+  test('OverflowedButtonPreventOverflowLayoutBeforeTrackedBounds', async () => {
+    const baseState = createMockToolbarState();
+    baseState.backForwardControlState.forwardButtonState.shouldBeShown = false;
+    baseState.homeControlState.shouldBeShown = false;
+    const {observeTrackedShow} = await mountRealTrackedToolbarApp(
+        {
+          enableAvatarButton: true,
+          enableBatterySaverButton: true,
+          omniboxResizingPrioritizationEnabled: true,
+          batterySaverButtonAccName: 'Energy Saver',
+          batterySaverButtonTooltip: 'Energy Saver',
+        },
+        {
+          ...baseState,
+          batterySaverControlState:
+              {shouldBeShown: false, preventOverflow: false},
+        });
+
+    const locationBar =
+        app.shadowRoot.querySelector<HTMLElement>('#location-bar')!;
+    const avatarButton = app.shadowRoot.querySelector<HTMLElement>('#avatar')!;
+    const batterySaver =
+        app.shadowRoot.querySelector<HTMLElement>('#battery-saver')!;
+    assertTrue(!!locationBar && !!avatarButton && !!batterySaver);
+
+    // Leave only 15px beyond `LOCATION_BAR_PREFERRED_WIDTH` and the fixed
+    // controls: `#location-bar` claims that space first under omnibox
+    // prioritization so `#avatar` and `#battery-saver` (each wider than 15px)
+    // overflow, while `#location-bar` stays above `LOCATION_BAR_MIN_WIDTH`
+    // after absorbing `#overflow` and, once un-overflowed, `#battery-saver`.
+    const fixedControlsWidth = app.getBoundingClientRect().width -
+        locationBar.getBoundingClientRect().width -
+        avatarButton.getBoundingClientRect().width;
+    const targetWidth = fixedControlsWidth +
+        LocationBarElement.LOCATION_BAR_PREFERRED_WIDTH + 15;
+    app.getAvailableWidth = () =>
+        targetWidth - app.getBoundingClientRect().width;
+
+    const overflowedState = {
+      ...baseState,
+      batterySaverControlState: {shouldBeShown: true, preventOverflow: false},
+    };
+    browserProxy.fireToolbarStateListener(/*iconUpdates=*/[], overflowedState);
+    await flushTrackedLayoutFrames();
+
+    assertTrue(batterySaver.classList.contains('overflow-display-none'));
+    assertTrue(app.toolbarWidthMatchesWindowWidth());
+
+    const {update, widthMatchesWindow, layoutCount} =
+        await observeTrackedShow('kToolbarBatterySaverButtonElementId', () => {
+          browserProxy.fireToolbarStateListener(/*iconUpdates=*/[], {
+            ...overflowedState,
+            batterySaverControlState:
+                {shouldBeShown: true, preventOverflow: true},
+          });
+        });
+
+    assertFalse(batterySaver.classList.contains('overflow-display-none'));
+    assertTrue(widthMatchesWindow);
+    assertEquals(1, layoutCount);
+    assertEquals(batterySaver.getBoundingClientRect().x, update.bounds.x);
+    assertTrue(update.bounds.width > 0);
+  });
+
+  test('OverflowableButtonUnhideSingleLayoutBeforeTrackedBounds', async () => {
+    const baseState = createMockToolbarState();
+    const {observeTrackedShow} =
+        await mountRealTrackedToolbarApp(/*overrides=*/ {}, {
+          ...baseState,
+          backForwardControlState: {
+            ...baseState.backForwardControlState,
+            forwardButtonState: {
+              ...baseState.backForwardControlState.forwardButtonState,
+              shouldBeShown: false,
+            },
+          },
+        });
+
+    const forwardButton =
+        app.shadowRoot.querySelector<HTMLElement>('#forward')!;
+    assertTrue(!!forwardButton);
+    assertTrue(forwardButton.hidden);
+
+    const {update, widthMatchesWindow, layoutCount} =
+        await observeTrackedShow('kToolbarForwardButtonElementId', () => {
+          browserProxy.fireToolbarStateListener(/*iconUpdates=*/[], {
+            ...baseState,
+            backForwardControlState: {
+              ...baseState.backForwardControlState,
+              forwardButtonState: {
+                ...baseState.backForwardControlState.forwardButtonState,
+                shouldBeShown: true,
+              },
+            },
+          });
+        });
+
+    assertFalse(forwardButton.hidden);
+    assertTrue(widthMatchesWindow);
+    assertEquals(1, layoutCount);
+    assertEquals(forwardButton.getBoundingClientRect().x, update.bounds.x);
+    assertTrue(update.bounds.width > 0);
+  });
+
+  test('GlicButtonUnhideWithLabelAndSiblingBeforeTrackedBounds', async () => {
+    const baseState = createMockToolbarState();
+    const {observeTrackedShow} = await mountRealTrackedToolbarApp(
+        {
+          enableGlicButton: true,
+          glicButtonLabel: '',
+          glicButtonTooltip: 'Gemini',
+          glicButtonTooltipClose: 'Close Gemini',
+          glicButtonAccName: 'Gemini',
+        },
+        {
+          ...baseState,
+          homeControlState: {
+            ...baseState.homeControlState,
+            shouldBeShown: false,
+          },
+          glicButtonState: {
+            ...baseState.glicButtonState,
+            shouldShow: false,
+            nudgeLabel: null,
+          },
+        });
+
+    const glicButton =
+        app.shadowRoot.querySelector<HTMLElement>('#glic-button')!;
+    assertTrue(!!glicButton);
+    assertTrue(glicButton.hidden);
+
+    // Unhide an earlier sibling (#home) alongside #glic-button with a new
+    // label in the same state update to verify layout runs after child
+    // label rendering regardless of template mutation order.
+    const {update, widthMatchesWindow, layoutCount} =
+        await observeTrackedShow('kGlicButtonElementId', () => {
+          browserProxy.fireToolbarStateListener(/*iconUpdates=*/[], {
+            ...baseState,
+            homeControlState: {
+              ...baseState.homeControlState,
+              shouldBeShown: true,
+            },
+            glicButtonState: {
+              ...baseState.glicButtonState,
+              shouldShow: true,
+              nudgeLabel: 'Ask Gemini',
+            },
+          });
+        });
+
+    assertFalse(glicButton.hidden);
+    assertTrue(glicButton.hasAttribute('has-label'));
+    assertTrue(widthMatchesWindow);
+    assertEquals(1, layoutCount);
+    assertEquals(glicButton.getBoundingClientRect().x, update.bounds.x);
+    assertEquals(glicButton.getBoundingClientRect().width, update.bounds.width);
+    assertTrue(update.bounds.width > 0);
   });
 });

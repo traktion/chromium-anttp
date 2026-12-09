@@ -123,6 +123,9 @@ bool IsUseUnifiedLockedStateControllerEnabled() {
 }
 #endif  // BUILDFLAG(IS_CHROMEOS)
 
+// Enables agents in Chrome.
+BASE_FEATURE(kAgents, base::FEATURE_DISABLED_BY_DEFAULT);
+
 // Enables stricter cryptography settings for CNSA2 compliance. This is not
 // needed for security, but may be required by some organizations.
 BASE_FEATURE(kCryptographyComplianceCnsa, base::FEATURE_DISABLED_BY_DEFAULT);
@@ -266,8 +269,6 @@ BASE_FEATURE(kGlicIgnoreDogfoodClient, base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kGlicExperimentalTriggeringOptInTabFocus,
              base::FEATURE_ENABLED_BY_DEFAULT);
-BASE_FEATURE(kGlicExperimentalTriggeringScreenshot,
-             base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kGlicExperimentalTriggeringSuppressDoneNotification,
              base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kGlicExperimentalTriggeringOptInBypass,
@@ -341,10 +342,6 @@ BASE_FEATURE(kGlicHandoffButtonResetFocusAndHoverStatus,
 
 // If enabled, hide handoff button when omnibox popup is opened.
 BASE_FEATURE(kGlicHandoffButtonHideWhenOmniboxPopupOpened,
-             base::FEATURE_ENABLED_BY_DEFAULT);
-
-// If enabled, hide handoff button when tab modal UI is shown.
-BASE_FEATURE(kGlicHandoffButtonHideWhenModalUIShown,
              base::FEATURE_ENABLED_BY_DEFAULT);
 
 // If enabled, the magic cursor is shown during actuation for mouse movements
@@ -454,7 +451,7 @@ const base::FeatureParam<bool> kGlicActorIncrementalTypingClearAutoSelection{
     "glic-actor-incremental-typing-clear-auto-selection", false};
 
 constexpr base::FeatureParam<std::string> kGlicActorEligibleTiers{
-    &kGlicActor, "glic-actor-eligible-tiers", "1,2"};
+    &kGlicActor, "glic-actor-eligible-tiers", "1,2,3"};
 
 constexpr base::FeatureParam<GlicActorEnterprisePrefDefault>::Option
     kGlicActorEnterprisePrefDefaultOptions[] = {
@@ -745,6 +742,12 @@ BASE_FEATURE_PARAM(
     &kGlicLearnMoreURLConfig,
     "geic-default-tab-access-toggle-learn-more-url",
     "https://docs.cloud.google.com/gemini/enterprise/docs/get-started");
+BASE_FEATURE_PARAM(
+    std::string,
+    kGeicWebActuationToggleLearnMoreURL,
+    &kGlicLearnMoreURLConfig,
+    "geic-web-actuation-toggle-learn-more-url",
+    "https://docs.cloud.google.com/gemini/enterprise/docs/get-started");
 BASE_FEATURE_PARAM(std::string,
                    kGlicSettingsPageLearnMoreURL,
                    &kGlicLearnMoreURLConfig,
@@ -845,8 +848,6 @@ BASE_FEATURE(kGlicDragAndDropFileUpload, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kGlicKeyboardShortcutNewBadge, base::FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE(kGlicAppMenuNewBadge, base::FEATURE_ENABLED_BY_DEFAULT);
-
-BASE_FEATURE(kGlicDebugWebview, base::FEATURE_DISABLED_BY_DEFAULT);
 
 BASE_FEATURE(kGlicScrollTo, base::FEATURE_ENABLED_BY_DEFAULT);
 
@@ -998,19 +999,6 @@ BASE_FEATURE(kGlicDaisyChainNewTabs, base::FEATURE_DISABLED_BY_DEFAULT);
 #else
 BASE_FEATURE(kGlicDaisyChainNewTabs, base::FEATURE_ENABLED_BY_DEFAULT);
 #endif
-
-BASE_FEATURE(kGlicGeminiContinueURLRedirect, base::FEATURE_ENABLED_BY_DEFAULT);
-BASE_FEATURE(kGlicWebContinuity, base::FEATURE_DISABLED_BY_DEFAULT);
-const base::FeatureParam<std::string> kGlicWebContinuityUrl{
-    &kGlicWebContinuity, "glic-web-continuity-url", ""};
-const base::FeatureParam<std::string> kGlicWebContinuityOriginatingHost{
-    &kGlicWebContinuity, "glic-web-continuity-originating-host", ""};
-const base::FeatureParam<int> kGlicWebContinuityMaxCIDLength{
-    &kGlicWebContinuity, "glic-web-continuity-max-cid-length", 18};
-const base::FeatureParam<int> kGlicWebContinuityMaxTargetUrlLength{
-    &kGlicWebContinuity, "glic-web-continuity-max-target-url-length", 1024};
-const base::FeatureParam<int> kGlicWebContinuityMaxTurnIdLength{
-    &kGlicWebContinuity, "glic-web-continuity-max-turn-id-length", 32};
 
 BASE_FEATURE(kGlicUseToolbarHeightSidePanel, base::FEATURE_DISABLED_BY_DEFAULT);
 
@@ -1287,7 +1275,7 @@ BASE_FEATURE(kIncomingCallNotifications,
 // Experimental image replacement feature. b/482792874
 BASE_FEATURE(kIndigo, base::FEATURE_DISABLED_BY_DEFAULT);
 BASE_FEATURE(kIndigoContextMenu, base::FEATURE_ENABLED_BY_DEFAULT);
-BASE_FEATURE(kIndigoContextualCueingV2, base::FEATURE_DISABLED_BY_DEFAULT);
+BASE_FEATURE(kIndigoContextualCueingV2, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kIndigoWatermark, base::FEATURE_ENABLED_BY_DEFAULT);
 
 const base::FeatureParam<bool> kIndigoRequireGlicEnabling{
@@ -1309,6 +1297,9 @@ const base::FeatureParam<std::string> kIndigoOnboardingUrl{
     &kIndigo, "indigo_onboarding_url", ""};
 const base::FeatureParam<std::string> kIndigoSavedUrl{
     &kIndigo, "indigo_saved_url", "about:blank"};
+const base::FeatureParam<std::string> kIndigoWebAndAppActivityUrl{
+    &kIndigo, "indigo_web_and_app_activity_url",
+    "https://myactivity.google.com/personalization/settings/waa"};
 const base::FeatureParam<std::string> kIndigoScopes{
     &kIndigo, "indigo_scopes",
     "https://www.googleapis.com/auth/userinfo.email"};
@@ -1726,10 +1717,21 @@ const base::FeatureParam<base::TimeDelta> kSCTLogMaxIngestionRandomDelay{
 
 #if BUILDFLAG(ENABLE_SEPARATE_RENDERER_BINARY) && \
     (BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX))
-// When enabled, renderer processes load chrome_renderer.dll (on Windows) or
-// launch the separate chrome_renderer executable (on Linux, which currently
-// requires --no-zygote; see crbug.com/552312254) instead of the main browser
+// Controls whether renderer processes load `chrome_renderer.dll` on Windows or
+// launch the separate `chrome_renderer` executable on Linux (which currently
+// requires `--no-zygote`; see crbug.com/552312254) instead of the main browser
 // binary.
+//
+// On Windows, default enrollment is controlled by `PrereadExperimentGroup`
+// (assigned in `chrome.exe` before `FeatureList` initialization) rather than
+// this feature: clients in the baseline arms (`kParallel`, `kSynchronous`,
+// `kUnknown`) do not use `chrome_renderer.dll` unless this feature is
+// force-enabled on the command line, while clients in the separate-renderer
+// arms (`kSeparateParallel`, `kSeparateSyncBrowser`) use `chrome_renderer.dll`
+// unless this feature is disabled via the variations framework (kill-switch) or
+// the command line. Do not query this feature directly; use
+// `ShouldUseSeparateRendererBinary()` in `chrome_content_browser_client.cc`
+// instead.
 BASE_FEATURE(kSeparateRendererBinary, base::FEATURE_ENABLED_BY_DEFAULT);
 #endif
 
@@ -1801,10 +1803,6 @@ BASE_FEATURE(kProcessPerSiteForDSE,
 // kPortalProxyResolverWhenSandboxed).
 BASE_FEATURE(kSystemProxyResolver, base::FEATURE_DISABLED_BY_DEFAULT);
 #endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
-
-// Disable downloads of unsafe file types over insecure transports if initiated
-// from a secure page. As of M89, mixed downloads are blocked on all platforms.
-BASE_FEATURE(kTreatUnsafeDownloadsAsActive, base::FEATURE_ENABLED_BY_DEFAULT);
 
 // TrustSafetySentimentSurvey
 #if !BUILDFLAG(IS_ANDROID)
@@ -1996,7 +1994,6 @@ BASE_FEATURE(kWebAppPeriodicPreinstallUpdate, base::FEATURE_ENABLED_BY_DEFAULT);
 
 BASE_FEATURE(kWebAppMigratePreinstalledChat, base::FEATURE_ENABLED_BY_DEFAULT);
 
-BASE_FEATURE(kWebAppInstallDialog, base::FEATURE_ENABLED_BY_DEFAULT);
 BASE_FEATURE(kWebAppInstallDialogWinPin, base::FEATURE_DISABLED_BY_DEFAULT);
 #endif  // !BUILDFLAG(IS_ANDROID)
 

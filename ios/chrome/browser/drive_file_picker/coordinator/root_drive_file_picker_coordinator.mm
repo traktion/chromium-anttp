@@ -143,6 +143,7 @@ void ConfirmChangeProfileWithCompletion(
   ProfileIOS* profile = self.profile->GetOriginalProfile();
   AuthenticationService* authenticationService =
       AuthenticationServiceFactory::GetForProfile(profile);
+  CHECK(authenticationService->SigninEnabled());
   _imageFetcher = std::make_unique<DriveFilePickerImageFetcher>(
       profile->GetSharedURLLoaderFactory());
   _mediator = [[DriveFilePickerMediator alloc]
@@ -409,9 +410,11 @@ void ConfirmChangeProfileWithCompletion(
 }
 
 - (void)stopChildBrowseCoordinator {
-  [_childBrowseCoordinator stop];
-  _childBrowseCoordinator.delegate = nil;
+  BrowseDriveFilePickerCoordinator* childBrowseCoordinator =
+      _childBrowseCoordinator;
   _childBrowseCoordinator = nil;
+  childBrowseCoordinator.delegate = nil;
+  [childBrowseCoordinator stop];
 }
 
 - (void)stopAddAccountCoordinator {

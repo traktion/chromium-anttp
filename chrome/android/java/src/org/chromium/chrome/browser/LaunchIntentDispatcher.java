@@ -57,6 +57,7 @@ import org.chromium.chrome.browser.flags.ChromeSwitches;
 import org.chromium.chrome.browser.glic.GlicEnabling;
 import org.chromium.chrome.browser.glic.GlicIntentConstants;
 import org.chromium.chrome.browser.handoff.HandoffController;
+import org.chromium.chrome.browser.handoff.HandoffUtils;
 import org.chromium.chrome.browser.init.ChromeBrowserInitializer;
 import org.chromium.chrome.browser.multiwindow.MultiInstanceManager.PersistedInstanceType;
 import org.chromium.chrome.browser.multiwindow.MultiWindowUtils;
@@ -253,7 +254,12 @@ public class LaunchIntentDispatcher {
         }
 
         Intent bringToFrontIntent =
-                ActorForegroundServiceController.get().createTrustedBringTabToFrontIntent(task);
+                ActorForegroundServiceController.get()
+                        .createTrustedBringTabToFrontIntent(
+                                task.getId(),
+                                task.getTargetTabId(),
+                                task.getGlicConversationId(),
+                                task.getState());
         if (bringToFrontIntent == null) {
             currentActivity.setResult(Activity.RESULT_CANCELED);
             recordExternalTriggerDispatchResult(
@@ -459,13 +465,10 @@ public class LaunchIntentDispatcher {
             return false;
         }
 
-        // Strip internal verified extras from incoming client intent so that they cannot be
-        // spoofed.
-        IntentUtils.safeRemoveExtra(mIntent, CustomTabIntentDataProvider.EXTRA_VERIFIED_SHARE_DATA);
-        IntentUtils.safeRemoveExtra(
-                mIntent, CustomTabIntentDataProvider.EXTRA_VERIFIED_FILE_HANDLING_DATA);
-        IntentUtils.safeRemoveExtra(
-                mIntent, CustomTabIntentDataProvider.EXTRA_VERIFIED_FILE_CAN_WRITE);
+        // Strip internal verified-data tokens from incoming client intent. Even if stripping is
+        // bypassed (e.g., via pre-Android 13 Parcel mismatch), consumers only honor tokens present
+        // in WebAppLaunchHandler's in-process store.
+        WebAppLaunchHandler.stripVerifiedDataTokens(mIntent);
 
         if (!clearTopIntentsForCustomTabsEnabled(mIntent)) {
             // The old way of delivering intents relies on calling the activity directly via a
@@ -508,15 +511,14 @@ public class LaunchIntentDispatcher {
             }
         }
 
+        Intent intent = new Intent(mIntent);
         // Should not be set by external apps, remove if present.
-        mIntent.removeExtra(IntentHandler.EXTRA_CCT_EARLY_NAV);
-        boolean startedNavigationEarly = maybeStartNavigation();
+        intent.removeExtra(IntentHandler.EXTRA_CCT_EARLY_NAV);
+        maybePutCallingAppPackage(intent);
+        boolean startedNavigationEarly = maybeStartNavigation(intent);
         RecordHistogram.recordBooleanHistogram(
                 "CustomTabs.Startup.StartedNavigationEarly", startedNavigationEarly);
         if (!startedNavigationEarly) maybePrefetchDnsInBackground();
-
-        Intent intent = new Intent(mIntent);
-        maybePutCallingAppPackage(intent);
 
         if (ChromeFeatureList.isEnabled(ChromeFeatureList.AVOID_TASK_TRAMPOLINES)) {
             // Avoid unnecessarily creating a second new task as we inherit these flags from the
@@ -586,7 +588,7 @@ public class LaunchIntentDispatcher {
         Intent activityIntent = mActivity.getIntent();
         ComponentName activityComponent =
                 activityIntent != null ? activityIntent.getComponent() : null;
-        if (Build.VERSION.SDK_INT >= HandoffController.HANDOFF_SDK_VERSION
+        if (Build.VERSION.SDK_INT >= HandoffUtils.HANDOFF_SDK_VERSION
                 && mActivity instanceof ChromeLauncherActivity
                 && activityComponent != null
                 && HandoffController.HANDOFF_INTENT_DISPATCHER_CLASS_NAME.equals(
@@ -603,19 +605,19 @@ public class LaunchIntentDispatcher {
         }
     }
 
-    private boolean maybeStartNavigation() {
+    private boolean maybeStartNavigation(Intent intent) {
         if (!ProfileManager.isInitialized()) return false;
-        if (IntentHandler.willLaunchIncognitoCustomTab(mIntent)) return false;
-        if (clearTopIntentsForCustomTabsEnabled(mIntent)
+        if (IntentHandler.willLaunchIncognitoCustomTab(intent)) return false;
+        if (clearTopIntentsForCustomTabsEnabled(intent)
                 && SessionDataHolder.getInstance()
-                                .getActiveHandlerClassInCurrentTask(mIntent, mActivity)
+                                .getActiveHandlerClassInCurrentTask(intent, mActivity)
                         != null) {
             return false;
         }
         // Not opening into an existing Activity, can start navigation early if a spare tab
         // exists.
         Profile profile = ProfileManager.getLastUsedRegularProfile();
-        return CustomTabsConnection.getInstance().startEarlyNavigationInHiddenTab(profile, mIntent);
+        return CustomTabsConnection.getInstance().startEarlyNavigationInHiddenTab(profile, intent);
     }
 
     /**

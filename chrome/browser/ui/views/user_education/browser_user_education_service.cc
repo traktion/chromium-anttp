@@ -48,7 +48,6 @@
 #include "chrome/browser/ui/performance_controls/performance_controls_metrics.h"
 #include "chrome/browser/ui/send_tab_to_self/send_tab_to_self_iph_controller.h"
 #include "chrome/browser/ui/singleton_tabs.h"
-#include "chrome/browser/ui/tabs/features.h"
 #include "chrome/browser/ui/tabs/saved_tab_groups/most_recent_shared_tab_update_store.h"
 #include "chrome/browser/ui/tabs/saved_tab_groups/saved_tab_group_utils.h"
 #include "chrome/browser/ui/tabs/split_tab_menu_model.h"
@@ -84,7 +83,7 @@
 #include "chrome/browser/ui/views/user_education/impl/browser_feature_promo_preconditions.h"
 #include "chrome/browser/ui/views/user_education/impl/browser_user_education_context.h"
 #include "chrome/browser/ui/views/user_education/ios_promo_bubble_view.h"
-#include "chrome/browser/ui/views/web_apps/web_app_install_dialog_delegate.h"
+#include "chrome/browser/ui/views/web_apps/web_app_install_flow_dialog_delegate.h"
 #include "chrome/browser/ui/web_applications/app_browser_controller.h"
 #include "chrome/browser/ui/webui/customize_buttons/customize_buttons_handler.h"
 #include "chrome/browser/ui/webui/history/history_ui.h"
@@ -1122,6 +1121,12 @@ void MaybeRegisterChromeFeaturePromos(
           kSaveVideoFrameTutorialId)
           .SetBubbleIcon(kLightbulbOutlineIcon)
           .SetBubbleArrow(HelpBubbleArrow::kTopRight)
+          // This promo triggers when pausing video, while keyboard focus is in
+          // the player and Spacebar resumes playback. Auto-focusing the bubble
+          // causes Spacebar to accidentally activate "Show me how" on Windows
+          // (where PlatformStyle::kIsOkButtonLeading places it first) or
+          // "Remind me later" on Linux. See b/538596050.
+          .OverrideFocusOnShow(false)
           .SetMetadata(153, "vpasupathy@chromium.org",
                        "Triggered when Save Video Frame IPH timer fires.")));
 
@@ -2701,14 +2706,13 @@ void MaybeRegisterChromeTutorials(
                 .InSameContext(),
 
             // Bubble step - "Install" row
-            BubbleStep(web_app::WebAppInstallDialogDelegate::
-                           kPwaInstallDialogInstallButton)
+            BubbleStep(web_app::WebAppInstallFlowDialogDelegate::kInstallButton)
                 .SetBubbleBodyText(IDS_TUTORIAL_PASSWORD_MANAGER_CLICK_INSTALL)
                 .SetBubbleArrow(HelpBubbleArrow::kTopRight),
 
             // Event step - Click on "Install"
             EventStep(
-                web_app::WebAppInstallDialogDelegate::kInstalledPWAEventId)
+                web_app::WebAppInstallFlowDialogDelegate::kInstalledPWAEventId)
                 .InSameContext(),
 
             // Completion of the tutorial.
@@ -2867,31 +2871,26 @@ void MaybeRegisterChromeTutorials(
   {  // Save Video Frame tutorial
     auto save_video_frame_tutorial =
         TutorialDescription::Create<kSaveVideoFrameTutorialMetricPrefix>(
-            // Step 1 (IPH-2): BubbleStep pointing to GMC toolbar icon.
+            // BubbleStep pointing to GMC toolbar icon.
             BubbleStep(kToolbarMediaButtonElementId)
                 .SetBubbleBodyText(IDS_GMC_SAVE_VIDEO_FRAME_TUTORIAL_STEP_1)
                 .SetBubbleArrow(HelpBubbleArrow::kTopRight),
 
-            // Step 2: HiddenStep observing
-            // MediaDialogView::kMediaItemUIUpdatedViewElementId becoming
-            // visible.
-            HiddenStep::WaitForShown(
-                MediaDialogView::kMediaItemUIUpdatedViewElementId)
-                .InAnyContext(),
-
-            // Step 3 (IPH-3): BubbleStep pointing to Save Video Frame button
-            // in GMC panel.
+            // BubbleStep pointing to Save Video Frame button in GMC panel.
+            // Keep the tutorial alive if the dialog closes before the download
+            // completes.
             BubbleStep(MediaDialogView::kSaveVideoFrameButtonElementId)
                 .SetBubbleBodyText(IDS_GMC_SAVE_VIDEO_FRAME_TUTORIAL_STEP_2)
                 .SetBubbleArrow(HelpBubbleArrow::kTopLeft)
-                .InAnyContext(),
+                .InAnyContext()
+                .AbortIfVisibilityLost(false),
 
-            // Step 4: EventStep waiting for the video frame image file to
-            // finish downloading/saving.
+            // EventStep waiting for the video frame image file to finish
+            // downloading/saving.
             EventStep(kDownloadEndedCustomEventId).InAnyContext(),
 
-            // Step 5 (IPH-4): Final step with celebration icon explaining
-            // right-click shortcut (unanchored, without caret).
+            // Final step with celebration icon explaining right-click shortcut
+            // (unanchored, without caret).
             BubbleStep(kToolbarMediaButtonElementId)
                 .SetBubbleTitleText(IDS_TUTORIAL_GENERIC_SUCCESS_TITLE)
                 .SetBubbleBodyText(IDS_GMC_SAVE_VIDEO_FRAME_TUTORIAL_SUCCESS)
@@ -3135,13 +3134,6 @@ void MaybeRegisterChromeNewBadges(user_education::NewBadgeRegistry& registry) {
       user_education::Metadata(
           159, "liuwilliam@google.com",
           "Shown on the glic smart suggestion context menu item.")));
-
-  registry.RegisterFeature(user_education::NewBadgeSpecification(
-      tabs::kVerticalTabsNewBadge,
-      user_education::Metadata(147, "stluong@chromium.org",
-                               "Show the new badge in the system context menu "
-                               "to toggle the horizontal tab strip "
-                               "to be a vertical tab strip")));
 
   registry.RegisterFeature(user_education::NewBadgeSpecification(
       send_tab_to_self::kSendTabToSelfEnhancedDesktopUIv2,

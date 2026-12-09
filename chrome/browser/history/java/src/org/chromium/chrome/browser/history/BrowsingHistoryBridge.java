@@ -46,6 +46,7 @@ public class BrowsingHistoryBridge implements HistoryProvider {
     private boolean mHasPendingRemoveRequest;
 
     public BrowsingHistoryBridge(Profile profile) {
+        assert !profile.isOffTheRecord();
         mNativeHistoryBridge = BrowsingHistoryBridgeJni.get().init(this, profile);
     }
 
@@ -84,6 +85,12 @@ public class BrowsingHistoryBridge implements HistoryProvider {
     public void queryHistoryContinuation() {
         BrowsingHistoryBridgeJni.get()
                 .queryHistoryContinuation(assumeNonNull(mNativeHistoryBridge), new ArrayList<>());
+    }
+
+    @Override
+    public void retryPendingWebHistoryNow() {
+        if (mNativeHistoryBridge == null) return;
+        BrowsingHistoryBridgeJni.get().retryPendingWebHistoryNow(mNativeHistoryBridge);
     }
 
     @Override
@@ -302,6 +309,8 @@ public class BrowsingHistoryBridge implements HistoryProvider {
 
         void queryHistoryContinuation(
                 JniPtr<NativeBrowsingHistoryBridge> self, List<HistoryItem> historyItems);
+
+        void retryPendingWebHistoryNow(JniPtr<NativeBrowsingHistoryBridge> self);
 
         void getLastVisitToHostBeforeRecentNavigations(
                 JniPtr<NativeBrowsingHistoryBridge> self,

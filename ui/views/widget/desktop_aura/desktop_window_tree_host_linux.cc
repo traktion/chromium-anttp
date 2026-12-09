@@ -251,6 +251,15 @@ gfx::Insets DesktopWindowTreeHostLinux::CalculateInsetsInDIP(
   return frame_view_linux->GetRestoredFrameBorderInsets();
 }
 
+void DesktopWindowTreeHostLinux::OnCompositorEnforcedNativeFrameChanged() {
+  // Replace the frame to match the decoration mode chosen by the compositor.
+  auto* widget = GetWidget();
+  if (widget && widget->non_client_view()) {
+    widget->non_client_view()->UpdateFrame();
+  }
+  UpdateFrameHints();
+}
+
 void DesktopWindowTreeHostLinux::OnWindowTiledStateChanged(
     ui::WindowTiledEdges new_tiled_edges) {
   auto* widget = GetWidget();
@@ -269,6 +278,14 @@ void DesktopWindowTreeHostLinux::OnWindowTiledStateChanged(
   UpdateFrameRegions();
 }
 
+void DesktopWindowTreeHostLinux::OnWindowManagerCapabilitiesChanged(
+    ui::WindowManagerCapabilities new_capabilities) {
+  wm_capabilities_ = new_capabilities;
+  if (non_client_window_event_filter_) {
+    non_client_window_event_filter_->set_wm_capabilities(new_capabilities);
+  }
+}
+
 void DesktopWindowTreeHostLinux::UpdateFrameRegions() {
   auto* widget = GetWidget();
   if (!widget || !widget->non_client_view()) {
@@ -282,6 +299,9 @@ void DesktopWindowTreeHostLinux::UpdateFrameRegions() {
   }
 
   auto* window = platform_window();
+  if (window->GetPlatformWindowState() == ui::PlatformWindowState::kMinimized) {
+    return;
+  }
   float scale = device_scale_factor();
   gfx::Insets frame_insets = frame_view_linux->GetFrameBorderInsets();
 
@@ -525,6 +545,16 @@ void DesktopWindowTreeHostLinux::OnBoundsChanged(const BoundsChange& change) {
   }
 }
 
+void DesktopWindowTreeHostLinux::OnWindowStateChanged(
+    ui::PlatformWindowState old_state,
+    ui::PlatformWindowState new_state) {
+  auto weak_this = weak_factory_.GetWeakPtr();
+  DesktopWindowTreeHostPlatform::OnWindowStateChanged(old_state, new_state);
+  if (weak_this.get()) {
+    UpdateFrameRegions();
+  }
+}
+
 ui::X11Extension* DesktopWindowTreeHostLinux::GetX11Extension() {
   return platform_window() ? ui::GetX11Extension(*(platform_window()))
                            : nullptr;
@@ -640,6 +670,7 @@ void DesktopWindowTreeHostLinux::CreateNonClientEventFilter() {
   CHECK(!non_client_window_event_filter_, base::NotFatalUntil::M163);
   non_client_window_event_filter_ = std::make_unique<WindowEventFilterClass>(
       this, GetWmMoveResizeHandler(*platform_window()));
+  non_client_window_event_filter_->set_wm_capabilities(wm_capabilities_);
 }
 
 void DesktopWindowTreeHostLinux::DestroyNonClientEventFilter() {

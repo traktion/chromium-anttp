@@ -74,7 +74,10 @@ class TabStripActionContainer : public views::View,
   void SetGlicSecondaryButtonPressedState(bool pressed) override;
   void UpdateGlicSplitButtonUi(
       const glic::GlicSplitButtonUiState& state) override;
+  bool CanPlayGlicWayfindingCue() const override;
+  void PlayGlicWayfindingCue() override;
   void ShowActivityListBubble() override;
+  void UpdateActivityListBubble() override;
   void CloseActivityListBubble() override;
   bool IsActivityListBubbleShowing() override;
 
@@ -117,7 +120,7 @@ class TabStripActionContainer : public views::View,
   // View where, if the mouse is currently over its bounds, the expansion state
   // will not change. Changes will be staged until after the mouse exits the
   // bounds of this View.
-  raw_ptr<View, DanglingUntriaged> locked_expansion_view_ = nullptr;
+  raw_ptr<View> locked_expansion_view_ = nullptr;
 
   // MouseWatcher is used to lock and unlock the expansion state of this
   // container.
@@ -145,10 +148,12 @@ class TabStripActionContainer : public views::View,
   void UpdateGlicSecondaryButtonVisibility(bool should_show);
 
   // Update visibility of glic button and action container
-  void UpdateGlicButtonVisibility(bool should_show);
+  void UpdateGlicButtonVisibility();
 
   // Update visibility of separator.
   void UpdateSeparatorVisibility();
+
+  bool should_show_glic_button_ = false;
 
   // The button currently holding the lock to be shown/hidden.
   raw_ptr<TabStripNudgeButton> locked_expansion_button_ = nullptr;

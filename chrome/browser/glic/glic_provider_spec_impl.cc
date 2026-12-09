@@ -21,11 +21,11 @@
 #include "chrome/browser/glic/gemini_enterprise/geic_sign_in_controller.h"
 #include "chrome/browser/glic/gemini_enterprise/geic_url_allowlist.h"
 #include "chrome/browser/glic/glic_fre_store_impl.h"
+#include "chrome/browser/glic/glic_settings_util.h"
 #include "chrome/browser/glic/host/guest_util.h"
 #include "chrome/browser/glic/public/features.h"
 #include "chrome/browser/glic/public/glic_feature.h"
 #include "chrome/browser/glic/public/glic_fre_store.h"
-#include "chrome/browser/glic/public/glic_keyed_service.h"
 #include "chrome/browser/glic/public/glic_provider.h"
 #include "chrome/browser/glic/public/glic_provider_latch.h"
 #include "chrome/browser/glic/public/glic_provider_spec.h"
@@ -83,35 +83,11 @@ GlicMarketingAutoOpenFeatureParams::~GlicMarketingAutoOpenFeatureParams() =
 
 namespace {
 
-// Appended by `GetLocalizedGuestURL()` from Chrome's UI locale.
-constexpr char kLocaleParam[] = "hl";
-
-// Returns `guest_url` without `hl` or `idp`, so the key survives UI language
-// changes and migrating between direct and BYOID-wrapped URLs. Other params may
-// identify the GE instance, so they are kept. Persisted; must not change.
-std::string GuestUrlToKey(const GURL& guest_url) {
-  GURL key =
-      net::AppendOrReplaceQueryParameter(guest_url, kLocaleParam, std::nullopt);
-  key = net::AppendOrReplaceQueryParameter(
-      key, geic::kWorkforceProviderQueryParam, std::nullopt);
-
-  if (key.query().empty()) {
-    // AppendOrReplaceQueryParameter() always sets a query, so drop the empty
-    // "?" it leaves when no other params remain.
-    GURL::Replacements replacements;
-    replacements.ClearQuery();
-    key = key.ReplaceComponents(replacements);
-  }
-
-  return key.spec();
-}
-
 GURL MaybeAppendAuthUser(const GURL& guest_url, Profile* profile) {
   if (!profile) {
     return guest_url;
   }
-  if (!base::FeatureList::IsEnabled(features::kGlicSetAuthUser) ||
-      !GlicKeyedService::IsNoWebviewEnabled(profile)) {
+  if (!base::FeatureList::IsEnabled(features::kGlicSetAuthUser)) {
     return guest_url;
   }
   if (!guest_url.is_valid()) {
@@ -178,10 +154,6 @@ class GeminiGlicProviderSpec final : public GlicProviderSpec {
   std::string_view GetMetricsInfix() const override { return "Consumer"; }
 
   bool IsActuationSupported() const override { return true; }
-
-  bool RequiresNoWebview() const override {
-    return base::FeatureList::IsEnabled(features::kGlicCic);
-  }
 
   GURL GetUnlocalizedGuestUrl(Profile* profile) const override {
     auto* command_line = base::CommandLine::ForCurrentProcess();
@@ -257,6 +229,10 @@ class GeminiGlicProviderSpec final : public GlicProviderSpec {
         return base::FeatureList::IsEnabled(
             features::kGlicExperimentalTriggering);
 
+      case GlicFeature::kExperimentalTriggeringScreenshot:
+        return base::FeatureList::IsEnabled(
+            features::kGlicExperimentalTriggeringScreenshot);
+
       case GlicFeature::kPdfAutoOpen:
         return base::FeatureList::IsEnabled(features::kAutoOpenGlicForPdf);
 
@@ -268,7 +244,8 @@ class GeminiGlicProviderSpec final : public GlicProviderSpec {
 #endif  // BUILDFLAG(ENABLE_PDF)
 
       case GlicFeature::kSelectionInlineCue:
-        return base::FeatureList::IsEnabled(features::kGlicSelectionPrompt);
+        return base::FeatureList::IsEnabled(features::kGlicSelectionPrompt) ||
+               base::FeatureList::IsEnabled(features::kSmartSelectionInlineCue);
 
       case GlicFeature::kCaptureRegion:
         return base::FeatureList::IsEnabled(features::kGlicCaptureRegion);
@@ -280,19 +257,21 @@ class GeminiGlicProviderSpec final : public GlicProviderSpec {
 #else
         return false;
 #endif  // BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX)
-
-      // Callers apply the flags: the contextual cueing helpers, glicPrivate
-      // (per-source `extensions_features` flags) and the web continuity
-      // navigation throttle.
+      // Callers apply the flags: the contextual cueing helpers and glicPrivate
+      // (per-source `extensions_features` flags).
       case GlicFeature::kContextualCueing:
       case GlicFeature::kZeroStateSuggestions:
       case GlicFeature::kGooglePageInvocation:
-      case GlicFeature::kWebContinuity:
       case GlicFeature::kAutofill:
       case GlicFeature::kAiOverlay:
       case GlicFeature::kPersonalContext:
       case GlicFeature::kGeminiAppsActivity:
         return true;
+
+      case GlicFeature::kSelectionSmallChip:
+        return base::FeatureList::IsEnabled(
+                   features::kGlicSelectionSmallChip) ||
+               base::FeatureList::IsEnabled(features::kSmartSelectionInlineCue);
 
       case GlicFeature::kTextSelectionContextMenu:
         return base::FeatureList::IsEnabled(
@@ -339,6 +318,11 @@ class GeminiGlicProviderSpec final : public GlicProviderSpec {
         return base::FeatureList::IsEnabled(features::kGlicDrivePicker) &&
                base::FeatureList::IsEnabled(omnibox::kDrivePickerV2Scope);
 #endif
+      case GlicFeature::kGuestUrlPresetControls:
+        // Always supported, so presets can be set in chrome://glic/internals
+        // before `features::kGlicGuestUrlPresets` is enabled.
+        // `MaybeApplyPresetGuestUrl()` checks the flag.
+        return true;
     }
 
     NOTREACHED();
@@ -386,6 +370,12 @@ class GeminiGlicProviderSpec final : public GlicProviderSpec {
         features::kGlicTextSelectionContextMenu);
   }
 
+  GlicNetworkWarmupFeatureParams GetNetworkWarmupFeatureParams()
+      const override {
+    return features::PopulateNetworkWarmupFeatureParams(
+        features::kGlicNetworkWarmup);
+  }
+
   bool SupportsSsr() const override {
     return base::FeatureList::IsEnabled(features::kGlicSsr);
   }
@@ -401,6 +391,78 @@ class GeminiGlicProviderSpec final : public GlicProviderSpec {
                            GlicProvider target) const override {
     return target == GlicProvider::kGeminiEnterprise &&
            geic::CanSwitchBetweenGeminiProvidersInSettings(&profile);
+  }
+
+  int GetWebActuationStringId(WebActuationStringId key) const override {
+    switch (key) {
+      case WebActuationStringId::kSublabel:
+        return base::FeatureList::IsEnabled(
+                   features::kGlicSettingsA11yContextFix)
+                   ? IDS_SETTINGS_GLIC_PERMISSIONS_CHROME_WEB_ACTUATION_TOGGLE_SUBLABEL_V2
+                   : IDS_SETTINGS_GLIC_PERMISSIONS_CHROME_WEB_ACTUATION_TOGGLE_SUBLABEL;
+      case WebActuationStringId::kSublabelLearnMoreAriaLabel:
+        return IDS_SETTINGS_GLIC_PERMISSIONS_CHROME_WEB_ACTUATION_TOGGLE_LEARN_MORE_ARIA_LABEL;
+      case WebActuationStringId::kWhenOn1:
+        return IDS_SETTINGS_GLIC_PERMISSIONS_WEB_ACTUATION_TOGGLE_WHEN_ON_1;
+      case WebActuationStringId::kWhenOn2:
+        return IDS_SETTINGS_GLIC_PERMISSIONS_WEB_ACTUATION_TOGGLE_WHEN_ON_2;
+      case WebActuationStringId::kConsider1:
+        return IDS_SETTINGS_GLIC_PERMISSIONS_WEB_ACTUATION_TOGGLE_CONSIDER_1;
+      case WebActuationStringId::kConsider2:
+        return base::FeatureList::IsEnabled(
+                   features::kGlicSettingsA11yContextFix)
+                   ? IDS_SETTINGS_GLIC_PERMISSIONS_WEB_ACTUATION_TOGGLE_CONSIDER_2_V2
+                   : IDS_SETTINGS_GLIC_PERMISSIONS_WEB_ACTUATION_TOGGLE_CONSIDER_2;
+    }
+
+    NOTREACHED();
+  }
+
+  GlicWebActuationOptionalSettings GetWebActuationOptionalSettings()
+      const override {
+    const bool use_a11y_fix =
+        base::FeatureList::IsEnabled(features::kGlicSettingsA11yContextFix);
+    GlicWebActuationOptionalSettings::Consider2Links consider_2_links{
+        .safely_url = features::kGlicWebActuationToggleConsiderSafelyURL.Get(),
+        .unexpected_results_url =
+            features::kGlicWebActuationToggleConsiderUnexpectedResultsURL.Get(),
+    };
+    if (use_a11y_fix) {
+      consider_2_links.aria_labels = {
+          .safely_id =
+              IDS_SETTINGS_GLIC_PERMISSIONS_WEB_ACTUATION_TOGGLE_CONSIDER_SAFELY_ARIA_LABEL,
+          .unexpected_results_id =
+              IDS_SETTINGS_GLIC_PERMISSIONS_WEB_ACTUATION_TOGGLE_CONSIDER_UNEXPECTED_RESULTS_ARIA_LABEL,
+      };
+    }
+    return {
+        .sublabel_has_aria_placeholders = use_a11y_fix,
+        .consider_2_country_variant_id =
+            use_a11y_fix
+                ? IDS_SETTINGS_GLIC_PERMISSIONS_WEB_ACTUATION_TOGGLE_CONSIDER_2_V2_COUNTRY_VARIANT
+                : IDS_SETTINGS_GLIC_PERMISSIONS_WEB_ACTUATION_TOGGLE_CONSIDER_2_COUNTRY_VARIANT,
+        .consider_2_links = std::move(consider_2_links),
+    };
+  }
+
+  GURL GetWebActuationLearnMoreUrl() const override {
+    return GetHelpCenterUrl(
+        features::kGlicWebActuationToggleLearnMoreURL.Get());
+  }
+
+  std::string_view GetWebActuationAction(
+      WebActuationAction action) const override {
+    switch (action) {
+      case WebActuationAction::kEnabled:
+        return "Glic.Settings.WebActuation.Enabled";
+      case WebActuationAction::kDisabled:
+        return "Glic.Settings.WebActuation.Disabled";
+      case WebActuationAction::kLearnMore:
+        return "Settings.AiPage.GlicShortcuts."
+               "WebActuationToggleLearnMoreClicked";
+    }
+
+    NOTREACHED();
   }
 
  private:
@@ -443,8 +505,6 @@ class GeminiEnterpriseGlicProviderSpec final : public GlicProviderSpec,
   bool IsActuationSupported() const override {
     return base::FeatureList::IsEnabled(features::kGeicActuation);
   }
-
-  bool RequiresNoWebview() const override { return true; }
 
   GURL GetUnlocalizedGuestUrl(Profile* profile) const override {
     if (!guest_url_) {
@@ -524,7 +584,7 @@ class GeminiEnterpriseGlicProviderSpec final : public GlicProviderSpec,
     // GE profiles are only latched with a valid guest URL (see
     // `GlicProviderLatchFactory`).
     CHECK(guest_url_.has_value());
-    return GuestUrlToKey(guest_url_->url());
+    return guest_url_->GetGuestUrlKey();
   }
 
   GlicProviderKey GetProviderKeyImpl() const override {
@@ -547,6 +607,7 @@ class GeminiEnterpriseGlicProviderSpec final : public GlicProviderSpec,
       case GlicFeature::kShareImage:
       case GlicFeature::kOsEntryPoints:
       case GlicFeature::kExperimentalTriggering:
+      case GlicFeature::kExperimentalTriggeringScreenshot:
       case GlicFeature::kPdfAutoOpen:
       case GlicFeature::kPdfSummarize:
       case GlicFeature::kSelectionInlineCue:
@@ -557,7 +618,6 @@ class GeminiEnterpriseGlicProviderSpec final : public GlicProviderSpec,
       case GlicFeature::kSkills:
       case GlicFeature::kGooglePageInvocation:
       case GlicFeature::kMarketingAutoOpen:
-      case GlicFeature::kWebContinuity:
       case GlicFeature::kIndigoOpenGlic:
       case GlicFeature::kAutofill:
       case GlicFeature::kAiOverlay:
@@ -567,6 +627,8 @@ class GeminiEnterpriseGlicProviderSpec final : public GlicProviderSpec,
       case GlicFeature::kDrivePicker:
       case GlicFeature::kSmartSuggestionContextMenu:
       case GlicFeature::kGeminiAppsActivity:
+      case GlicFeature::kGuestUrlPresetControls:
+      case GlicFeature::kSelectionSmallChip:
         return false;
     }
 
@@ -603,6 +665,11 @@ class GeminiEnterpriseGlicProviderSpec final : public GlicProviderSpec,
     return {};
   }
 
+  GlicNetworkWarmupFeatureParams GetNetworkWarmupFeatureParams()
+      const override {
+    return {};
+  }
+
   // TODO(b/576365433): Enable `kGeicSsr` once the webapp supports it.
   bool SupportsSsr() const override {
     return base::FeatureList::IsEnabled(features::kGeicSsr);
@@ -624,6 +691,50 @@ class GeminiEnterpriseGlicProviderSpec final : public GlicProviderSpec,
                            GlicProvider target) const override {
     return target == GlicProvider::kGemini &&
            geic::CanSwitchBetweenGeminiProvidersInSettings(&profile);
+  }
+
+  int GetWebActuationStringId(WebActuationStringId key) const override {
+    switch (key) {
+      case WebActuationStringId::kSublabel:
+        return IDS_SETTINGS_GEIC_WEB_ACTUATION_TOGGLE_SUBLABEL;
+      case WebActuationStringId::kSublabelLearnMoreAriaLabel:
+        return IDS_SETTINGS_GEIC_WEB_ACTUATION_TOGGLE_LEARN_MORE_ARIA_LABEL;
+      case WebActuationStringId::kWhenOn1:
+        return IDS_SETTINGS_GEIC_WEB_ACTUATION_TOGGLE_WHEN_ON_1;
+      case WebActuationStringId::kWhenOn2:
+        return IDS_SETTINGS_GEIC_WEB_ACTUATION_TOGGLE_WHEN_ON_2;
+      case WebActuationStringId::kConsider1:
+        return IDS_SETTINGS_GEIC_WEB_ACTUATION_TOGGLE_CONSIDER_1;
+      case WebActuationStringId::kConsider2:
+        return IDS_SETTINGS_GEIC_WEB_ACTUATION_TOGGLE_CONSIDER_2;
+    }
+
+    NOTREACHED();
+  }
+
+  GlicWebActuationOptionalSettings GetWebActuationOptionalSettings()
+      const override {
+    return {
+        .sublabel_has_aria_placeholders = true,
+    };
+  }
+
+  GURL GetWebActuationLearnMoreUrl() const override {
+    return GURL(features::kGeicWebActuationToggleLearnMoreURL.Get());
+  }
+
+  std::string_view GetWebActuationAction(
+      WebActuationAction action) const override {
+    switch (action) {
+      case WebActuationAction::kEnabled:
+        return "Geic.Settings.WebActuation.Enabled";
+      case WebActuationAction::kDisabled:
+        return "Geic.Settings.WebActuation.Disabled";
+      case WebActuationAction::kLearnMore:
+        return "Settings.AiPage.Geic.WebActuationToggleLearnMoreClicked";
+    }
+
+    NOTREACHED();
   }
 
   // GeicSpec impl.

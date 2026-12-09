@@ -32,7 +32,6 @@ source_set("coordinator") {
     "//ios/chrome/browser/composebox/ui/presentation",
     "//ios/chrome/browser/shared/model/browser",
     "//ios/web/public",
-    "//ios/web/public/js_messaging",
     "//ui/base",
   ]
   frameworks = [ "PDFKit.framework" ]
@@ -56,6 +55,8 @@ source_set("input_plate") {
   sources = [
     "composebox_cobrowse_omnibox_client.h",
     "composebox_cobrowse_omnibox_client.mm",
+    "composebox_drag_and_drop_helper.h",
+    "composebox_drag_and_drop_helper.mm",
     "composebox_input_plate_coordinator.h",
     "composebox_input_plate_coordinator.mm",
     "composebox_input_plate_mediator+testing.h",
@@ -127,6 +128,7 @@ source_set("input_plate") {
     "//ios/chrome/browser/tabs/model",
     "//ios/chrome/browser/variations/model/client",
     "//ios/chrome/browser/voice/model",
+    "//ios/chrome/browser/voice/model:url_rewriter",
     "//ios/chrome/browser/web/model",
     "//ios/chrome/browser/web/model:page_placeholder",
     "//ios/web",
@@ -320,8 +322,12 @@ source_set("unit_tests") {
   testonly = true
   sources = [
     "composebox_cobrowse_omnibox_client_unittest.mm",
+    "composebox_drag_and_drop_helper_unittest.mm",
+    "composebox_drag_and_drop_test_utils.h",
+    "composebox_drag_and_drop_test_utils.mm",
     "composebox_input_plate_mediator_unittest.mm",
     "composebox_input_state_manager_unittest.mm",
+    "composebox_navigation_mediator_unittest.mm",
   ]
   deps = [
     ":constants",
@@ -372,9 +378,13 @@ source_set("unit_tests") {
     "//ios/chrome/browser/shared/public/commands",
     "//ios/chrome/browser/shared/public/features",
     "//ios/chrome/browser/signin/model",
+    "//ios/chrome/browser/url_loading/model:test_support",
     "//ios/chrome/browser/voice/model",
+    "//ios/web/public/js_messaging",
+    "//ios/web/public/navigation",
     "//ios/web/public/test",
     "//ios/web/public/test/fakes",
+    "//net",
     "//services/network:test_support",
     "//services/network/public/cpp",
     "//testing/gmock",

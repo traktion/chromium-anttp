@@ -22,6 +22,10 @@ enum class ActuationWorklogItemStyle {
   // Freeform text-only style (e.g. a question or clarification) spanning the
   // full width, without any timeline decoration (no dot, icon or connector).
   kFreeform,
+  // Labeled timeline row (icon and title) followed by the subtitle as
+  // `kFreeform` text, e.g. a clarification question. Links connectors above
+  // but not below, as they would cross the text.
+  kLabeledFreeform,
 };
 
 // View data object describing a nested accessory card inside an actuation
@@ -114,6 +118,12 @@ enum class ActuationWorklogItemStyle {
 // exposed through `title`.
 + (instancetype)freeformItemWithText:(NSString*)text;
 
+// Creates a labeled timeline row with `title` and `icon`, followed by freeform
+// `text`. `text` is exposed through `subtitle` and must be non-empty.
++ (instancetype)labeledFreeformItemWithTitle:(NSString*)title
+                                        text:(NSString*)text
+                                        icon:(UIImage*)icon;
+
 @end
 
 // View data object describing an actor tool chip in the actuation worklog.
@@ -166,6 +176,8 @@ enum class InterventionActionIdentifier : NSInteger {
   kAllow,
   // "Manually enter" or "Manual sign in" action.
   kManuallyEnter,
+  // "Answer" action, revealing the text input of a clarification.
+  kAnswer,
 };
 
 // View data object describing an action of an `ActuationInterventionData`.
@@ -177,11 +189,17 @@ enum class InterventionActionIdentifier : NSInteger {
 // Title of the button triggering the action.
 @property(nonatomic, copy, readonly) NSString* title;
 
-// TODO(crbug.com/573964938): Add an optional `icon` for `columnItem`.
+// Optional icon leading `title`, only displayed on primary buttons.
+@property(nonatomic, strong, readonly) UIImage* icon;
 
 // Designated initializer.
 - (instancetype)initWithIdentifier:(InterventionActionIdentifier)identifier
-                             title:(NSString*)title NS_DESIGNATED_INITIALIZER;
+                             title:(NSString*)title
+                              icon:(UIImage*)icon NS_DESIGNATED_INITIALIZER;
+
+// Convenience initializer for an action without icon.
+- (instancetype)initWithIdentifier:(InterventionActionIdentifier)identifier
+                             title:(NSString*)title;
 
 - (instancetype)init NS_UNAVAILABLE;
 
@@ -240,11 +258,21 @@ enum class InterventionActionIdentifier : NSInteger {
 // Primary button of the header, if any.
 @property(nonatomic, strong, readonly) IntelligenceHeaderItem* primaryItem;
 
+// Buttons displayed before `primaryItem`, in display order, if any.
+@property(nonatomic, copy, readonly)
+    NSArray<IntelligenceHeaderItem*>* secondaryItems;
+
 // Designated initializer.
 - (instancetype)initWithTitle:(NSString*)title
                      subtitle:(NSString*)subtitle
                   primaryItem:(IntelligenceHeaderItem*)primaryItem
+               secondaryItems:(NSArray<IntelligenceHeaderItem*>*)secondaryItems
     NS_DESIGNATED_INITIALIZER;
+
+// Convenience initializer without `secondaryItems`.
+- (instancetype)initWithTitle:(NSString*)title
+                     subtitle:(NSString*)subtitle
+                  primaryItem:(IntelligenceHeaderItem*)primaryItem;
 
 - (instancetype)init NS_UNAVAILABLE;
 

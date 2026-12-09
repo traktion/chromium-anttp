@@ -22,10 +22,13 @@
 #include "base/functional/bind.h"
 #include "base/functional/function_ref.h"
 #include "base/i18n/language_tag.h"
+#include "base/memory/scoped_refptr.h"
 #include "base/path_service.h"
 #include "base/run_loop.h"
 #include "base/strings/stringprintf.h"
+#include "base/test/bind.h"
 #include "base/test/metrics/histogram_tester.h"
+#include "base/test/metrics/user_action_tester.h"
 #include "base/test/run_until.h"
 #include "base/test/scoped_command_line.h"
 #include "base/test/test_future.h"
@@ -49,6 +52,8 @@
 #include "chrome/browser/ui/side_panel/side_panel_registry.h"
 #include "chrome/browser/ui/tabs/public/tab_features.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/toasts/api/toast_id.h"
+#include "chrome/browser/ui/toasts/toast_controller.h"
 #include "chrome/browser/ui/toolbar/pinned_toolbar/pinned_toolbar_actions_model.h"
 #include "chrome/browser/ui/ui_features.h"
 #include "chrome/browser/ui/user_education/browser_user_education_interface.h"
@@ -72,7 +77,9 @@
 #include "components/translate/content/browser/translate_waiter.h"
 #include "components/translate/content/common/translate.mojom.h"
 #include "components/translate/core/browser/language_state.h"
+#include "components/translate/core/browser/translate_download_manager.h"
 #include "components/translate/core/browser/translate_manager.h"
+#include "components/translate/core/browser/translate_script.h"
 #include "components/translate/core/common/language_detection_details.h"
 #include "components/translate/core/common/translate_errors.h"
 #include "components/translate/core/common/translate_features.h"
@@ -82,13 +89,17 @@
 #include "content/public/test/browser_test_utils.h"
 #include "content/public/test/content_browser_test_utils.h"
 #include "content/public/test/test_web_ui.h"
-#include "extensions/browser/mime_handler/mime_handler_stream_manager.h"
 #include "mojo/public/cpp/bindings/pending_receiver.h"
 #include "mojo/public/cpp/bindings/pending_remote.h"
+#include "mojo/public/cpp/bindings/receiver.h"
 #include "mojo/public/cpp/test_support/test_utils.h"
 #include "net/base/filename_util.h"
 #include "net/dns/mock_host_resolver.h"
+#include "pdf/buildflags.h"
 #include "services/metrics/public/cpp/ukm_source_id.h"
+#include "services/network/public/cpp/resource_request.h"
+#include "services/network/public/cpp/weak_wrapper_shared_url_loader_factory.h"
+#include "services/network/test/test_url_loader_factory.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "third_party/skia/include/core/SkBitmap.h"
 #include "ui/accessibility/accessibility_features.h"
@@ -171,11 +182,10 @@ class MockPage : public read_anything::mojom::UntrustedPage {
   MOCK_METHOD(void, SetLanguageCode, (const std::string&));
   MOCK_METHOD(void, SetDefaultLanguageCode, (const std::string&));
   MOCK_METHOD(void, ScreenAIServiceReady, ());
-  MOCK_METHOD(
-      void,
-      OnReadingModeHidden,
-      (bool tab_active,
-       read_anything::mojom::ReadAnythingPresentationState presentation_state));
+  MOCK_METHOD(void,
+              OnReadingModeHidden,
+              (bool tab_active,
+               read_anything::mojom::ReadAnythingWebUiOwner web_ui_owner));
   MOCK_METHOD(void, OnTabWillDetach, ());
   MOCK_METHOD(void, OnTabMuteStateChange, (bool muted));
   MOCK_METHOD(void,
@@ -199,17 +209,15 @@ class MockPage : public read_anything::mojom::UntrustedPage {
               OnMainFrameSameDocumentNavigation,
               (const GURL& url),
               (override));
-  MOCK_METHOD(
-      void,
-      OnReadingModeShown,
-      (read_anything::mojom::ReadAnythingOpenTrigger open_trigger,
-       read_anything::mojom::ReadAnythingPresentationState presentation_state));
-  MOCK_METHOD(
-      void,
-      OnPresentationTransitioned,
-      (read_anything::mojom::ReadAnythingOpenTrigger open_trigger,
-       read_anything::mojom::ReadAnythingPresentationState presentation_state),
-      (override));
+  MOCK_METHOD(void,
+              OnReadingModeShown,
+              (read_anything::mojom::ReadAnythingOpenTrigger open_trigger,
+               read_anything::mojom::ReadAnythingWebUiOwner web_ui_owner));
+  MOCK_METHOD(void,
+              OnPresentationTransitioned,
+              (read_anything::mojom::ReadAnythingOpenTrigger open_trigger,
+               read_anything::mojom::ReadAnythingWebUiOwner web_ui_owner),
+              (override));
   MOCK_METHOD(void,
               OnTranslationStateChanged,
               (bool is_translated),
@@ -316,6 +324,8 @@ class FakeTtsEngineDelegate : public content::TtsEngineDelegate {
   std::string last_requested_uninstall_ = "";
 };
 
+}  // namespace
+
 // TODO: b/40927698 - Add more tests.
 class ReadAnythingUntrustedPageHandlerTest : public InProcessBrowserTest {
  public:
@@ -361,11 +371,14 @@ class ReadAnythingUntrustedPageHandlerTest : public InProcessBrowserTest {
     test_web_ui_ = std::make_unique<content::TestWebUI>();
     test_web_ui_->set_web_contents(web_contents_.get());
 
-    // Normally this would be done by the glue class as it
-    // creates the WebView, but this unit test skips that step.
-    ReadAnythingControllerGlue::CreateForWebContents(
-        web_contents_.get(),
-        ReadAnythingController::From(browser()->GetActiveTabInterface()));
+    // Normally GetOrCreateWebUIWrapper() creates the WebUI, sets the WebUI
+    // owner, and attaches the glue, but this test skips that step.
+    auto* controller =
+        ReadAnythingController::From(browser()->GetActiveTabInterface());
+    ReadAnythingControllerGlue::CreateForWebContents(web_contents_.get(),
+                                                     controller);
+    controller->set_web_ui_owner(
+        ReadAnythingController::WebUiOwner::kController);
   }
 
   void TearDownOnMainThread() override {
@@ -727,6 +740,8 @@ class ReadAnythingUntrustedPageHandlerTest : public InProcessBrowserTest {
       translate_agent_receivers_;
 };
 
+namespace {
+
 IN_PROC_BROWSER_TEST_F(ReadAnythingUntrustedPageHandlerTest,
                        OnHandlerConstructed_SendsStoredPrefs) {
   read_anything::mojom::LineSpacing expected_line_spacing =
@@ -891,6 +906,25 @@ IN_PROC_BROWSER_TEST_F(ReadAnythingUntrustedPageHandlerTest,
 
   handler_ = CreateHandler();
   handler_->OnActiveAXTreeIDChanged();
+}
+
+IN_PROC_BROWSER_TEST_F(ReadAnythingUntrustedPageHandlerTest,
+                       HtmlWithIframePdf_NotTreatedAsPdf) {
+  ASSERT_TRUE(embedded_test_server()->Start());
+  content::WebContents* web_contents =
+      browser()->tab_strip_model()->GetActiveWebContents();
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(
+      browser(), embedded_test_server()->GetURL("/pdf/test-iframe.html")));
+  content::RenderFrameHost* main_frame = web_contents->GetPrimaryMainFrame();
+  content::RenderFrameHost* iframe = content::ChildFrameAt(main_frame, 0);
+  ASSERT_TRUE(iframe);
+  ASSERT_TRUE(pdf_extension_test_util::EnsurePDFHasLoaded(iframe));
+
+  EXPECT_CALL(page_, OnActiveAXTreeIDChanged(main_frame->GetAXTreeID(), _,
+                                             /*is_pdf=*/false))
+      .Times(1);
+  EXPECT_CALL(page_, OnActiveAXTreeIDChanged(_, _, /*is_pdf=*/true)).Times(0);
+  handler_ = CreateHandler();
 }
 
 // Deleting the PDF content frame must clear the cached "found a PDF frame"
@@ -2431,17 +2465,15 @@ IN_PROC_BROWSER_TEST_F(ReadAnythingUntrustedPageHandlerTest,
   auto* controller =
       ReadAnythingController::From(browser()->GetActiveTabInterface());
   ReadAnythingContentsWrapper web_ui = controller->GetOrCreateWebUIWrapper(
-      ReadAnythingController::PresentationState::kInSidePanel);
+      ReadAnythingController::WebUiOwner::kSidePanel);
   Activate(true);
   page_.receiver_.FlushForTesting();
   // A closing side panel returns the WebUI before the session ends.
   controller->TransferWebUiOwnership(
-      std::move(web_ui),
-      ReadAnythingController::PresentationState::kInSidePanel);
+      std::move(web_ui), ReadAnythingController::WebUiOwner::kSidePanel);
 
-  EXPECT_CALL(page_,
-              OnReadingModeHidden(
-                  true, ReadAnythingController::PresentationState::kInactive))
+  EXPECT_CALL(page_, OnReadingModeHidden(
+                         true, ReadAnythingController::WebUiOwner::kController))
       .Times(1);
   Activate(false);
   page_.receiver_.FlushForTesting();
@@ -2511,7 +2543,7 @@ IN_PROC_BROWSER_TEST_F(ReadAnythingUntrustedPageHandlerTest,
   // The side panel keeps the WebUI while its tab is in the background.
   ReadAnythingContentsWrapper web_ui =
       original_controller->GetOrCreateWebUIWrapper(
-          ReadAnythingController::PresentationState::kInSidePanel);
+          ReadAnythingController::WebUiOwner::kSidePanel);
 
   // Open a new tab.
   ui_test_utils::NavigateToURLWithDisposition(
@@ -2519,10 +2551,8 @@ IN_PROC_BROWSER_TEST_F(ReadAnythingUntrustedPageHandlerTest,
       ui::mojom::WindowOpenDisposition::kNewForegroundTab,
       ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP);
 
-  EXPECT_CALL(
-      page_,
-      OnReadingModeHidden(
-          false, ReadAnythingController::PresentationState::kInSidePanel))
+  EXPECT_CALL(page_, OnReadingModeHidden(
+                         false, ReadAnythingController::WebUiOwner::kSidePanel))
       .Times(1);
   // Indicate the original tab is now hidden.
   original_controller->OnEntryHidden();
@@ -2533,8 +2563,7 @@ IN_PROC_BROWSER_TEST_F(ReadAnythingUntrustedPageHandlerTest,
             ReadAnythingController::From(browser()->GetActiveTabInterface()));
 
   original_controller->TransferWebUiOwnership(
-      std::move(web_ui),
-      ReadAnythingController::PresentationState::kInSidePanel);
+      std::move(web_ui), ReadAnythingController::WebUiOwner::kSidePanel);
 }
 
 IN_PROC_BROWSER_TEST_F(ReadAnythingUntrustedPageHandlerTest,
@@ -2642,8 +2671,8 @@ IN_PROC_BROWSER_TEST_F(
   handler_->OnDistillationStateChanged(
       read_anything::mojom::ReadAnythingDistillationState::kDistillationEmpty);
 
-  EXPECT_EQ(controller->GetPresentationState(),
-            ReadAnythingController::PresentationState::kInSidePanel);
+  EXPECT_EQ(controller->GetWebUiOwner(),
+            ReadAnythingController::WebUiOwner::kSidePanel);
 }
 
 IN_PROC_BROWSER_TEST_F(
@@ -2659,8 +2688,8 @@ IN_PROC_BROWSER_TEST_F(
       read_anything::mojom::ReadAnythingDistillationState::
           kDistillationWithContent);
 
-  EXPECT_EQ(controller->GetPresentationState(),
-            ReadAnythingController::PresentationState::kInImmersiveOverlay);
+  EXPECT_EQ(controller->GetWebUiOwner(),
+            ReadAnythingController::WebUiOwner::kImmersiveOverlay);
 }
 
 class ReadAnythingUntrustedPageHandlerTranslateEntryPointTest
@@ -2800,10 +2829,9 @@ IN_PROC_BROWSER_TEST_F(ReadAnythingUntrustedPageHandlerSendFeedbackTest,
 
   base::DictValue diagnostics =
       base::test::ParseJsonDict(*extra_diagnostics_str);
-  EXPECT_EQ(
-      diagnostics.FindInt("presentation_state"),
-      std::to_underlying(
-          ReadAnythingController::PresentationState::kInImmersiveOverlay));
+  EXPECT_EQ(diagnostics.FindInt("presentation_state"),
+            std::to_underlying(
+                ReadAnythingController::WebUiOwner::kImmersiveOverlay));
   EXPECT_EQ(diagnostics.FindInt("distillation_state"),
             std::to_underlying(expected_distillation_state));
   EXPECT_EQ(diagnostics.FindBool("is_pdf"), false);
@@ -2983,6 +3011,25 @@ IN_PROC_BROWSER_TEST_F(ReadAnythingUntrustedPageHandlerPdfTranslationStateTest,
   FlushAndVerifyPage();
 
   EXPECT_CALL(page_, OnTranslationFailed()).Times(0);
+  // Reported both when the page becomes translated and when the translation
+  // finishes.
+  EXPECT_CALL(page_, OnTranslationStateChanged(true))
+      .Times(testing::AtLeast(1));
+  FinishTabTranslation(translate::TranslateErrors::NONE);
+  FlushAndVerifyPage();
+}
+
+IN_PROC_BROWSER_TEST_F(ReadAnythingUntrustedPageHandlerPdfTranslationStateTest,
+                       TabRetranslationSucceeded_SendsTranslatedAgain) {
+  TranslateTab();
+  EXPECT_CALL(page_, OnTranslationStateChanged(true)).Times(1);
+  handler_ = CreateHandler();
+  FlushAndVerifyPage();
+
+  // Finishing a translation of an already-translated tab (e.g. after Reading
+  // Mode redistills a translated PDF) still notifies the page so it exits
+  // kAwaiting.
+  EXPECT_CALL(page_, OnTranslationFailed()).Times(0);
   EXPECT_CALL(page_, OnTranslationStateChanged(true)).Times(1);
   FinishTabTranslation(translate::TranslateErrors::NONE);
   FlushAndVerifyPage();
@@ -3055,6 +3102,45 @@ IN_PROC_BROWSER_TEST_F(
   FlushAndVerifyPage();
 }
 
+class FakeTranslateAgent : public translate::mojom::TranslateAgent {
+ public:
+  mojo::PendingRemote<translate::mojom::TranslateAgent> BindToNewRemote() {
+    receiver_.reset();
+    return receiver_.BindNewPipeAndPassRemote();
+  }
+
+  void TranslateFrame(const std::string& translate_script,
+                      const std::string& source_lang,
+                      const std::string& target_lang,
+                      TranslateFrameCallback callback) override {
+    translate_count_++;
+    std::move(callback).Run(/*cancelled=*/false, source_lang, target_lang,
+                            translate::TranslateErrors::NONE);
+  }
+
+  void RevertTranslation() override { revert_count_++; }
+
+#if BUILDFLAG(ENABLE_PDF)
+  void PdfPageCaptured(const std::u16string& contents,
+                       const std::string& pdf_lang,
+                       const GURL& url) override {}
+#endif
+
+  void FlushForTesting() { receiver_.FlushForTesting(); }
+
+  int translate_count() const { return translate_count_; }
+  int revert_count() const { return revert_count_; }
+  void ResetCounts() {
+    translate_count_ = 0;
+    revert_count_ = 0;
+  }
+
+ private:
+  int translate_count_ = 0;
+  int revert_count_ = 0;
+  mojo::Receiver<translate::mojom::TranslateAgent> receiver_{this};
+};
+
 class ReadAnythingUntrustedPageHandlerPendingPdfTranslationTest
     : public ReadAnythingUntrustedPageHandlerTest {
  public:
@@ -3062,6 +3148,11 @@ class ReadAnythingUntrustedPageHandlerPendingPdfTranslationTest
       : ReadAnythingUntrustedPageHandlerTest(
             {features::kReadAnythingTranslateEntryPoint,
              translate::kEnableTranslatePdf}) {}
+
+  void TearDownOnMainThread() override {
+    translate::TranslateDownloadManager::GetInstance()->ResetForTesting();
+    ReadAnythingUntrustedPageHandlerTest::TearDownOnMainThread();
+  }
 
  protected:
   // Loads a PDF in the tab, registers a side panel translate agent with the
@@ -3081,16 +3172,13 @@ class ReadAnythingUntrustedPageHandlerPendingPdfTranslationTest
     // Reading Mode's page isn't loaded in these tests, so register a side panel
     // agent so that ContentTranslateDriver::MaybeTriggerPendingPdfTranslation()
     // can translate.
-    mojo::PendingRemote<translate::mojom::TranslateAgent> side_panel_agent;
-    side_panel_agent_receiver_ =
-        side_panel_agent.InitWithNewPipeAndPassReceiver();
     translate::LanguageDetectionDetails side_panel_details;
     side_panel_details.url =
         GURL("chrome-untrusted://read-anything-side-panel.top-chrome/");
     side_panel_details.adopted_language = "en";
     side_panel_details.is_model_reliable = true;
     chrome_translate_client->translate_driver()->RegisterPage(
-        std::move(side_panel_agent), side_panel_details, true);
+        side_panel_agent_.BindToNewRemote(), side_panel_details, true);
 
     handler_ = CreateHandler();
 
@@ -3106,9 +3194,44 @@ class ReadAnythingUntrustedPageHandlerPendingPdfTranslationTest
     return language_state;
   }
 
- private:
-  mojo::PendingReceiver<translate::mojom::TranslateAgent>
-      side_panel_agent_receiver_;
+  // Loads a PDF, translates it once via Reading Mode, and resets the fake
+  // translate agent's counters.
+  void LoadTranslatedPdf() {
+    translate::TranslateDownloadManager::GetInstance()->set_url_loader_factory(
+        base::MakeRefCounted<network::WeakWrapperSharedURLLoaderFactory>(
+            &test_url_loader_factory_));
+    test_url_loader_factory_.SetInterceptor(base::BindLambdaForTesting(
+        [&](const network::ResourceRequest& request) {
+          test_url_loader_factory_.AddResponse(request.url.spec(),
+                                               "dummy_script_content");
+        }));
+
+    translate::LanguageState* language_state = LoadPdfWithPendingTranslation();
+    ASSERT_TRUE(language_state);
+    // Re-translating goes through TranslateManager::TranslatePage(), which
+    // needs the translate script and a translatable PDF. Fetch the script up
+    // front, as a real translation would have, so that the re-translation is
+    // dispatched synchronously when the content is redistilled.
+    language_state->set_pdf_translatability_status(
+        translate::LanguageState::PdfTranslatabilityStatus::kTranslatable);
+    base::test::TestFuture<bool> script_fetched;
+    translate::TranslateDownloadManager::GetInstance()->script()->Request(
+        script_fetched.GetCallback(), /*is_incognito=*/false,
+        browser()->GetProfile()->GetPrefs());
+    ASSERT_TRUE(script_fetched.Get());
+
+    Activate(true);
+    handler_->OnDistillationStateChanged(
+        read_anything::mojom::ReadAnythingDistillationState::
+            kDistillationWithContent);
+    ASSERT_TRUE(base::test::RunUntil(
+        [&]() { return language_state->IsPageTranslated(); }));
+    side_panel_agent_.FlushForTesting();
+    side_panel_agent_.ResetCounts();
+  }
+
+  network::TestURLLoaderFactory test_url_loader_factory_;
+  FakeTranslateAgent side_panel_agent_;
 };
 
 IN_PROC_BROWSER_TEST_F(
@@ -3282,22 +3405,60 @@ IN_PROC_BROWSER_TEST_F(
   EXPECT_TRUE(language_state->pending_target_language().has_value());
 }
 
+IN_PROC_BROWSER_TEST_F(
+    ReadAnythingUntrustedPageHandlerPendingPdfTranslationTest,
+    DistilledWithContent_AlreadyTranslated_RetranslatesPdf) {
+  LoadTranslatedPdf();
+
+  // Redistilling a translated PDF (e.g. after rotating it) re-translates the
+  // newly drawn content in Reading Mode.
+  handler_->OnDistillationStateChanged(
+      read_anything::mojom::ReadAnythingDistillationState::
+          kDistillationInProgress);
+  handler_->OnDistillationStateChanged(
+      read_anything::mojom::ReadAnythingDistillationState::
+          kDistillationWithContent);
+
+  EXPECT_TRUE(base::test::RunUntil(
+      [&]() { return side_panel_agent_.translate_count() == 1; }));
+  side_panel_agent_.FlushForTesting();
+  EXPECT_EQ(1, side_panel_agent_.revert_count());
+}
+
+IN_PROC_BROWSER_TEST_F(
+    ReadAnythingUntrustedPageHandlerPendingPdfTranslationTest,
+    ShownAndTransitioned_AlreadyTranslated_DoesNotRetranslatePdf) {
+  LoadTranslatedPdf();
+
+  // Switching tabs away and back does not redraw Reading Mode's DOM, so it
+  // should not revert or re-translate the PDF.
+  Activate(false);
+  SidePanelOpenTrigger trigger = SidePanelOpenTrigger::kTabChanged;
+  Activate(true, &trigger);
+
+  // Toggling between side panel and immersive mode also preserves the DOM and
+  // should not re-translate.
+  handler_->OnPresentationTransitioned(
+      ReadAnythingOpenTrigger::kReadAnythingTogglePresentationButton);
+
+  base::RunLoop().RunUntilIdle();
+  side_panel_agent_.FlushForTesting();
+  EXPECT_EQ(0, side_panel_agent_.revert_count());
+  EXPECT_EQ(0, side_panel_agent_.translate_count());
+}
+
 IN_PROC_BROWSER_TEST_F(ReadAnythingUntrustedPageHandlerTest,
                        OnActiveAXTreeIDChanged_ResetsWaitingForPdfFrame) {
+  ASSERT_TRUE(embedded_test_server()->Start());
+  content::RenderFrameHost* pdf_rfh = LoadPdfAndGetContentFrame(
+      embedded_test_server()->GetURL("/pdf/test.pdf"));
+  ASSERT_TRUE(pdf_rfh);
   handler_ = CreateHandler();
-  content::WebContents* contents = GetReadAnythingWebContents();
   page_.receiver_.FlushForTesting();
 
-  // Manually attach a MimeHandlerStreamManager to the contents. This simulates
-  // the scenario where we identify the page as a PDF but the PDF frame has not
-  // loaded yet, setting is_waiting_for_pdf_frame_ to true.
-  extensions::mime_handler::MimeHandlerStreamManager::Create(contents);
-  handler_->OnActiveAXTreeIDChanged();
-
-  // Remove MimeHandlerStreamManager so  subsequent navigations are treated as
-  // normal pages.
-  contents->RemoveUserData(
-      extensions::mime_handler::MimeHandlerStreamManager::UserDataKey());
+  // Simulate the PDF content frame going away, so the page is identified as a
+  // PDF that is still waiting for its content frame.
+  handler_->RenderFrameDeleted(pdf_rfh);
 
   // Verify that navigating to a normal page correctly resets the PDF waiting
   // state. If the state isn't reset, we would return early and be stuck in a
@@ -3463,12 +3624,11 @@ IN_PROC_BROWSER_TEST_F(
       ReadAnythingController::From(browser()->GetActiveTabInterface());
   // The side panel takes the WebUI before Reading Mode is shown in it.
   ReadAnythingContentsWrapper web_ui = controller->GetOrCreateWebUIWrapper(
-      ReadAnythingController::PresentationState::kInSidePanel);
+      ReadAnythingController::WebUiOwner::kSidePanel);
 
-  EXPECT_CALL(page_,
-              OnReadingModeShown(
-                  ReadAnythingOpenTrigger::kOmniboxChip,
-                  ReadAnythingController::PresentationState::kInSidePanel))
+  EXPECT_CALL(
+      page_, OnReadingModeShown(ReadAnythingOpenTrigger::kOmniboxChip,
+                                ReadAnythingController::WebUiOwner::kSidePanel))
       .Times(1);
 
   SidePanelOpenTrigger trigger = SidePanelOpenTrigger::kReadAnythingOmniboxChip;
@@ -3476,8 +3636,7 @@ IN_PROC_BROWSER_TEST_F(
   page_.receiver_.FlushForTesting();
 
   controller->TransferWebUiOwnership(
-      std::move(web_ui),
-      ReadAnythingController::PresentationState::kInSidePanel);
+      std::move(web_ui), ReadAnythingController::WebUiOwner::kSidePanel);
 }
 
 IN_PROC_BROWSER_TEST_F(ReadAnythingUntrustedPageHandlerTest,
@@ -3489,23 +3648,21 @@ IN_PROC_BROWSER_TEST_F(ReadAnythingUntrustedPageHandlerTest,
   page_.receiver_.FlushForTesting();
   // The other host takes the WebUI when the session moves to it.
   ReadAnythingContentsWrapper web_ui = controller->GetOrCreateWebUIWrapper(
-      ReadAnythingController::PresentationState::kInSidePanel);
+      ReadAnythingController::WebUiOwner::kSidePanel);
 
   // The session moves to the other presentation without being hidden or
   // shown again.
   EXPECT_CALL(page_, OnReadingModeHidden).Times(0);
   EXPECT_CALL(page_, OnReadingModeShown).Times(0);
-  EXPECT_CALL(page_,
-              OnPresentationTransitioned(
-                  ReadAnythingOpenTrigger::kAppMenu,
-                  ReadAnythingController::PresentationState::kInSidePanel))
+  EXPECT_CALL(page_, OnPresentationTransitioned(
+                         ReadAnythingOpenTrigger::kAppMenu,
+                         ReadAnythingController::WebUiOwner::kSidePanel))
       .Times(1);
   handler_->OnPresentationTransitioned(ReadAnythingOpenTrigger::kAppMenu);
   page_.receiver_.FlushForTesting();
 
   controller->TransferWebUiOwnership(
-      std::move(web_ui),
-      ReadAnythingController::PresentationState::kInSidePanel);
+      std::move(web_ui), ReadAnythingController::WebUiOwner::kSidePanel);
 }
 
 IN_PROC_BROWSER_TEST_F(ReadAnythingUntrustedPageHandlerTest,
@@ -3849,15 +4006,14 @@ IN_PROC_BROWSER_TEST_F(ReadAnythingUntrustedPageHandlerDistillerRefactorTest,
 IN_PROC_BROWSER_TEST_F(ReadAnythingUntrustedPageHandlerDistillerRefactorTest,
                        RequestReadabilityDistillation_WaitingForPdfFrame) {
   ASSERT_TRUE(embedded_test_server()->Start());
+  content::RenderFrameHost* pdf_rfh = LoadPdfAndGetContentFrame(
+      embedded_test_server()->GetURL("/pdf/test.pdf"));
+  ASSERT_TRUE(pdf_rfh);
   handler_ = CreateHandler();
-  content::WebContents* contents = GetReadAnythingWebContents();
-  ASSERT_TRUE(ui_test_utils::NavigateToURL(
-      browser(), embedded_test_server()->GetURL("/simple.html")));
 
-  // Simulate identifying the page as a PDF but the PDF frame has not
-  // loaded yet.
-  extensions::mime_handler::MimeHandlerStreamManager::Create(contents);
-  handler_->OnActiveAXTreeIDChanged();
+  // Simulate the PDF content frame going away, so the page is identified as a
+  // PDF that is still waiting for its content frame.
+  handler_->RenderFrameDeleted(pdf_rfh);
 
   // Attempt to make a readability distillation. With the refactor, the renderer
   // owns distillation state transitions.
@@ -3879,9 +4035,6 @@ IN_PROC_BROWSER_TEST_F(ReadAnythingUntrustedPageHandlerDistillerRefactorTest,
   EXPECT_TRUE(content.empty());
   EXPECT_FALSE(handler_->readability_content().has_value());
   page_.receiver_.FlushForTesting();
-
-  contents->RemoveUserData(
-      extensions::mime_handler::MimeHandlerStreamManager::UserDataKey());
 }
 
 IN_PROC_BROWSER_TEST_F(
@@ -4796,10 +4949,11 @@ IN_PROC_BROWSER_TEST_F(ReadAnythingUntrustedPageHandlerTest,
 
 IN_PROC_BROWSER_TEST_F(ReadAnythingUntrustedPageHandlerTest,
                        OnCopy_RequiresTransientUserActivation) {
+  ASSERT_TRUE(embedded_test_server()->Start());
   content::WebContents* main_contents =
       browser()->GetActiveTabInterface()->GetContents();
   ASSERT_TRUE(content::NavigateToURL(
-      main_contents, GURL("data:text/html,<div>Hello World</div>")));
+      main_contents, embedded_test_server()->GetURL("/simple.html")));
   main_contents->Focus();
   main_contents->SelectAll();
 
@@ -4836,10 +4990,11 @@ IN_PROC_BROWSER_TEST_F(ReadAnythingUntrustedPageHandlerTest,
 
 IN_PROC_BROWSER_TEST_F(ReadAnythingUntrustedPageHandlerTest,
                        OnCollapseSelection_RequiresTransientUserActivation) {
+  ASSERT_TRUE(embedded_test_server()->Start());
   content::WebContents* main_contents =
       browser()->GetActiveTabInterface()->GetContents();
   ASSERT_TRUE(content::NavigateToURL(
-      main_contents, GURL("data:text/html,<div>Selected Text</div>")));
+      main_contents, embedded_test_server()->GetURL("/simple.html")));
   main_contents->Focus();
   main_contents->SelectAll();
 
@@ -4871,6 +5026,69 @@ IN_PROC_BROWSER_TEST_F(ReadAnythingUntrustedPageHandlerTest,
         main_contents->GetRenderWidgetHostView();
     return view && view->GetSelectedText().empty();
   }));
+}
+
+// Copy and collapse-selection act on the tab's focused frame, so they are
+// refused while that frame is one Reading Mode may not act on.
+IN_PROC_BROWSER_TEST_F(ReadAnythingUntrustedPageHandlerTest,
+                       OnCopyAndCollapseSelection_FocusedCrossSiteIframe) {
+  base::FilePath test_data_dir;
+  ASSERT_TRUE(
+      base::PathService::Get(base::DIR_SRC_TEST_DATA_ROOT, &test_data_dir));
+  embedded_test_server()->ServeFilesFromDirectory(
+      test_data_dir.AppendASCII("content/test/data/"));
+  ASSERT_TRUE(embedded_test_server()->Start());
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(
+      browser(), embedded_test_server()->GetURL(
+                     "a.com", "/cross_site_iframe_factory.html?a(b)")));
+
+  content::WebContents* main_contents =
+      browser()->GetActiveTabInterface()->GetContents();
+  content::RenderFrameHost* main_frame = main_contents->GetPrimaryMainFrame();
+  content::RenderFrameHost* child_frame = content::ChildFrameAt(main_frame, 0);
+  ASSERT_TRUE(child_frame);
+  main_contents->Focus();
+  auto focus = [&](content::RenderFrameHost* frame) {
+    ASSERT_TRUE(content::ExecJs(frame, "window.focus();"));
+    ASSERT_TRUE(base::test::RunUntil(
+        [&]() { return main_contents->GetFocusedFrame() == frame; }));
+  };
+
+  SetUpHandler();
+  content::RenderFrameHost* rfh = web_contents_->GetPrimaryMainFrame();
+  base::HistogramTester histogram_tester;
+  // WebContents::Copy() records this action when it sends the command on.
+  base::UserActionTester user_action_tester;
+  base::test::TestFuture<bool> collapse_applied;
+
+  focus(child_frame);
+  GrantUserActivation(rfh);
+  handler_remote_->OnCopy();
+  handler_remote_->OnCollapseSelection(collapse_applied.GetCallback());
+  EXPECT_FALSE(collapse_applied.Take());
+  EXPECT_EQ(user_action_tester.GetActionCount("Copy"), 0);
+  histogram_tester.ExpectUniqueSample(
+      "Accessibility.ReadAnything.RendererRequestForCopy.Result",
+      ReadAnythingRendererRequestResult::kNotObservedTree,
+      /*expected_bucket_count=*/1);
+  histogram_tester.ExpectUniqueSample(
+      "Accessibility.ReadAnything.RendererRequestForCollapseSelection.Result",
+      ReadAnythingRendererRequestResult::kNotObservedTree,
+      /*expected_bucket_count=*/1);
+
+  // With focus in the main frame instead, both go through.
+  focus(main_frame);
+  GrantUserActivation(rfh);
+  handler_remote_->OnCopy();
+  handler_remote_->OnCollapseSelection(collapse_applied.GetCallback());
+  EXPECT_TRUE(collapse_applied.Take());
+  EXPECT_EQ(user_action_tester.GetActionCount("Copy"), 1);
+  histogram_tester.ExpectBucketCount(
+      "Accessibility.ReadAnything.RendererRequestForCopy.Result",
+      ReadAnythingRendererRequestResult::kAllowed, 1);
+  histogram_tester.ExpectBucketCount(
+      "Accessibility.ReadAnything.RendererRequestForCollapseSelection.Result",
+      ReadAnythingRendererRequestResult::kAllowed, 1);
 }
 
 IN_PROC_BROWSER_TEST_F(ReadAnythingUntrustedPageHandlerTest,
@@ -4920,6 +5138,22 @@ IN_PROC_BROWSER_TEST_F(ReadAnythingUntrustedPageHandlerTest,
   EXPECT_FALSE(selection_applied.Get());
   histogram_tester.ExpectUniqueSample(
       "Accessibility.ReadAnything.RendererRequestForSelection.Result",
+      ReadAnythingRendererRequestResult::kDisallowedActionOnPageType,
+      /*expected_bucket_count=*/1);
+
+  // Copy and collapse-selection requests are dropped: they act on the tab's
+  // focused frame, here the chrome:// main frame.
+  GrantUserActivation(rfh);
+  base::test::TestFuture<bool> collapse_applied;
+  handler_remote_->OnCopy();
+  handler_remote_->OnCollapseSelection(collapse_applied.GetCallback());
+  EXPECT_FALSE(collapse_applied.Get());
+  histogram_tester.ExpectUniqueSample(
+      "Accessibility.ReadAnything.RendererRequestForCopy.Result",
+      ReadAnythingRendererRequestResult::kDisallowedActionOnPageType,
+      /*expected_bucket_count=*/1);
+  histogram_tester.ExpectUniqueSample(
+      "Accessibility.ReadAnything.RendererRequestForCollapseSelection.Result",
       ReadAnythingRendererRequestResult::kDisallowedActionOnPageType,
       /*expected_bucket_count=*/1);
 }
@@ -5027,6 +5261,17 @@ IN_PROC_BROWSER_TEST_F(ReadAnythingUntrustedPageHandlerTest,
       "Accessibility.ReadAnything.RendererRequestForSelection.Result",
       ReadAnythingRendererRequestResult::kAllowed,
       /*expected_bucket_count=*/1);
+
+  // Copy requests succeed: the tab's focused frame is a PDF frame.
+  GrantUserActivation(rfh);
+  base::UserActionTester user_action_tester;
+  handler_remote_->OnCopy();
+  handler_remote_.FlushForTesting();
+  EXPECT_EQ(user_action_tester.GetActionCount("Copy"), 1);
+  histogram_tester.ExpectUniqueSample(
+      "Accessibility.ReadAnything.RendererRequestForCopy.Result",
+      ReadAnythingRendererRequestResult::kAllowed,
+      /*expected_bucket_count=*/1);
 }
 
 IN_PROC_BROWSER_TEST_F(ReadAnythingUntrustedPageHandlerTest,
@@ -5076,6 +5321,17 @@ IN_PROC_BROWSER_TEST_F(ReadAnythingUntrustedPageHandlerTest,
   EXPECT_TRUE(selection_applied.Get());
   histogram_tester.ExpectUniqueSample(
       "Accessibility.ReadAnything.RendererRequestForSelection.Result",
+      ReadAnythingRendererRequestResult::kAllowed,
+      /*expected_bucket_count=*/1);
+
+  // Copy succeeds on a local PDF: the tab's focused frame is a PDF frame.
+  GrantUserActivation(rfh);
+  base::UserActionTester user_action_tester;
+  handler_remote_->OnCopy();
+  handler_remote_.FlushForTesting();
+  EXPECT_EQ(user_action_tester.GetActionCount("Copy"), 1);
+  histogram_tester.ExpectUniqueSample(
+      "Accessibility.ReadAnything.RendererRequestForCopy.Result",
       ReadAnythingRendererRequestResult::kAllowed,
       /*expected_bucket_count=*/1);
 }
@@ -5452,6 +5708,64 @@ IN_PROC_BROWSER_TEST_F(
           read_anything::mojom::AiPlaybackNegativeFeedbackReasons::New()));
   EXPECT_EQ("AI Playback feedback has no reasons",
             bad_message_observer.WaitForBadMessage());
+}
+
+IN_PROC_BROWSER_TEST_F(ReadAnythingUntrustedPageHandlerAiPlaybackFeedbackTest,
+                       OnAiPlaybackFeedback_ShowsToastOnlyWhenAccepted) {
+  MockReadAloudService* service = SetUpService();
+  content::RenderFrameHost* rfh = web_contents_->GetPrimaryMainFrame();
+  ToastController* toast_controller = ToastController::From(browser());
+  ASSERT_TRUE(toast_controller);
+
+  // Rejected feedback should not show a confirmation toast.
+  EXPECT_CALL(*service, SendAiPlaybackFeedback)
+      .WillOnce(testing::Return(false));
+  GrantUserActivation(rfh);
+  SendPositiveFeedback();
+  EXPECT_FALSE(toast_controller->IsShowingToast());
+  testing::Mock::VerifyAndClearExpectations(service);
+
+  // Accepted positive feedback shows the confirmation toast.
+  EXPECT_CALL(*service, SendAiPlaybackFeedback).WillOnce(testing::Return(true));
+  GrantUserActivation(rfh);
+  SendPositiveFeedback();
+  EXPECT_TRUE(toast_controller->IsShowingToast());
+  EXPECT_EQ(toast_controller->GetCurrentToastId(),
+            ToastId::kReadAnythingAiPlaybackFeedback);
+  testing::Mock::VerifyAndClearExpectations(service);
+
+  // Accepted negative feedback also shows the confirmation toast.
+  toast_controller->ClearTabScopedToastsForTesting(/*is_navigation=*/false);
+  ASSERT_TRUE(base::test::RunUntil(
+      [&]() { return !toast_controller->IsShowingToast(); }));
+  EXPECT_CALL(*service, SendAiPlaybackFeedback).WillOnce(testing::Return(true));
+  GrantUserActivation(rfh);
+  read_anything::mojom::AiPlaybackNegativeFeedbackReasonsPtr reasons =
+      read_anything::mojom::AiPlaybackNegativeFeedbackReasons::New();
+  reasons->not_factually_correct = true;
+  SendNegativeFeedback(std::move(reasons));
+  EXPECT_TRUE(toast_controller->IsShowingToast());
+  EXPECT_EQ(toast_controller->GetCurrentToastId(),
+            ToastId::kReadAnythingAiPlaybackFeedback);
+  testing::Mock::VerifyAndClearExpectations(service);
+}
+
+IN_PROC_BROWSER_TEST_F(ReadAnythingUntrustedPageHandlerAiPlaybackFeedbackTest,
+                       OnAiPlaybackFeedback_DoesNotShowToastWhenTabInactive) {
+  MockReadAloudService* service = SetUpService();
+  content::RenderFrameHost* rfh = web_contents_->GetPrimaryMainFrame();
+  ToastController* toast_controller = ToastController::From(browser());
+  ASSERT_TRUE(toast_controller);
+  tabs::TabInterface* original_tab = browser()->GetActiveTabInterface();
+  ASSERT_TRUE(original_tab);
+
+  AddBlankTabAndShow(browser());
+  ASSERT_FALSE(original_tab->IsActivated());
+  EXPECT_CALL(*service, SendAiPlaybackFeedback).WillOnce(testing::Return(true));
+  GrantUserActivation(rfh);
+  SendPositiveFeedback();
+  EXPECT_FALSE(toast_controller->IsShowingToast());
+  testing::Mock::VerifyAndClearExpectations(service);
 }
 
 }  // namespace

@@ -6,6 +6,7 @@ import 'chrome://context-hub/app.js';
 
 import type {ContextHubAppElement} from 'chrome://context-hub/app.js';
 import {browserProxyFactory, PageHandlerRemote} from 'chrome://context-hub/context_hub.mojom-webui.js';
+import {browserProxyFactory as launchpadBrowserProxyFactory, PageHandlerRemote as LaunchpadPageHandlerRemote} from 'chrome://context-hub/launchpad.mojom-webui.js';
 import type {CrMenuSelectorElement} from 'chrome://resources/cr_elements/cr_menu_selector/cr_menu_selector.js';
 import {loadTimeData} from 'chrome://resources/js/load_time_data.js';
 import {assertEquals, assertNull, assertTrue} from 'chrome://webui-test/chai_assert.js';
@@ -14,6 +15,8 @@ import {microtasksFinished} from 'chrome://webui-test/test_util.js';
 
 suite('ContextHubApp', () => {
   let handler: TestMock<PageHandlerRemote>&PageHandlerRemote;
+  let launchpadHandler: TestMock<LaunchpadPageHandlerRemote>&
+      LaunchpadPageHandlerRemote;
   let app: ContextHubAppElement;
 
   function resetUrlAndStorage() {
@@ -31,7 +34,11 @@ suite('ContextHubApp', () => {
         'getAllMemoryBankEntries', Promise.resolve({entries: []}));
     handler.setResultFor(
         'getMemoryBankChatHistory', Promise.resolve({history: []}));
-    handler.setResultFor('getTasks', Promise.resolve({
+    const {instance} = browserProxyFactory.createForTest(handler);
+    browserProxyFactory.setInstance(instance);
+
+    launchpadHandler = TestMock.fromClass(LaunchpadPageHandlerRemote);
+    launchpadHandler.setResultFor('getTasks', Promise.resolve({
       tasks: [],
       metadata: {
         isGenerating: false,
@@ -39,8 +46,9 @@ suite('ContextHubApp', () => {
         hasError: false,
       },
     }));
-    const {instance} = browserProxyFactory.createForTest(handler);
-    browserProxyFactory.setInstance(instance);
+    const {instance: launchpadInstance} =
+        launchpadBrowserProxyFactory.createForTest(launchpadHandler);
+    launchpadBrowserProxyFactory.setInstance(launchpadInstance);
   });
 
   teardown(() => {
@@ -118,6 +126,46 @@ suite('ContextHubApp', () => {
         assertEquals('launchpad', getSelector().selected);
         assertTrue(!!app.shadowRoot.querySelector('ai-taskbox'));
         assertNull(app.shadowRoot.querySelector('memory-banks'));
-        assertEquals(1, handler.getCallCount('getTasks'));
+        assertEquals(1, launchpadHandler.getCallCount('getTasks'));
       });
+
+  test('renders record-replay side panel when side_panel=1', async () => {
+    const originalUrl = window.location.href;
+    const hadRecordReplay = loadTimeData.valueExists('kRecordReplay');
+    const previousRecordReplay =
+        hadRecordReplay ? loadTimeData.getBoolean('kRecordReplay') : false;
+    loadTimeData.overrideValues({kRecordReplay: true});
+    handler.setResultFor('getSkillRecordingState', Promise.resolve({
+      state: {
+        isRecording: false,
+        actions: [],
+        transcripts: [],
+        compiledPromptPreview: '',
+      },
+    }));
+    const sidePanelUrl = new URL(originalUrl);
+    sidePanelUrl.searchParams.set('side_panel', '1');
+    sidePanelUrl.hash = '#memory-banks';
+    window.history.replaceState(null, '', sidePanelUrl.toString());
+    try {
+      await createApp();
+
+      assertNull(app.shadowRoot.querySelector('aside'));
+      const contentArea = app.shadowRoot.querySelector('.content-area');
+      assertTrue(!!contentArea);
+      assertTrue(contentArea.classList.contains('side-panel'));
+      assertTrue(!!app.shadowRoot.querySelector('record-replay-side-panel'));
+      assertNull(app.shadowRoot.querySelector('record-replay'));
+
+      // Hash changes are ignored in side panel mode.
+      window.location.hash = '#topics';
+      window.dispatchEvent(new HashChangeEvent('hashchange'));
+      await microtasksFinished();
+      assertTrue(!!app.shadowRoot.querySelector('record-replay-side-panel'));
+      assertNull(app.shadowRoot.querySelector('topics-view'));
+    } finally {
+      window.history.replaceState(null, '', originalUrl);
+      loadTimeData.overrideValues({kRecordReplay: previousRecordReplay});
+    }
+  });
 });

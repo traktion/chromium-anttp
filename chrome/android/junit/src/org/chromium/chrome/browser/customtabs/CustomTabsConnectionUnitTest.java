@@ -101,6 +101,7 @@ import org.chromium.chrome.browser.browserservices.ui.splashscreen.trustedwebact
 import org.chromium.chrome.browser.browserservices.verification.ChromeOriginVerifier;
 import org.chromium.chrome.browser.browserservices.verification.ChromeOriginVerifierFactory;
 import org.chromium.chrome.browser.browserservices.verification.ChromeOriginVerifierJni;
+import org.chromium.chrome.browser.customtabs.apptabs.TabbedCctServiceApi;
 import org.chromium.chrome.browser.customtabs.content.EngagementSignalsHandler;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
 import org.chromium.chrome.browser.init.ChromeBrowserInitializer;
@@ -172,6 +173,7 @@ public class CustomTabsConnectionUnitTest {
     public void tearDown() {
         CustomTabsConnection.sSkipTabPrewarmingForTesting = false;
         ChromeOriginVerifier.clearCachedVerificationsForTesting();
+        RequestThrottler.purgeAllEntriesForTesting();
         ShadowBinder.reset();
         SessionDataHolder.getInstance().removeActiveHandler(mSessionHandler);
     }
@@ -1369,6 +1371,62 @@ public class CustomTabsConnectionUnitTest {
         assertNull(
                 mConnection.mClientManager.getPostMessageOriginForSessionForTesting(
                         SessionHolder.of(ownerToken4)));
+    }
+
+    @Test
+    public void testMayLaunchUrlAfterOnHandledIntentCancelsWarmup() {
+        initSession();
+        ShadowBinder.setCallingUid(Process.myUid());
+
+        ChromeBrowserInitializer mockInitializer = mock(ChromeBrowserInitializer.class);
+        when(mockInitializer.isFullBrowserInitialized()).thenReturn(false);
+        ChromeBrowserInitializer.setForTesting(mockInitializer);
+        ProfileManager.resetForTesting();
+        assertFalse(ProfileManager.isInitialized());
+
+        Uri url = Uri.parse("https://www.example.com");
+        assertTrue(
+                mConnection.mayLaunchUrl(
+                        mSession, url, /* extras= */ null, /* otherLikelyBundles= */ null));
+
+        // Cancel mWarmupTasks before the UI looper drains them.
+        mConnection.onHandledIntent(mSessionHolder, new Intent(Intent.ACTION_VIEW, url));
+
+        shadowOf(getMainLooper()).idle();
+
+        verify(mockInitializer, never()).handleSynchronousStartupWithGpuWarmUp();
+    }
+
+    @Test
+    @EnableFeatures(ChromeFeatureList.TABBED_CCT_IF_ENABLED_BY_EMBEDDER)
+    public void extraCommand_isTabbedCctAvailable_flagEnabled() {
+        Bundle result =
+                mConnection.extraCommand(
+                        TabbedCctServiceApi.EXTRA_COMMAND_IS_TABBED_CCT_AVAILABLE, Bundle.EMPTY);
+        assertNotNull(result);
+        assertTrue(result.getBoolean(TabbedCctServiceApi.KEY_IS_AVAILABLE, false));
+    }
+
+    @Test
+    @DisableFeatures(ChromeFeatureList.TABBED_CCT_IF_ENABLED_BY_EMBEDDER)
+    public void extraCommand_isTabbedCctAvailable_flagDisabled() {
+        Bundle result =
+                mConnection.extraCommand(
+                        TabbedCctServiceApi.EXTRA_COMMAND_IS_TABBED_CCT_AVAILABLE, null);
+        assertNotNull(result);
+        assertFalse(result.getBoolean(TabbedCctServiceApi.KEY_IS_AVAILABLE, true));
+    }
+
+    @Test
+    public void extraCommand_isAuthTabSupported_returnsTrue() {
+        Bundle result = mConnection.extraCommand(CustomTabsConnection.IS_AUTH_TAB_SUPPORTED, null);
+        assertNotNull(result);
+        assertTrue(result.getBoolean(CustomTabsConnection.AUTH_TAB_SUPPORTED_KEY, false));
+    }
+
+    @Test
+    public void extraCommand_unknownCommand_returnsNull() {
+        assertNull(mConnection.extraCommand("unknownCommand", Bundle.EMPTY));
     }
 
     private void registerPendingSessionWithBindablePostMessage(

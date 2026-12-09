@@ -100,17 +100,24 @@ AppendSignatureToHeaderAndPayload(std::string_view header_and_payload,
                                   base::span<const uint8_t> pubkey_spki,
                                   base::span<const uint8_t> signature);
 
+// Returns the URL used as the `aud` claim of a JWT sent to `destination_url`:
+// `destination_url` without its query and fragment.
+GURL NET_EXPORT GetAudienceUrl(const GURL& destination_url);
+
 // Returns true if `url`'s scheme is cryptographic or if it's localhost. This
 // uses the same definition of secure connections that cookies use.
 bool NET_EXPORT IsSecure(const GURL& url);
 
 // Translates a Chromium-native `OriginRelation` evaluated between a referring
 // origin and a destination URI into its W3C-standard HTTP string literal
-// representation
-// ("same-origin", "same-site", or "cross-site").
+// representation ("same-origin", "same-site", or "cross-site").
+// For a redirect, `url_chain` must hold the URLs the request already traversed:
+// per the Fetch Metadata spec, the result is the loosest relation across them
+// and `target_url`.
 NET_EXPORT std::string_view SecFetchSiteForReferringOrigin(
     const url::Origin& referring_origin,
-    const GURL& target_url);
+    const GURL& target_url,
+    base::span<const GURL> url_chain);
 
 // Returns the canonical .well-known/device-bound-sessions URL for `origin`.
 // Returns an empty GURL if `origin` is opaque.

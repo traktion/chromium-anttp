@@ -45,7 +45,6 @@ import org.chromium.chrome.browser.actor.ActorBackgroundActuationManager;
 import org.chromium.chrome.browser.actor.foreground_service.ActorForegroundServiceController;
 import org.chromium.chrome.browser.actor.notifications.ActorNotificationFactory;
 import org.chromium.chrome.browser.app.tabmodel.AsyncTabParamsManagerSingleton;
-import org.chromium.chrome.browser.app.tabwindow.TabWindowManagerSingleton;
 import org.chromium.chrome.browser.browserservices.SessionDataHolder;
 import org.chromium.chrome.browser.browserservices.intents.SessionHolder;
 import org.chromium.chrome.browser.browserservices.intents.WebappConstants;
@@ -53,6 +52,7 @@ import org.chromium.chrome.browser.customtabs.CustomTabIntentDataProvider;
 import org.chromium.chrome.browser.customtabs.CustomTabsConnection;
 import org.chromium.chrome.browser.customtabs.IncognitoCustomTabIntentDataProvider;
 import org.chromium.chrome.browser.document.ChromeLauncherActivity;
+import org.chromium.chrome.browser.dragdrop.ChromeDragDropUtils;
 import org.chromium.chrome.browser.externalnav.IntentWithRequestMetadataHandler;
 import org.chromium.chrome.browser.externalnav.IntentWithRequestMetadataHandler.RequestMetadata;
 import org.chromium.chrome.browser.flags.ChromeFeatureList;
@@ -118,11 +118,6 @@ public class IntentHandler {
 
     /** The tab id of the parent tab, if any. */
     public static final String EXTRA_PARENT_TAB_ID = "com.android.chrome.parent_tab_id";
-
-    /**
-     * Intent to bring the parent Activity back, if the parent Tab lives in a different Activity.
-     */
-    public static final String EXTRA_PARENT_INTENT = "com.android.chrome.parent_intent";
 
     /**
      * ComponentName of the parent Activity. Can be used by an Activity launched on top of another
@@ -328,8 +323,7 @@ public class IntentHandler {
             "org.chromium.chrome.browser.launched_via_chrome_launcher_activity";
 
     /** An enum to indicate whether the intent is created by link or tab. */
-    public static final String EXTRA_URL_DRAG_SOURCE =
-            "org.chromium.chrome.browser.url_drag_source";
+    public static final String EXTRA_URL_DRAG_SOURCE = ChromeDragDropUtils.EXTRA_URL_DRAG_SOURCE;
 
     /** The id of a dragged tab that attempts to launch the intent. */
     public static final String EXTRA_DRAGGED_TAB_ID = "org.chromium.chrome.browser.dragdrop.tab_id";
@@ -608,7 +602,10 @@ public class IntentHandler {
         String appId = IntentUtils.safeGetStringExtra(intent, Browser.EXTRA_APPLICATION_ID);
         @ExternalAppId int externalId = ExternalAppId.OTHER;
         if (appId == null) {
-            String url = getUrlFromIntent(intent);
+            String url =
+                    ChromeFeatureList.sClankStartupTabOptimizations.isEnabled()
+                            ? getTargetUrlFromIntent(intent)
+                            : getUrlFromIntent(intent);
             String referrer = getReferrerUrl(intent);
             if (url != null && url.startsWith(TWITTER_LINK_PREFIX)) {
                 externalId = ExternalAppId.TWITTER;
@@ -1385,6 +1382,31 @@ public class IntentHandler {
         }
     }
 
+    private static @Nullable String extractRawShareUrls(Intent intent, List<String> outUrls) {
+        if (!Intent.ACTION_SEND.equals(intent.getAction())
+                || !"text/plain".equals(intent.getType())) {
+            return null;
+        }
+
+        String text = IntentUtils.safeGetStringExtra(intent, Intent.EXTRA_TEXT);
+        if (!TextUtils.isEmpty(text)) {
+            extractStringsWithPrefix(text, UrlConstants.HTTP_URL_PREFIX, outUrls);
+            extractStringsWithPrefix(text, UrlConstants.HTTPS_URL_PREFIX, outUrls);
+        }
+        return text;
+    }
+
+    private static @Nullable String resolveShareTextToUrl(String text, Profile profile) {
+        AutocompleteMatch match = AutocompleteCoordinator.classify(profile, text);
+        if (match != null && !ExternalIntentUrlChecker.isUnsafeExternalIntentUrl(match.getUrl())) {
+            return match.getUrl().getSpec();
+        }
+
+        String searchUrl =
+                TemplateUrlServiceFactory.getForProfile(profile).getUrlForSearchQuery(text);
+        return TextUtils.isEmpty(searchUrl) ? null : searchUrl;
+    }
+
     /**
      * Extract all raw URLs from the Share intent text.
      *
@@ -1393,57 +1415,51 @@ public class IntentHandler {
      * query with the default search engine.
      *
      * @param intent Intent to examine.
+     * @param profile Profile to use for autocomplete and search engine resolution.
      * @return List of URLs from the intent, or an empty list if no URL could be found.
      */
-    public static List<String> getAllUrlsFromShareIntent(Intent intent) {
+    public static List<String> getAllUrlsFromShareIntent(Intent intent, Profile profile) {
         List<String> urls = new ArrayList<>();
-        if (!Intent.ACTION_SEND.equals(intent.getAction())
-                || !"text/plain".equals(intent.getType())) {
+        String text = extractRawShareUrls(intent, urls);
+        if (!urls.isEmpty()
+                || TextUtils.isEmpty(text)
+                || !BrowserStartupController.getInstance().isFullBrowserStarted()
+                || !profile.isNativeInitialized()
+                || profile.shutdownStarted()) {
             return urls;
         }
 
-        String text = IntentUtils.safeGetStringExtra(intent, Intent.EXTRA_TEXT);
-        if (!TextUtils.isEmpty(text)) {
-            extractStringsWithPrefix(text, UrlConstants.HTTP_URL_PREFIX, urls);
-            extractStringsWithPrefix(text, UrlConstants.HTTPS_URL_PREFIX, urls);
+        String resolvedUrl = resolveShareTextToUrl(text, profile);
+        if (resolvedUrl != null) {
+            urls.add(resolvedUrl);
         }
-
-        if (!urls.isEmpty()) {
-            return urls;
-        }
-
-        if (TextUtils.isEmpty(text)
-                || !BrowserStartupController.getInstance().isFullBrowserStarted()) {
-            return urls;
-        }
-
-        Profile profile = ProfileManager.getLastUsedRegularProfile();
-        AutocompleteMatch match = AutocompleteCoordinator.classify(profile, text);
-        if (match != null && !ExternalIntentUrlChecker.isUnsafeExternalIntentUrl(match.getUrl())) {
-            urls.add(match.getUrl().getSpec());
-            return urls;
-        }
-
-        urls.add(TemplateUrlServiceFactory.getForProfile(profile).getUrlForSearchQuery(text));
         return urls;
     }
 
     /**
      * Extract a raw URL from the Share intent text.
      *
-     * <p>Like {@link #getAllUrlsFromShareIntent(Intent)}, but returns a single URL.
+     * <p>Like {@link #getAllUrlsFromShareIntent(Intent, Profile)}, but returns a single URL.
      *
      * @param intent Intent to examine.
      * @return URL from the intent, or null if no URL could be found.
      */
     public static @Nullable String getUrlFromShareIntent(Intent intent) {
-        List<String> urls = getAllUrlsFromShareIntent(intent);
-        if (urls.isEmpty()) {
+        List<String> urls = new ArrayList<>();
+        String text = extractRawShareUrls(intent, urls);
+        if (!urls.isEmpty()) {
+            // If multiple URLs are present, somewhat arbitrarily pick the last one (preferring
+            // https) - share actions seem to usually put the URL at the end.
+            return urls.get(urls.size() - 1);
+        }
+
+        if (TextUtils.isEmpty(text)
+                || !BrowserStartupController.getInstance().isFullBrowserStarted()) {
             return null;
         }
-        // If multiple URLs are present, somewhat arbitrarily pick the last one (preferring
-        // https) - share actions seem to usually put the URL at the end.
-        return urls.get(urls.size() - 1);
+
+        // TODO(crbug.com/592158878): Pass Profile from post-native callers instead.
+        return resolveShareTextToUrl(text, ProfileManager.getLastUsedRegularProfile());
     }
 
     private static @Nullable String getUrlForWebapp(@Nullable Intent intent) {
@@ -1530,7 +1546,15 @@ public class IntentHandler {
      */
     @VisibleForTesting
     static boolean isIntentForMhtmlFileOrContent(Intent intent) {
-        String url = getUrlFromIntent(intent);
+        return isIntentForMhtmlFileOrContent(intent, getUrlFromIntent(intent));
+    }
+
+    /**
+     * @param intent An Intent to be checked.
+     * @param url The URL already extracted from the intent, or null.
+     * @return Whether the intent has a file:// or content:// URL with MHTML MIME type.
+     */
+    static boolean isIntentForMhtmlFileOrContent(Intent intent, @Nullable String url) {
         if (url == null) return false;
         String scheme = ExternalNavigationHandler.getSanitizedUrlScheme(url);
         boolean isContentUriScheme = TextUtils.equals(scheme, UrlConstants.CONTENT_SCHEME);
@@ -1759,11 +1783,6 @@ public class IntentHandler {
 
         if (isChromeUi) intent.putExtra(Browser.EXTRA_CREATE_NEW_TAB, true);
 
-        Activity parentActivity = getActivityForTabId(parentId);
-        if (parentActivity != null && parentActivity.getIntent() != null) {
-            intent.putExtra(IntentHandler.EXTRA_PARENT_INTENT, parentActivity.getIntent());
-        }
-
         if (asyncParams.getRequestId() != null) {
             intent.putExtra(
                     ServiceTabLauncher.LAUNCH_REQUEST_ID_EXTRA,
@@ -1771,19 +1790,6 @@ public class IntentHandler {
         }
 
         intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-    }
-
-    /**
-     * Returns the running Activity that owns the given Tab, null if the Activity couldn't be found.
-     */
-    private static @Nullable Activity getActivityForTabId(int id) {
-        if (id == Tab.INVALID_TAB_ID) return null;
-
-        Tab tab = TabWindowManagerSingleton.getInstance().getTabById(id);
-        if (tab == null) return null;
-
-        Context tabContext = tab.getContext();
-        return (tabContext instanceof Activity activity) ? activity : null;
     }
 
     /**

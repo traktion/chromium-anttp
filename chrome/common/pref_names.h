@@ -577,6 +577,11 @@ inline constexpr char kVoiceTypingHotkey[] = "browser.voice_typing_hotkey";
 inline constexpr char kVoiceTypingPressAndHoldHotkey[] =
     "browser.voice_typing_press_and_hold_hotkey";
 
+// Boolean pref indicating whether Dictation should use the on-device speech
+// recognition model.
+inline constexpr char kVoiceTypingOnDeviceEnabled[] =
+    "browser.voice_typing_on_device_enabled";
+
 // Comma separated list of domain names (e.g. "google.com,school.edu").
 // When this pref is set, the user will be able to access Google Apps
 // only using an account that belongs to one of the domains from this pref.
@@ -1561,6 +1566,11 @@ inline constexpr char kNtpCollapsedSnapshotDocument[] =
 
 // Keeps track of sync promo collapsed state in the Other Devices menu.
 inline constexpr char kNtpCollapsedSyncPromo[] = "ntp.collapsed_sync_promo";
+
+// Int64 time in ms since the Unix epoch when the user last reopened an entry
+// picked from a recently closed list.
+inline constexpr char kRecentlyClosedLastReopenTimeUnixEpochMillis[] =
+    "recently_closed.last_reopen_time_unix_epoch_millis";
 #endif  // BUILDFLAG(IS_ANDROID)
 
 // Number of times the user has opened the side panel with the customize chrome
@@ -1596,8 +1606,6 @@ inline constexpr char kNtpMicrosoftFilesModuleRetryAfterTime[] =
 inline constexpr char kNtpModulesOrder[] = "NewTabPage.ModulesOrder";
 // Whether NTP modules are visible.
 inline constexpr char kNtpModulesVisible[] = "NewTabPage.ModulesVisible";
-// Whether the AI action chips are visible in the NTP.
-inline constexpr char kNtpToolChipsVisible[] = "NewTabPage.ToolChipsVisible";
 // Dictionary of number of times a module has loaded.
 inline constexpr char kNtpModulesLoadedCountDict[] =
     "NewTabPage.ModulesLoadedCountDict";

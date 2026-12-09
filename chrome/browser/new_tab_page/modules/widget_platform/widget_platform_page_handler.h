@@ -6,6 +6,7 @@
 #define CHROME_BROWSER_NEW_TAB_PAGE_MODULES_WIDGET_PLATFORM_WIDGET_PLATFORM_PAGE_HANDLER_H_
 
 #include <cstdint>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -26,12 +27,17 @@ namespace ntp {
 // Built-in preset ID for the initial default preset (zero modules enabled).
 inline constexpr char kClassicWidgetPresetId[] = "classic";
 
+// Built-in preset ID for the productivity preset (Google Calendar, Drive, and
+// Launchpad enabled at default size).
+inline constexpr char kProductivityWidgetPresetId[] = "productivity";
+
 // Defaults for a widget's grid span (`col_span` x `row_span`).
 inline constexpr uint8_t kDefaultWidgetColSpan = 1;
 inline constexpr uint8_t kDefaultWidgetRowSpan = 1;
 
 // Dictionary keys inside `ntp_prefs::kNtpWidgetPlatformPresets`.
 inline constexpr char kWidgetPlatformActivePresetIdKey[] = "active_preset_id";
+inline constexpr char kWidgetPlatformPreviewingKey[] = "previewing";
 inline constexpr char kWidgetPlatformPresetsKey[] = "presets";
 inline constexpr char kWidgetPresetLayoutKey[] = "layout";
 inline constexpr char kWidgetIdKey[] = "widget_id";
@@ -39,11 +45,19 @@ inline constexpr char kWidgetColSpanKey[] = "col_span";
 inline constexpr char kWidgetRowSpanKey[] = "row_span";
 inline constexpr char kWidgetEnabledKey[] = "enabled";
 
+// Updates the `enabled` state of `module_ids` in the active preset stored in
+// `ntp_prefs::kNtpWidgetPlatformPresets`. Re-enabled modules preserve their
+// saved size and are moved to the end of the layout.
+void SetWidgetModulesDisabled(PrefService* pref_service,
+                              const std::vector<std::string>& module_ids,
+                              bool disabled);
+
 }  // namespace ntp
 
-// Handles Mojo requests for NTP widget platform layout and presets backed by
-// `ntp_prefs::kNtpWidgetPlatformPresets`. Observes pref changes so all open
-// NTP tabs and Customize Chrome side panels stay in sync.
+// Handles Mojo requests for NTP widget platform layout, presets (backed by
+// `ntp_prefs::kNtpWidgetPlatformPresets`), and Focus Mode (backed by
+// `ntp_prefs::kNtpFocusModeEnabled`). Observes pref changes so all open NTP
+// tabs and Customize Chrome side panels stay in sync.
 class WidgetPlatformPageHandler
     : public ntp::widget_platform::mojom::PageHandler {
  public:
@@ -63,11 +77,24 @@ class WidgetPlatformPageHandler
 
   // ntp::widget_platform::mojom::PageHandler:
   void UpdateWidgetPlatformState() override;
+  void RecordOnboardingImpression() override;
+  void SetWidgetSize(
+      const std::string& module_id,
+      ntp::widget_platform::mojom::WidgetSizePtr new_size) override;
+  void SetWidgetPosition(
+      const std::string& module_id,
+      const std::optional<std::string>& insert_before_module_id) override;
+  void SetActiveWidgetPreset(const std::string& preset_id,
+                             bool previewing) override;
+  void UpdatePresetDetails() override;
+  void SetFocusModeEnabled(bool enabled) override;
+  void UpdateFocusModeEnabled() override;
 
  private:
   // Pushes the current `WidgetPlatformState` snapshot to `page_` without
   // modifying `pref_service_`.
   void PushWidgetPlatformState();
+  bool IsFocusModeEnabled() const;
 
   raw_ptr<PrefService> const pref_service_;
   std::set<std::string> eligible_module_ids_;

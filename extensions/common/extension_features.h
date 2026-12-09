@@ -5,6 +5,8 @@
 #ifndef EXTENSIONS_COMMON_EXTENSION_FEATURES_H_
 #define EXTENSIONS_COMMON_EXTENSION_FEATURES_H_
 
+#include <string>
+
 #include "base/feature_list.h"
 #include "base/metrics/field_trial_params.h"
 #include "extensions/buildflags/buildflags.h"
@@ -67,6 +69,23 @@ BASE_DECLARE_FEATURE(kApiContextualTasksPrivateAba);
 
 // Controls the availability of the glicPrivate API.
 BASE_DECLARE_FEATURE(kApiGlicPrivate);
+
+// Controls the availability of conversation management and tab sharing in the
+// glicPrivate API (`glicPrivate.tabSharing`).
+BASE_DECLARE_FEATURE(kApiGlicPrivateTabSharing);
+
+// Feature parameters configuring the tab-sharing upload endpoints and OAuth2
+// scope for `kApiGlicPrivateTabSharing`. Consumers must validate any overridden
+// URLs (HTTPS and Google domain) before attaching an OAuth2 token.
+//
+// ProcessFile gRPC endpoint URL for uploading tab context metadata.
+extern const base::FeatureParam<std::string> kGlicTabSharingUploadGrpcUrlParam;
+// Scotty blob upload endpoint URL for uploading page context payloads.
+extern const base::FeatureParam<std::string>
+    kGlicTabSharingUploadScottyUrlParam;
+// OAuth2 scope requested when authenticating tab-sharing uploads.
+extern const base::FeatureParam<std::string>
+    kGlicTabSharingUploadOAuth2ScopeParam;
 
 // Controls the availability of the
 // `enterprise.reportingPrivate.onDataMaskingRulesTriggered` API.
@@ -131,6 +150,10 @@ BASE_DECLARE_FEATURE(kApiDesktopAndroidNativeMessagingBypassExtensionAllowlist);
 // Controls the availability of the `sidebar` manifest key and the
 // `chrome.sidebar` API.
 BASE_DECLARE_FEATURE(kApiSidebar);
+
+// Controls the availability of the `agent` manifest key and the `chrome.agent`
+// API.
+BASE_DECLARE_FEATURE(kApiAgent);
 
 ///////////////////////////////////////////////////////////////////////////////
 // Other Features
@@ -423,14 +446,6 @@ BASE_DECLARE_FEATURE(kWebRequestSecurityInfo);
 // avoids unnecessary performance overhead and restores navigation
 // optimizations like preconnect.
 BASE_DECLARE_FEATURE(kOptimizeWebRequestProxy);
-
-// When enabled, the browser dispatches blocking webRequest events once per
-// renderer context (using the parent event name) instead of once per listener
-// (using per-listener synthetic sub-event names). The renderer matches
-// listeners itself, reports each blocking listener's response via the
-// `webRequestInternal.eventHandled` function, and signals completion with a
-// single `WebRequestHost.EventHandlingDone` mojo call per target.
-BASE_DECLARE_FEATURE(kWebRequestPerContextEventDispatch);
 
 // If enabled, `HashedExtensionId` uses SHA-256 hashes instead of SHA-1.
 BASE_DECLARE_FEATURE(kUseSha256ForExtensionHashes);
