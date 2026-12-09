@@ -34,6 +34,10 @@
 #include "chrome/common/url_constants.h"
 #include "chrome/grit/common_resources.h"
 #include "chrome/grit/generated_resources.h"
+#include "components/anttp/buildflags.h"
+#if BUILDFLAG(ENABLE_ANTTP)
+#include "components/anttp/common/anttp_schemes.h"
+#endif  // BUILDFLAG(ENABLE_ANTTP)
 #include "components/crash/core/common/crash_key.h"
 #include "components/embedder_support/origin_trials/origin_trial_policy_impl.h"
 #include "components/heap_profiling/in_process/child_process_snapshot_controller.h"
@@ -203,6 +207,9 @@ static const char* const kChromeStandardURLSchemes[] = {
 };
 
 void ChromeContentClient::AddAdditionalSchemes(Schemes* schemes) {
+#if BUILDFLAG(ENABLE_ANTTP)
+  anttp::RegisterSchemes(schemes);
+#endif  // BUILDFLAG(ENABLE_ANTTP)
   for (auto* standard_scheme : kChromeStandardURLSchemes)
     schemes->standard_schemes.push_back(standard_scheme);
 

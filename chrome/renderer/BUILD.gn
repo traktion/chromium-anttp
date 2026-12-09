@@ -141,6 +141,8 @@ static_library("renderer") {
     "//chrome/services/speech/buildflags",
     "//components/actor/core:features",
     "//components/actor/core:task_id",
+    "//components/anttp:buildflags",
+    "//components/anttp/renderer",
     "//components/autofill/content/renderer",
     "//components/autofill/core/common:features",
     "//components/base32",

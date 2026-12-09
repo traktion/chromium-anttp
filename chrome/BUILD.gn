@@ -1703,6 +1703,8 @@ group("dependencies") {
     "//chrome/gpu",
     "//chrome/renderer",
     "//chrome/utility",
+    "//components/anttp:buildflags",
+    "//components/anttp/common",
     "//components/crash/core/app",
     "//components/devtools/devtools_pipe",
     "//components/memory_system",

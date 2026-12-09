@@ -263,6 +263,11 @@ class NET_EXPORT CookieMonster : public CookieStore {
   // SetCookieableSchemes().
   static std::vector<std::string> GetDefaultCookieableSchemes();
 
+  // Adds `scheme` to GetDefaultCookieableSchemes() for every CookieMonster
+  // created afterwards. For embedders with http-like schemes. Must be called
+  // at startup, before any CookieMonster exists or other threads start.
+  static void AddDefaultCookieableScheme(std::string_view scheme);
+
   // Find a key based on the given domain, which will be used to find all
   // cookies potentially relevant to it. This is used for lookup in cookies_ as
   // well as for PersistentCookieStore::LoadCookiesForKey. See comment on keys

@@ -1,0 +1,21 @@
+# Copyright 2026 The Chromium Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+import("//build/buildflag_header.gni")
+import("//components/anttp/buildflags.gni")
+import("//testing/test.gni")
+
+buildflag_header("buildflags") {
+  header = "buildflags.h"
+  flags = [ "ENABLE_ANTTP=$enable_anttp" ]
+}
+
+# Standalone runner for quick local iteration. The same tests also run in
+# components_unittests.
+test("anttp_unittests") {
+  deps = [
+    "//base/test:run_all_unittests",
+    "//components/anttp/common:unit_tests",
+  ]
+}

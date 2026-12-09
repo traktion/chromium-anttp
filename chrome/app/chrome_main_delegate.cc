@@ -62,6 +62,10 @@
 #include "chrome/common/url_constants.h"
 #include "chrome/grit/generated_resources.h"
 #include "chrome/renderer/chrome_content_renderer_client.h"
+#include "components/anttp/buildflags.h"
+#if BUILDFLAG(ENABLE_ANTTP)
+#include "components/anttp/common/anttp_switches.h"
+#endif  // BUILDFLAG(ENABLE_ANTTP)
 #include "components/component_updater/component_updater_paths.h"
 #include "components/content_settings/core/common/content_settings_pattern.h"
 #include "components/crash/core/app/crash_reporter_client.h"
@@ -1281,6 +1285,10 @@ void ChromeMainDelegate::SetupTracing() {
 }
 
 std::optional<int> ChromeMainDelegate::BasicStartupComplete() {
+#if BUILDFLAG(ENABLE_ANTTP) && !defined(BUILDING_CHROME_RENDERER)
+  anttp::ApplyDefaultSwitches(base::CommandLine::ForCurrentProcess());
+#endif
+
   crash_reporter::InitializeCrashKeys();
 
 #if BUILDFLAG(IS_CHROMEOS)

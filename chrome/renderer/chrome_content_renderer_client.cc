@@ -75,6 +75,10 @@
 #include "chrome/renderer/webui_browser/webui_browser_renderer_extension.h"
 #include "chrome/renderer/worker_content_settings_client.h"
 #include "chrome/services/speech/buildflags/buildflags.h"
+#include "components/anttp/buildflags.h"
+#if BUILDFLAG(ENABLE_ANTTP)
+#include "components/anttp/renderer/anttp_renderer.h"
+#endif  // BUILDFLAG(ENABLE_ANTTP)
 #include "components/autofill/content/renderer/autofill_agent.h"
 #include "components/autofill/content/renderer/password_autofill_agent.h"
 #include "components/autofill/content/renderer/password_generation_agent.h"
@@ -430,6 +434,10 @@ ChromeContentRendererClient::~ChromeContentRendererClient() = default;
 
 void ChromeContentRendererClient::RenderThreadStarted() {
   RenderThread* thread = RenderThread::Get();
+
+#if BUILDFLAG(ENABLE_ANTTP)
+  anttp::RegisterRendererSchemes();
+#endif  // BUILDFLAG(ENABLE_ANTTP)
 
   main_thread_profiler_->SetAuxUnwinderFactory(base::BindRepeating(
       &CreateV8Unwinder, base::Unretained(v8::Isolate::GetCurrent())));

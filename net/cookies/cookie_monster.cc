@@ -73,6 +73,7 @@
 #include "base/metrics/field_trial.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/metrics/histogram_macros.h"
+#include "base/no_destructor.h"
 #include "base/notreached.h"
 #include "base/rand_util.h"
 #include "base/strings/strcat.h"
@@ -721,9 +722,27 @@ void CookieMonster::SetPersistSessionCookies(bool persist_session_cookies) {
   persist_session_cookies_ = persist_session_cookies;
 }
 
+namespace {
+
+std::vector<std::string>& DefaultCookieableSchemes() {
+  static base::NoDestructor<std::vector<std::string>> schemes(
+      std::vector<std::string>{"http", "https", "ws", "wss"});
+  return *schemes;
+}
+
+}  // namespace
+
 // static
 std::vector<std::string> CookieMonster::GetDefaultCookieableSchemes() {
-  return std::vector<std::string>{"http", "https", "ws", "wss"};
+  return DefaultCookieableSchemes();
+}
+
+// static
+void CookieMonster::AddDefaultCookieableScheme(std::string_view scheme) {
+  std::vector<std::string>& schemes = DefaultCookieableSchemes();
+  if (!std::ranges::contains(schemes, scheme)) {
+    schemes.emplace_back(scheme);
+  }
 }
 
 CookieChangeDispatcher& CookieMonster::GetChangeDispatcher() {

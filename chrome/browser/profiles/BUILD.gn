@@ -589,6 +589,8 @@ source_set("profile_io_data") {
     "//base",
     "//chrome/common",
     "//chrome/common:buildflags",
+    "//components/anttp:buildflags",
+    "//components/anttp/browser",
     "//components/web_distiller/core",
     "//extensions/buildflags",
     "//net:buildflags",

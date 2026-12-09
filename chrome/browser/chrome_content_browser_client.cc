@@ -256,6 +256,11 @@
 #include "chrome/common/webui_url_constants.h"
 #include "chrome/installer/util/google_update_settings.h"
 #include "components/actor/core/actor_features.h"
+#include "components/anttp/buildflags.h"
+#if BUILDFLAG(ENABLE_ANTTP)
+#include "components/anttp/browser/anttp_content_browser.h"
+#include "components/anttp/common/anttp_constants.h"
+#endif  // BUILDFLAG(ENABLE_ANTTP)
 #include "components/autofill/core/common/autofill_features.h"
 #include "components/autofill/core/common/autofill_switches.h"
 #include "components/blocked_content/popup_blocker.h"
@@ -6582,6 +6587,12 @@ mojo::PendingRemote<network::mojom::URLLoaderFactory>
 ChromeContentBrowserClient::CreateNonNetworkNavigationURLLoaderFactory(
     const std::string& scheme,
     content::FrameTreeNodeId frame_tree_node_id) {
+#if BUILDFLAG(ENABLE_ANTTP)
+  if (scheme == anttp::kAnttpScheme) {
+    return anttp::CreateNavigationURLLoaderFactory(scheme, frame_tree_node_id);
+  }
+#endif  // BUILDFLAG(ENABLE_ANTTP)
+
 #if BUILDFLAG(ENABLE_EXTENSIONS_CORE) || BUILDFLAG(IS_CHROMEOS) || \
     !BUILDFLAG(IS_ANDROID)
   content::WebContents* web_contents =
@@ -6688,6 +6699,10 @@ void ChromeContentBrowserClient::
   CHECK(browser_context, base::NotFatalUntil::M163);
   CHECK(factories, base::NotFatalUntil::M163);
 
+#if BUILDFLAG(ENABLE_ANTTP)
+  anttp::RegisterBrowserURLLoaderFactories(browser_context, factories);
+#endif  // BUILDFLAG(ENABLE_ANTTP)
+
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || \
     BUILDFLAG(IS_CHROMEOS)
   if (content::AreIsolatedWebAppsEnabled(browser_context) &&
@@ -6734,6 +6749,10 @@ void ChromeContentBrowserClient::
         NonNetworkURLLoaderFactoryMap* factories) {
   CHECK(browser_context, base::NotFatalUntil::M163);
   CHECK(factories, base::NotFatalUntil::M163);
+
+#if BUILDFLAG(ENABLE_ANTTP)
+  anttp::RegisterBrowserURLLoaderFactories(browser_context, factories);
+#endif  // BUILDFLAG(ENABLE_ANTTP)
 
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_MAC) || BUILDFLAG(IS_LINUX) || \
     BUILDFLAG(IS_CHROMEOS)
@@ -6986,6 +7005,11 @@ void ChromeContentBrowserClient::
         int render_frame_id,
         const std::optional<url::Origin>& request_initiator_origin,
         NonNetworkURLLoaderFactoryMap* factories) {
+#if BUILDFLAG(ENABLE_ANTTP)
+  anttp::RegisterSubresourceURLLoaderFactories(
+      render_process_id, render_frame_id, request_initiator_origin, factories);
+#endif  // BUILDFLAG(ENABLE_ANTTP)
+
 #if BUILDFLAG(IS_CHROMEOS) || BUILDFLAG(ENABLE_EXTENSIONS_CORE) || \
     !BUILDFLAG(IS_ANDROID)
   content::RenderFrameHost* frame_host =
@@ -7214,6 +7238,9 @@ ChromeContentBrowserClient::WillCreateURLLoaderRequestInterceptors(
     scoped_refptr<base::SequencedTaskRunner> navigation_response_task_runner) {
   std::vector<std::unique_ptr<content::URLLoaderRequestInterceptor>>
       interceptors;
+#if BUILDFLAG(ENABLE_ANTTP)
+  interceptors.push_back(anttp::CreateRedirectInterceptor());
+#endif  // BUILDFLAG(ENABLE_ANTTP)
 #if BUILDFLAG(ENABLE_OFFLINE_PAGES)
   interceptors.push_back(
       std::make_unique<offline_pages::OfflinePageURLLoaderRequestInterceptor>(

@@ -1,0 +1,9 @@
+include_rules = [
+  "+components/prefs",
+  "+content/public/browser",
+  "+content/public/common",
+  "+mojo/public/cpp",
+  "+net",
+  "+services/network/public",
+  "+url",
+]

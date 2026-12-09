@@ -31,6 +31,7 @@
 #include "chrome/common/chrome_switches.h"
 #include "chrome/grit/branded_strings.h"
 #include "chrome/grit/generated_resources.h"
+#include "components/anttp/buildflags.h"
 #include "components/autofill/core/common/autofill_switches.h"
 #include "components/bidi_mapper/buildflags.h"
 #include "components/history_clusters/core/file_clustering_backend.h"
@@ -74,6 +75,10 @@
 #include "components/actor/core/actor_switches.h"
 #include "components/tabs/public/tab_interface.h"
 #include "services/device/public/cpp/hid/hid_switches.h"
+#endif
+
+#if BUILDFLAG(ENABLE_ANTTP)
+#include "components/anttp/common/anttp_switches.h"
 #endif
 
 #if BUILDFLAG(ENABLE_BIDI_MAPPER)
@@ -317,6 +322,13 @@ void ShowBadFlagsPrompt(content::WebContents* web_contents) {
 #if !BUILDFLAG(IS_ANDROID)
   for (const char* flag : kBadFlags) {
     if (base::CommandLine::ForCurrentProcess()->HasSwitch(flag)) {
+#if BUILDFLAG(ENABLE_ANTTP)
+      // anttp's own defaults (e.g. its DNS lockdown) are not user-set flags.
+      if (anttp::IsDefaultSwitchValue(*base::CommandLine::ForCurrentProcess(),
+                                      flag)) {
+        continue;
+      }
+#endif  // BUILDFLAG(ENABLE_ANTTP)
       ShowBadFlagsInfoBar(web_contents, IDS_BAD_FLAGS_WARNING_MESSAGE, flag);
       return;
     }
