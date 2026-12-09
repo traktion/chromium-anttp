@@ -261,6 +261,8 @@ static_library("common_lib") {
   ]
 
   deps = [
+    "//components/anttp:buildflags",
+    "//components/anttp/common",
     "//components/cdm/common:buildflags",
     "//components/crash/core/app",
     "//components/google/core/common",

@@ -109,6 +109,10 @@
 #include "chrome/common/buildflags.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/common/secure_origin_allowlist.h"
+#include "components/anttp/buildflags.h"
+#if BUILDFLAG(ENABLE_ANTTP)
+#include "components/anttp/browser/anttp_prefs.h"
+#endif  // BUILDFLAG(ENABLE_ANTTP)
 #include "components/autofill/core/common/autofill_prefs.h"
 #include "components/blocked_content/safe_browsing_triggered_popup_blocker.h"
 #include "components/breadcrumbs/core/breadcrumbs_status.h"
@@ -2710,6 +2714,10 @@ void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry,
 #endif  // BUILDFLAG(IS_ANDROID)
 
   registry->RegisterBooleanPref(prefs::kStaticStorageQuotaEnabled, false);
+
+#if BUILDFLAG(ENABLE_ANTTP)
+  anttp::OverrideProfilePrefDefaults(registry);
+#endif  // BUILDFLAG(ENABLE_ANTTP)
 }
 
 void RegisterUserProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {

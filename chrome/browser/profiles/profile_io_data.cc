@@ -11,6 +11,10 @@
 #include "build/build_config.h"
 #include "chrome/common/buildflags.h"
 #include "chrome/common/url_constants.h"
+#include "components/anttp/buildflags.h"
+#if BUILDFLAG(ENABLE_ANTTP)
+#include "components/anttp/browser/anttp_content_browser.h"
+#endif  // BUILDFLAG(ENABLE_ANTTP)
 #include "components/web_distiller/core/url_constants.h"
 #include "extensions/buildflags/buildflags.h"
 #include "net/net_buildflags.h"
@@ -63,6 +67,11 @@ bool ProfileIOData::IsHandledProtocol(std::string_view scheme) {
         // BUILDFLAG(IS_CHROMEOS)
   });
 
+#if BUILDFLAG(ENABLE_ANTTP)
+  if (anttp::IsHandledProtocol(scheme)) {
+    return true;
+  }
+#endif  // BUILDFLAG(ENABLE_ANTTP)
   return kProtocolList.contains(scheme);
 }
 

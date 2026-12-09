@@ -105,6 +105,10 @@
 #include "chrome/common/url_constants.h"
 #include "chrome/grit/branded_strings.h"
 #include "chrome/installer/util/google_update_settings.h"
+#include "components/anttp/buildflags.h"
+#if BUILDFLAG(ENABLE_ANTTP)
+#include "components/anttp/browser/anttp_content_browser.h"
+#endif  // BUILDFLAG(ENABLE_ANTTP)
 #include "components/application_locale_storage/application_locale_storage.h"
 #include "components/breadcrumbs/core/application_breadcrumbs_logger.h"
 #include "components/breadcrumbs/core/breadcrumb_persistent_storage_util.h"
@@ -408,6 +412,10 @@ void BrowserProcessImpl::Init() {
 #if BUILDFLAG(ENABLE_PRINTING)
   print_job_manager_ = std::make_unique<printing::PrintJobManager>();
 #endif
+
+#if BUILDFLAG(ENABLE_ANTTP)
+  anttp::RegisterWebSafeScheme();
+#endif  // BUILDFLAG(ENABLE_ANTTP)
 
 #if BUILDFLAG(ENABLE_WEBUI_NTP)
   if (search::IsInstantExtendedAPIEnabled()) {

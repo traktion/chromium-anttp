@@ -1,0 +1,27 @@
+# Copyright 2026 The Chromium Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+static_library("browser") {
+  sources = [
+    "anttp_content_browser.cc",
+    "anttp_content_browser.h",
+    "anttp_prefs.cc",
+    "anttp_prefs.h",
+    "anttp_redirect_interceptor.cc",
+    "anttp_redirect_interceptor.h",
+    "anttp_url_loader_factory.cc",
+    "anttp_url_loader_factory.h",
+  ]
+  deps = [
+    "//base",
+    "//components/anttp/common",
+    "//components/prefs",
+    "//content/public/browser",
+    "//mojo/public/cpp/bindings",
+    "//net",
+    "//services/network/public/cpp",
+    "//services/network/public/mojom",
+    "//url",
+  ]
+}
