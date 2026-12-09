@@ -127,4 +127,10 @@ void ApplyDefaultSwitches(base::CommandLine* command_line) {
   MergeDisabledFeatures(command_line);
 }
 
+bool IsDefaultSwitchValue(const base::CommandLine& command_line,
+                          std::string_view name) {
+  return name == network::switches::kHostResolverRules &&
+         command_line.GetSwitchValueASCII(name) == kDefaultHostResolverRules;
+}
+
 }  // namespace anttp

@@ -55,6 +55,7 @@ Behind the `enable_anttp` GN arg (default true). Embedder hooks in `//chrome`:
 | `chrome/browser/browser_process_impl.cc` | `anttp::RegisterWebSafeScheme()` |
 | `chrome/browser/prefs/browser_prefs.cc` | `anttp::OverrideProfilePrefDefaults()` |
 | `chrome/renderer/chrome_content_renderer_client.cc` | `anttp::RegisterRendererSchemes()` |
+| `chrome/browser/ui/startup/bad_flags_prompt.cc` | `anttp::IsDefaultSwitchValue()` (no warning for anttp's own defaults) |
 
 One `//net` change: `net::CookieMonster::AddDefaultCookieableScheme()`, which
 `anttp::RegisterSchemes()` calls so `document.cookie` works on `anttp://`

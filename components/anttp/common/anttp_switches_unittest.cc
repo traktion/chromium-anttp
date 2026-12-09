@@ -75,5 +75,12 @@ TEST(AnttpSwitchesTest, OptOut) {
   EXPECT_FALSE(cl.HasSwitch("disable-features"));
 }
 
+TEST(AnttpSwitchesTest, IsDefaultSwitchValue) {
+  EXPECT_TRUE(IsDefaultSwitchValue(Apply({}), "host-resolver-rules"));
+  EXPECT_FALSE(IsDefaultSwitchValue(Apply({"--host-resolver-rules=MAP a b"}),
+                                    "host-resolver-rules"));
+  EXPECT_FALSE(IsDefaultSwitchValue(Apply({}), "no-sandbox"));
+}
+
 }  // namespace
 }  // namespace anttp

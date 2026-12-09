@@ -55,8 +55,9 @@ All the hook calls are wrapped in `#if BUILDFLAG(ENABLE_ANTTP)`.
 | `chrome/browser/browser_process_impl.cc` | `anttp::RegisterWebSafeScheme()` (ChildProcessSecurityPolicy) |
 | `chrome/browser/prefs/browser_prefs.cc` | `anttp::OverrideProfilePrefDefaults()` at the end of `RegisterProfilePrefs()` |
 | `chrome/renderer/chrome_content_renderer_client.cc` | `anttp::RegisterRendererSchemes()` at the start of `RenderThreadStarted()` |
+| `chrome/browser/ui/startup/bad_flags_prompt.cc` | Skips the "unsupported command-line flag" warning for anttp's own default `--host-resolver-rules` value (`anttp::IsDefaultSwitchValue()`) |
 | `net/cookies/cookie_monster.{h,cc}` | New `static AddDefaultCookieableScheme()`. The default cookieable scheme list (http, https, ws, wss) was hard-coded and is now a `base::NoDestructor` vector that can be extended |
-| `chrome/BUILD.gn`, `chrome/app/BUILD.gn`, `chrome/browser/BUILD.gn`, `chrome/browser/profiles/BUILD.gn`, `chrome/browser/prefs/BUILD.gn`, `chrome/common/BUILD.gn`, `chrome/renderer/BUILD.gn`, `components/BUILD.gn` | deps on `//components/anttp/...` |
+| `chrome/BUILD.gn`, `chrome/app/BUILD.gn`, `chrome/browser/BUILD.gn`, `chrome/browser/profiles/BUILD.gn`, `chrome/browser/prefs/BUILD.gn`, `chrome/browser/ui/startup/BUILD.gn`, `chrome/common/BUILD.gn`, `chrome/renderer/BUILD.gn`, `components/BUILD.gn` | deps on `//components/anttp/...` |
 
 Total: 44 files, about 1,600 lines added, most of them in `components/anttp/`.
 
@@ -280,7 +281,10 @@ sequenceDiagram
 
 ## 6. Outstanding TODO
 
-- [ ] **Commit** the work on branch `anttp` (nothing is committed yet).
+Tracked in GitHub issue #2 (and #3 for omnibox search).
+
+- [ ] **Omnibox search:** disable search by default via an anttp hook, so
+      typed input opens as a host (#3).
 - [ ] **Omnibox:** make scheme-less input and suggestions default to
       `anttp://` instead of relying on the http(s) redirect.
 - [ ] **Spellcheck dictionary download:** stop the request to

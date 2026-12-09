@@ -5,6 +5,8 @@
 #ifndef COMPONENTS_ANTTP_COMMON_ANTTP_SWITCHES_H_
 #define COMPONENTS_ANTTP_COMMON_ANTTP_SWITCHES_H_
 
+#include <string_view>
+
 namespace base {
 class CommandLine;
 }  // namespace base
@@ -23,6 +25,13 @@ namespace anttp {
 //    them.
 // Does nothing in child processes or when --disable-anttp-defaults is given.
 void ApplyDefaultSwitches(base::CommandLine* command_line);
+
+// Returns true if `command_line` has switch `name` set to the exact value
+// ApplyDefaultSwitches() would give it. Lets the "unsupported flag" warning
+// skip anttp's own defaults (such as --host-resolver-rules) while still
+// warning about any other value.
+bool IsDefaultSwitchValue(const base::CommandLine& command_line,
+                          std::string_view name);
 
 }  // namespace anttp
 
