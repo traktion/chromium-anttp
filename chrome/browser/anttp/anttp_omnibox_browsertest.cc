@@ -120,11 +120,13 @@ class AnttpOmniboxSearchEnabledBrowserTest
 };
 
 IN_PROC_BROWSER_TEST_P(AnttpOmniboxSearchEnabledBrowserTest, WordIsSearched) {
-  ASSERT_TRUE(template_url_service()->GetDefaultSearchProvider());
-  chrome::FocusLocationBar(browser());
-  ui_test_utils::SendToOmniboxAndSubmit(browser(), "example");
-  EXPECT_TRUE(
-      AutocompleteMatch::IsSearchType(omnibox_model()->CurrentMatch().type));
+  TemplateURLService* service = template_url_service();
+  ASSERT_TRUE(service->GetDefaultSearchProvider());
+  // Check where the tab went rather than the omnibox's current match, which
+  // resets to the committed URL once the navigation finishes.
+  const GURL url = SubmitAndWait("example");
+  EXPECT_TRUE(service->IsSearchResultsPageFromDefaultSearchProvider(url))
+      << url;
 }
 
 INSTANTIATE_TEST_SUITE_P(All,
