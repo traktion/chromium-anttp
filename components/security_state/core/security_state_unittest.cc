@@ -52,7 +52,8 @@ class TestSecurityStateHelper {
         is_error_page_(false),
         is_view_source_(false),
         safety_tip_info_({security_state::SafetyTipStatus::kUnknown, GURL()}),
-        is_https_only_mode_upgraded_(false) {}
+        is_https_only_mode_upgraded_(false),
+        is_secure_via_trusted_transport_(false) {}
   virtual ~TestSecurityStateHelper() = default;
 
   void SetCertificate(scoped_refptr<net::X509Certificate> cert) {
@@ -101,6 +102,10 @@ class TestSecurityStateHelper {
     is_https_only_mode_upgraded_ = is_https_only_mode_upgraded;
   }
 
+  void set_is_secure_via_trusted_transport(bool trusted) {
+    is_secure_via_trusted_transport_ = trusted;
+  }
+
   std::unique_ptr<VisibleSecurityState> GetVisibleSecurityState() const {
     auto state = std::make_unique<VisibleSecurityState>();
     state->connection_info_initialized = true;
@@ -116,6 +121,7 @@ class TestSecurityStateHelper {
     state->is_view_source = is_view_source_;
     state->safety_tip_info = safety_tip_info_;
     state->is_https_only_mode_upgraded = is_https_only_mode_upgraded_;
+    state->is_secure_via_trusted_transport = is_secure_via_trusted_transport_;
     return state;
   }
 
@@ -140,6 +146,7 @@ class TestSecurityStateHelper {
   bool is_view_source_;
   security_state::SafetyTipInfo safety_tip_info_;
   bool is_https_only_mode_upgraded_;
+  bool is_secure_via_trusted_transport_;
 };
 
 }  // namespace
@@ -440,6 +447,46 @@ TEST(SecurityStateTest, MaliciousContentOverridesHttpsOnlyMode) {
   helper.set_is_error_page(true);
   helper.set_is_https_only_mode_upgraded(true);
   EXPECT_EQ(DANGEROUS, helper.GetSecurityLevel());
+}
+
+// Tests that a page the embedder vouches for is SECURE without a certificate,
+// and that the usual downgrades still apply to it.
+TEST(SecurityStateTest, TrustedTransport) {
+  TestSecurityStateHelper helper;
+  helper.SetUrl(GURL(kHttpUrl));
+  helper.SetCertificate(nullptr);
+  helper.set_cert_status(0);
+  EXPECT_EQ(WARNING, helper.GetSecurityLevel());
+
+  helper.set_is_secure_via_trusted_transport(true);
+  EXPECT_EQ(SECURE, helper.GetSecurityLevel());
+
+  helper.set_displayed_mixed_content(true);
+  EXPECT_EQ(kDisplayedInsecureContentWarningLevel, helper.GetSecurityLevel());
+  helper.set_displayed_mixed_content(false);
+
+  helper.set_ran_mixed_content(true);
+  EXPECT_EQ(kRanInsecureContentLevel, helper.GetSecurityLevel());
+  helper.set_ran_mixed_content(false);
+
+  helper.set_malicious_content_status(MALICIOUS_CONTENT_STATUS_MALWARE);
+  EXPECT_EQ(DANGEROUS, helper.GetSecurityLevel());
+  helper.set_malicious_content_status(MALICIOUS_CONTENT_STATUS_NONE);
+
+  helper.set_is_view_source(true);
+  EXPECT_EQ(NONE, helper.GetSecurityLevel());
+}
+
+// Tests that an error page is not shown as secure even when the embedder
+// vouches for the transport.
+TEST(SecurityStateTest, TrustedTransportErrorPage) {
+  TestSecurityStateHelper helper;
+  helper.SetUrl(GURL(kHttpUrl));
+  helper.SetCertificate(nullptr);
+  helper.set_cert_status(0);
+  helper.set_is_secure_via_trusted_transport(true);
+  helper.set_is_error_page(true);
+  EXPECT_EQ(NONE, helper.GetSecurityLevel());
 }
 
 }  // namespace security_state

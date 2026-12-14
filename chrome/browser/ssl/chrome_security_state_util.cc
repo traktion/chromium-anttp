@@ -14,6 +14,7 @@
 #include "chrome/browser/net/qwac_web_contents_observer.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ssl/https_only_mode_tab_helper.h"
+#include "components/anttp/buildflags.h"
 #include "components/password_manager/core/browser/password_manager_metrics_util.h"
 #include "components/prefs/pref_service.h"
 #include "components/safe_browsing/buildflags.h"
@@ -25,6 +26,10 @@
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/web_contents.h"
 #include "url/gurl.h"
+
+#if BUILDFLAG(ENABLE_ANTTP)
+#include "components/anttp/browser/anttp_transport.h"
+#endif  // BUILDFLAG(ENABLE_ANTTP)
 
 #if BUILDFLAG(FULL_SAFE_BROWSING)
 #include "chrome/browser/safe_browsing/password_protection/chrome_password_protection_service.h"
@@ -209,6 +214,13 @@ std::unique_ptr<security_state::VisibleSecurityState> EnrichSecurityState(
        https_only_mode_tab_helper->is_navigation_fallback())) {
     state->is_https_only_mode_upgraded = true;
   }
+
+#if BUILDFLAG(ENABLE_ANTTP)
+  if (profile) {
+    state->is_secure_via_trusted_transport =
+        anttp::IsTransportTrusted(state->url, *profile->GetPrefs());
+  }
+#endif  // BUILDFLAG(ENABLE_ANTTP)
 
   return state;
 }

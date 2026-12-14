@@ -10,6 +10,8 @@ static_library("browser") {
     "anttp_prefs.h",
     "anttp_redirect_interceptor.cc",
     "anttp_redirect_interceptor.h",
+    "anttp_transport.cc",
+    "anttp_transport.h",
     "anttp_url_loader_factory.cc",
     "anttp_url_loader_factory.h",
   ]
@@ -17,11 +19,25 @@ static_library("browser") {
     "//base",
     "//components/anttp/common",
     "//components/prefs",
+    "//components/proxy_config",
     "//content/public/browser",
     "//mojo/public/cpp/bindings",
     "//net",
     "//services/network/public/cpp",
     "//services/network/public/mojom",
+    "//url",
+  ]
+}
+
+source_set("unit_tests") {
+  testonly = true
+  sources = [ "anttp_transport_unittest.cc" ]
+  deps = [
+    ":browser",
+    "//base",
+    "//components/prefs:test_support",
+    "//components/proxy_config",
+    "//testing/gtest",
     "//url",
   ]
 }

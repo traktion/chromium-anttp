@@ -138,6 +138,8 @@ source_set("impl") {
     "//chrome/browser/ui/navigator",
     "//chrome/browser/ui/tab_contents",
     "//chrome/browser/ui/tabs:tabs_public",
+    "//components/anttp:buildflags",
+    "//components/anttp/browser",
     "//components/application_locale_storage",
     "//components/captive_portal/content",
     "//components/guest_view/browser",

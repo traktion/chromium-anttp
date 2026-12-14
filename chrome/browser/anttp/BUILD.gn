@@ -9,11 +9,15 @@ assert(enable_anttp)
 source_set("browser_tests") {
   testonly = true
   defines = [ "HAS_OUT_OF_PROC_TEST_RUNNER" ]
-  sources = [ "anttp_omnibox_browsertest.cc" ]
+  sources = [
+    "anttp_omnibox_browsertest.cc",
+    "anttp_security_state_browsertest.cc",
+  ]
   deps = [
     "//base",
     "//chrome/browser/profiles:profile",
     "//chrome/browser/search_engines",
+    "//chrome/browser/ssl",
     "//chrome/browser/ui:browser_commands",
     "//chrome/browser/ui:browser_window_header",
     "//chrome/browser/ui/browser_window",
@@ -27,8 +31,11 @@ source_set("browser_tests") {
     "//components/anttp/common",
     "//components/omnibox/browser",
     "//components/search_engines",
+    "//components/security_state/core",
     "//content/public/browser",
     "//content/test:test_support",
+    "//net",
+    "//net:test_support",
     "//testing/gtest",
     "//url",
   ]
