@@ -16,6 +16,7 @@ buildflag_header("buildflags") {
 test("anttp_unittests") {
   deps = [
     "//base/test:run_all_unittests",
+    "//components/anttp/browser:unit_tests",
     "//components/anttp/common:unit_tests",
     "//components/anttp/policy:unit_tests",
   ]

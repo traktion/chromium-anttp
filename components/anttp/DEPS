@@ -1,5 +1,6 @@
 include_rules = [
   "+components/prefs",
+  "+components/proxy_config",
   "+content/public/browser",
   "+content/public/common",
   "+mojo/public/cpp",

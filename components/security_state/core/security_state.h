@@ -213,6 +213,11 @@ struct VisibleSecurityState {
   bool should_treat_displayed_mixed_forms_as_secure;
   // True if the page was the result of an HTTPS-Only Mode upgrade.
   bool is_https_only_mode_upgraded;
+  // True if the embedder vouches for the transport that loaded the page even
+  // though it has no TLS certificate, for example a scheme served through a
+  // trusted local proxy. Such pages are treated like valid HTTPS: SECURE
+  // unless malicious, mixed or error content downgrades them.
+  bool is_secure_via_trusted_transport;
 };
 
 // These security levels describe the treatment given to pages that

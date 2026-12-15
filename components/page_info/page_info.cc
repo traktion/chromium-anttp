@@ -1092,6 +1092,14 @@ void PageInfo::ComputeUIInputs(const GURL& url) {
     return;
   }
 
+  // Pages without a certificate whose transport the embedder vouches for (see
+  // VisibleSecurityState::is_secure_via_trusted_transport). Like Isolated Web
+  // Apps, they are secure without a certificate, so they share those statuses.
+  const bool is_trusted_transport =
+      visible_security_state.is_secure_via_trusted_transport &&
+      !visible_security_state.is_error_page &&
+      !visible_security_state.certificate;
+
   // Identity section.
   certificate_ = visible_security_state.certificate;
   two_qwac_ = visible_security_state.two_qwac;
@@ -1139,6 +1147,8 @@ void PageInfo::ComputeUIInputs(const GURL& url) {
               IDS_PAGE_INFO_SECURITY_TAB_DEPRECATED_SIGNATURE_ALGORITHM);
 #endif
     }
+  } else if (is_trusted_transport) {
+    site_identity_status_ = SITE_IDENTITY_STATUS_ISOLATED_WEB_APP;
   } else {
     // HTTP or HTTPS with errors (not warnings).
     if (!security_state::IsSchemeCryptographic(visible_security_state.url) ||
@@ -1219,8 +1229,13 @@ void PageInfo::ComputeUIInputs(const GURL& url) {
         l10n_util::GetStringUTF16(IDS_PAGE_INFO_SECURITY_TAB_UNKNOWN_PARTY));
   }
 
-  if (!visible_security_state.certificate ||
-      !security_state::IsSchemeCryptographic(visible_security_state.url)) {
+  if (is_trusted_transport) {
+    site_connection_status_ = SITE_CONNECTION_STATUS_ISOLATED_WEB_APP;
+    ReportAnyInsecureContent(visible_security_state, &site_connection_status_,
+                             &site_connection_details_);
+  } else if (!visible_security_state.certificate ||
+             !security_state::IsSchemeCryptographic(
+                 visible_security_state.url)) {
     // Page is still loading (so SSL status is not yet available) or
     // loaded over HTTP or loaded over HTTPS with no cert.
     site_connection_status_ = SITE_CONNECTION_STATUS_UNENCRYPTED;

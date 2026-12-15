@@ -1185,6 +1185,51 @@ TEST_F(PageInfoTest, HTTPSConnection) {
             page_info()->site_identity_status());
 }
 
+// A page whose transport the embedder vouches for gets the same secure
+// statuses as an Isolated Web App, even without a certificate.
+TEST_F(PageInfoTest, TrustedTransportConnection) {
+  security_level_ = security_state::SECURE;
+  visible_security_state_.url = GURL("http://trusted-transport.test");
+  visible_security_state_.connection_info_initialized = true;
+  visible_security_state_.is_secure_via_trusted_transport = true;
+
+  SetDefaultUIExpectations(mock_ui());
+
+  EXPECT_EQ(PageInfo::SITE_CONNECTION_STATUS_ISOLATED_WEB_APP,
+            page_info()->site_connection_status());
+  EXPECT_EQ(PageInfo::SITE_IDENTITY_STATUS_ISOLATED_WEB_APP,
+            page_info()->site_identity_status());
+}
+
+// Mixed content still downgrades a trusted-transport page.
+TEST_F(PageInfoTest, TrustedTransportInsecureContent) {
+  security_level_ = security_state::DANGEROUS;
+  visible_security_state_.url = GURL("http://trusted-transport.test");
+  visible_security_state_.connection_info_initialized = true;
+  visible_security_state_.is_secure_via_trusted_transport = true;
+  visible_security_state_.ran_mixed_content = true;
+
+  SetDefaultUIExpectations(mock_ui());
+
+  EXPECT_EQ(PageInfo::SITE_CONNECTION_STATUS_INSECURE_ACTIVE_SUBRESOURCE,
+            page_info()->site_connection_status());
+}
+
+// An error page is not shown as secure, even over a trusted transport.
+TEST_F(PageInfoTest, TrustedTransportErrorPage) {
+  visible_security_state_.url = GURL("http://trusted-transport.test");
+  visible_security_state_.connection_info_initialized = true;
+  visible_security_state_.is_secure_via_trusted_transport = true;
+  visible_security_state_.is_error_page = true;
+
+  SetDefaultUIExpectations(mock_ui());
+
+  EXPECT_EQ(PageInfo::SITE_CONNECTION_STATUS_UNENCRYPTED,
+            page_info()->site_connection_status());
+  EXPECT_EQ(PageInfo::SITE_IDENTITY_STATUS_NO_CERT,
+            page_info()->site_identity_status());
+}
+
 // Define some dummy constants for Android-only resources.
 #if !BUILDFLAG(IS_ANDROID)
 #define IDR_PAGEINFO_BAD 0

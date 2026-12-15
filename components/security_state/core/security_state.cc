@@ -115,7 +115,10 @@ SecurityLevel GetSecurityLevel(
   const bool is_cryptographic_with_certificate =
       visible_security_state.url.SchemeIsCryptographic() &&
       visible_security_state.certificate;
-  if (!is_cryptographic_with_certificate) {
+  const bool is_trusted_transport =
+      visible_security_state.is_secure_via_trusted_transport &&
+      !visible_security_state.is_error_page;
+  if (!is_cryptographic_with_certificate && !is_trusted_transport) {
     if (!visible_security_state.is_error_page &&
         !network::IsUrlPotentiallyTrustworthy(url) &&
         (url.IsStandard() || url.SchemeIs(url::kBlobScheme))) {
@@ -198,7 +201,8 @@ VisibleSecurityState::VisibleSecurityState()
       is_devtools(false),
       is_reader_mode(false),
       should_treat_displayed_mixed_forms_as_secure(false),
-      is_https_only_mode_upgraded(false) {}
+      is_https_only_mode_upgraded(false),
+      is_secure_via_trusted_transport(false) {}
 
 VisibleSecurityState::VisibleSecurityState(const VisibleSecurityState& other) =
     default;
