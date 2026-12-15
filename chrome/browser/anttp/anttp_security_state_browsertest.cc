@@ -2,8 +2,9 @@
 // Use of this source code is governed by a BSD-style license that can be
 // found in the LICENSE file.
 
-// Checks that anttp:// pages loaded through a loopback AntTP proxy are shown
-// as secure, and that error pages are not.
+// Checks that anttp:// pages, and AntTP's own pages on http://localhost,
+// loaded through a loopback AntTP proxy are shown as secure, and that error
+// pages are not.
 
 #include <memory>
 #include <tuple>
@@ -54,6 +55,9 @@ class AnttpSecurityStateBrowserTest : public InProcessBrowserTest {
   void SetUpCommandLine(base::CommandLine* command_line) override {
     command_line->AppendSwitchASCII(
         "proxy-server", embedded_test_server()->host_port_pair().ToString());
+    // anttp's default when it picks the proxy itself: send loopback hosts
+    // through the proxy too.
+    command_line->AppendSwitchASCII("proxy-bypass-list", "<-loopback>");
   }
 
   void SetUpOnMainThread() override {
@@ -70,6 +74,20 @@ IN_PROC_BROWSER_TEST_F(AnttpSecurityStateBrowserTest, LoopbackProxyIsSecure) {
 
   auto state = chrome_security_state::GetVisibleSecurityState(web_contents());
   EXPECT_EQ(GURL(kAnttpUrl), state->url);
+  EXPECT_FALSE(state->is_error_page);
+  EXPECT_TRUE(state->is_secure_via_trusted_transport);
+  EXPECT_EQ(security_state::SECURE,
+            chrome_security_state::GetSecurityLevel(web_contents()));
+}
+
+// AntTP's own pages stay on http:// on loopback hosts (see
+// ShouldRedirectToAnttp()) and still go through the proxy.
+IN_PROC_BROWSER_TEST_F(AnttpSecurityStateBrowserTest, LoopbackHttpIsSecure) {
+  const GURL url("http://localhost/swagger-ui/index.html");
+  ASSERT_TRUE(ui_test_utils::NavigateToURL(browser(), url));
+
+  auto state = chrome_security_state::GetVisibleSecurityState(web_contents());
+  EXPECT_EQ(url, state->url);
   EXPECT_FALSE(state->is_error_page);
   EXPECT_TRUE(state->is_secure_via_trusted_transport);
   EXPECT_EQ(security_state::SECURE,

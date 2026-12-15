@@ -60,7 +60,31 @@ TEST_F(AnttpTransportTest, OnlyAnttpUrls) {
   SetFixedProxy("localhost:18888");
   EXPECT_FALSE(IsTrusted("http://example/"));
   EXPECT_FALSE(IsTrusted("https://example/"));
+  EXPECT_FALSE(IsTrusted("https://localhost/"));
   EXPECT_FALSE(IsTrusted("about:blank"));
+}
+
+// AntTP's own pages stay on http:// on loopback hosts and still go through
+// the proxy.
+TEST_F(AnttpTransportTest, LoopbackHttpIsTrusted) {
+  SetFixedProxy("localhost:18888");
+  for (const char* url : {"http://localhost/swagger-ui/index.html",
+                          "http://127.0.0.1:18888/", "http://[::1]/"}) {
+    SCOPED_TRACE(url);
+    EXPECT_TRUE(IsTrusted(url));
+  }
+}
+
+TEST_F(AnttpTransportTest, LoopbackHttpNeedsLoopbackProxy) {
+  SetFixedProxy("10.0.0.1:18888");
+  EXPECT_FALSE(IsTrusted("http://localhost/"));
+}
+
+TEST_F(AnttpTransportTest, LoopbackHttpBypassingTheProxyIsNotTrusted) {
+  // Without "<-loopback>", loopback hosts skip the proxy by default.
+  SetFixedProxy("localhost:18888", "");
+  EXPECT_FALSE(IsTrusted("http://localhost/"));
+  EXPECT_TRUE(IsTrusted());
 }
 
 TEST_F(AnttpTransportTest, RemoteProxyIsNotTrusted) {

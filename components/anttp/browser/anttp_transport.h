@@ -15,9 +15,11 @@ namespace anttp {
 // certificate. This is the one place that decides it.
 //
 // Today AntTP runs as a separate proxy, so this means: `url` is an anttp://
-// URL and the effective proxy for it, read from the `proxy` pref in `prefs`
-// (the profile's prefs, so command line, policy and extension settings are
-// all covered), is a fixed proxy on a loopback address. PAC scripts,
+// URL, or an http:// URL on a loopback host (AntTP's own pages, such as its
+// Swagger UI, which aren't moved to anttp://), and the effective proxy for it,
+// read from the `proxy` pref in `prefs` (the profile's prefs, so command line,
+// policy and extension settings are all covered), is a fixed proxy on a
+// loopback address. PAC scripts,
 // auto-detect, system settings, direct connections, a DIRECT fallback and
 // per-destination proxy override rules are never trusted.
 //

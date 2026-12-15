@@ -18,11 +18,16 @@
 #include "net/proxy_resolution/proxy_info.h"
 #include "net/proxy_resolution/proxy_list.h"
 #include "url/gurl.h"
+#include "url/url_constants.h"
 
 namespace anttp {
 
 bool IsTransportTrusted(const GURL& url, const PrefService& prefs) {
-  if (!IsAnttpURL(url)) {
+  // anttp:// pages and AntTP's own pages on http://localhost both go through
+  // the proxy. The rest of http:// is moved to anttp:// before it loads.
+  const bool is_loopback_http =
+      url.SchemeIs(url::kHttpScheme) && net::IsLocalhost(url);
+  if (!IsAnttpURL(url) && !is_loopback_http) {
     return false;
   }
 
