@@ -27,7 +27,7 @@ void AnttpRedirectInterceptor::MaybeCreateLoader(
     const network::ResourceRequest& request,
     content::BrowserContext* browser_context,
     LoaderCallback callback) {
-  if (!request.url.SchemeIsHTTPOrHTTPS()) {
+  if (!ShouldRedirectToAnttp(request.url)) {
     std::move(callback).Run({});
     return;
   }

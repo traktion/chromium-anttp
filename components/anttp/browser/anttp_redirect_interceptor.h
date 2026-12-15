@@ -15,7 +15,8 @@ namespace anttp {
 
 // Answers every http:// and https:// navigation with an internal 307 redirect
 // to the same URL on anttp://, so links, typed URLs and bookmarks all end up
-// on anttp://. The same approach as HttpsUpgradesInterceptor.
+// on anttp://. The same approach as HttpsUpgradesInterceptor. http:// on
+// loopback hosts is left alone; see ShouldRedirectToAnttp().
 class AnttpRedirectInterceptor : public content::URLLoaderRequestInterceptor,
                                  public network::mojom::URLLoader {
  public:

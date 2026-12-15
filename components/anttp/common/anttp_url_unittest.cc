@@ -42,6 +42,27 @@ TEST_F(AnttpUrlTest, ToAnttpURL) {
   EXPECT_EQ(GURL("about:blank"), ToAnttpURL(GURL("about:blank")));
 }
 
+TEST_F(AnttpUrlTest, ShouldRedirectToAnttp) {
+  EXPECT_TRUE(ShouldRedirectToAnttp(GURL("http://example/a")));
+  EXPECT_TRUE(ShouldRedirectToAnttp(GURL("https://example/a")));
+  EXPECT_TRUE(ShouldRedirectToAnttp(
+      GURL(std::string("http://") + kLongHost + "/index.html")));
+  // https:// on loopback is still moved: AntTP doesn't serve TLS.
+  EXPECT_TRUE(ShouldRedirectToAnttp(GURL("https://localhost/")));
+  EXPECT_TRUE(ShouldRedirectToAnttp(GURL("https://127.0.0.1/")));
+
+  // http:// on loopback stays on http://.
+  EXPECT_FALSE(ShouldRedirectToAnttp(
+      GURL("http://127.0.0.1/swagger-ui/index.html#/pnr_controller/x")));
+  EXPECT_FALSE(ShouldRedirectToAnttp(GURL("http://localhost:18888/")));
+  EXPECT_FALSE(ShouldRedirectToAnttp(GURL("http://127.0.0.2/")));
+  EXPECT_FALSE(ShouldRedirectToAnttp(GURL("http://[::1]/")));
+  EXPECT_FALSE(ShouldRedirectToAnttp(GURL("http://app.localhost/")));
+
+  EXPECT_FALSE(ShouldRedirectToAnttp(GURL("anttp://example/")));
+  EXPECT_FALSE(ShouldRedirectToAnttp(GURL("about:blank")));
+}
+
 TEST_F(AnttpUrlTest, LongLabelsSurviveRoundTrip) {
   const GURL anttp_url(std::string("anttp://") + kLongHost + "/index.html");
   ASSERT_TRUE(anttp_url.is_valid());

@@ -5,6 +5,7 @@
 #include "components/anttp/common/anttp_url.h"
 
 #include "components/anttp/common/anttp_constants.h"
+#include "net/base/url_util.h"
 #include "net/cookies/site_for_cookies.h"
 #include "url/url_constants.h"
 
@@ -30,6 +31,13 @@ GURL ToTransportURL(const GURL& url) {
 
 GURL ToAnttpURL(const GURL& url) {
   return url.SchemeIsHTTPOrHTTPS() ? ReplaceScheme(url, kAnttpScheme) : url;
+}
+
+bool ShouldRedirectToAnttp(const GURL& url) {
+  if (!url.SchemeIsHTTPOrHTTPS()) {
+    return false;
+  }
+  return !(url.SchemeIs(url::kHttpScheme) && net::IsLocalhost(url));
 }
 
 url::Origin ToTransportOrigin(const url::Origin& origin) {

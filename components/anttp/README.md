@@ -16,6 +16,10 @@ AntTP proxy (by default `localhost:18888`), which serves Autonomi content.
 * **Redirects.** `browser/anttp_redirect_interceptor.cc` answers every
   `http://` and `https://` navigation with an internal 307 to the same URL on
   `anttp://`. Typed URLs, links and bookmarks all end up on `anttp://`.
+  The exception is `http://` on a loopback host (`localhost`, `127.0.0.0/8`,
+  `[::1]`), which stays on `http://` and still goes through the proxy. AntTP's
+  own pages, such as `http://127.0.0.1/swagger-ui/`, then see an `http:`
+  origin; Swagger UI only resolves OpenAPI 3.1 `$ref`s on http(s) pages.
 * **Proxy and leak prevention.** `common/anttp_switches.cc` adds defaults to
   the browser command line at startup. Anything given on the command line
   wins:
