@@ -26,6 +26,10 @@
 #include "chrome/common/channel_info.h"
 #include "chrome/common/chrome_paths.h"
 #include "chrome_browser_policy_connector.h"
+#include "components/anttp/buildflags.h"
+#if BUILDFLAG(ENABLE_ANTTP)
+#include "components/anttp/policy/anttp_policy_provider.h"
+#endif  // BUILDFLAG(ENABLE_ANTTP)
 #include "components/policy/core/common/async_policy_provider.h"
 #include "components/policy/core/common/cloud/cloud_external_data_manager.h"
 #include "components/policy/core/common/cloud/cloud_policy_client_registration_helper.h"
@@ -371,6 +375,16 @@ ChromeBrowserPolicyConnector::CreatePolicyProviders() {
     command_line_provider_ = command_line_provider.get();
     providers.push_back(std::move(command_line_provider));
   }
+
+#if BUILDFLAG(ENABLE_ANTTP) && !BUILDFLAG(IS_CHROMEOS)
+  // Last, so it has the lowest priority; see anttp_policy_provider.h.
+  std::unique_ptr<ConfigurationPolicyProvider> anttp_provider =
+      anttp::CreatePolicyProvider(*base::CommandLine::ForCurrentProcess());
+  if (anttp_provider) {
+    anttp_provider_ = anttp_provider.get();
+    providers.push_back(std::move(anttp_provider));
+  }
+#endif  // BUILDFLAG(ENABLE_ANTTP) && !BUILDFLAG(IS_CHROMEOS)
 
   local_test_provider_ =
       LocalTestPolicyProvider::CreateIfAllowed(chrome::GetChannel());

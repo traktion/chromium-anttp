@@ -1,0 +1,32 @@
+# Copyright 2026 The Chromium Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+static_library("policy") {
+  sources = [
+    "anttp_policy_provider.cc",
+    "anttp_policy_provider.h",
+  ]
+  public_deps = [ "//components/policy/core/common" ]
+  deps = [
+    "//base",
+    "//components/anttp/common",
+    "//components/policy:generated",
+  ]
+}
+
+source_set("unit_tests") {
+  testonly = true
+  sources = [ "anttp_policy_provider_unittest.cc" ]
+  deps = [
+    ":policy",
+    "//base",
+    "//base/test:test_support",
+    "//components/anttp/common",
+    "//components/policy:generated",
+    "//components/policy/core/common",
+    "//components/policy/core/common:test_support",
+    "//testing/gmock",
+    "//testing/gtest",
+  ]
+}
