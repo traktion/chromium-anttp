@@ -16,8 +16,8 @@ class AnttpUrlTest : public testing::Test {
   url::ScopedSchemeRegistryForTests registry_;
 
   void SetUp() override {
-    url::AddStandardScheme("anttp",
-                           url::SCHEME_WITH_HOST_PORT_AND_USER_INFORMATION);
+    // As RegisterSchemes() does it.
+    url::AddStandardScheme("anttp", url::SCHEME_WITH_HOST);
   }
 };
 
@@ -28,8 +28,11 @@ constexpr char kLongHost[] =
 TEST_F(AnttpUrlTest, ToTransportURL) {
   EXPECT_EQ(GURL("http://example/a?b#c"),
             ToTransportURL(GURL("anttp://example/a?b#c")));
-  EXPECT_EQ(GURL("http://example:8080/"),
+  // The port and user info are already gone when the anttp:// URL is parsed.
+  EXPECT_EQ(GURL("http://example/"),
             ToTransportURL(GURL("anttp://example:8080/")));
+  EXPECT_EQ(GURL("http://example/a"),
+            ToTransportURL(GURL("anttp://user:pass@example:8080/a")));
   EXPECT_EQ(GURL("https://example/"), ToTransportURL(GURL("https://example/")));
   EXPECT_EQ(GURL("data:,x"), ToTransportURL(GURL("data:,x")));
 }
@@ -37,8 +40,10 @@ TEST_F(AnttpUrlTest, ToTransportURL) {
 TEST_F(AnttpUrlTest, ToAnttpURL) {
   EXPECT_EQ(GURL("anttp://example/a"), ToAnttpURL(GURL("http://example/a")));
   EXPECT_EQ(GURL("anttp://example/a"), ToAnttpURL(GURL("https://example/a")));
-  EXPECT_EQ(GURL("anttp://example:8443/"),
+  EXPECT_EQ(GURL("anttp://example/"),
             ToAnttpURL(GURL("https://example:8443/")));
+  EXPECT_EQ(GURL("anttp://example/a"),
+            ToAnttpURL(GURL("http://user:pass@example:8080/a")));
   EXPECT_EQ(GURL("about:blank"), ToAnttpURL(GURL("about:blank")));
 }
 
@@ -61,6 +66,41 @@ TEST_F(AnttpUrlTest, ShouldRedirectToAnttp) {
 
   EXPECT_FALSE(ShouldRedirectToAnttp(GURL("anttp://example/")));
   EXPECT_FALSE(ShouldRedirectToAnttp(GURL("about:blank")));
+}
+
+TEST_F(AnttpUrlTest, PortsAndUserInfoAreDropped) {
+  const GURL url("anttp://user:pass@example:8080/a?b#c");
+  ASSERT_TRUE(url.is_valid());
+  EXPECT_EQ("anttp://example/a?b#c", url.spec());
+  EXPECT_FALSE(url.has_port());
+  EXPECT_FALSE(url.has_username());
+  EXPECT_FALSE(url.has_password());
+  EXPECT_EQ(-1, url.EffectiveIntPort());
+
+  const url::Origin origin = url::Origin::Create(url);
+  EXPECT_EQ("anttp://example", origin.Serialize());
+  EXPECT_EQ(0, origin.port());
+  EXPECT_EQ(url::Origin::Create(GURL("anttp://example/")), origin);
+}
+
+TEST_F(AnttpUrlTest, ToAnttpRedirectURL) {
+  EXPECT_EQ(GURL("anttp://example/a"),
+            ToAnttpRedirectURL(GURL("https://example:444/a")));
+  EXPECT_EQ(GURL("anttp://example/a"),
+            ToAnttpRedirectURL(GURL("http://example:8080/a")));
+  EXPECT_EQ(GURL("anttp://example/a"),
+            ToAnttpRedirectURL(GURL("anttp://example/a")));
+  // https:// on loopback is still moved, and loses its port.
+  EXPECT_EQ(GURL("anttp://localhost/"),
+            ToAnttpRedirectURL(GURL("https://localhost:18888/")));
+
+  // AntTP's own pages keep their http:// URL, port included.
+  EXPECT_EQ(GURL("http://localhost:18888/swagger-ui/"),
+            ToAnttpRedirectURL(GURL("http://localhost:18888/swagger-ui/")));
+  EXPECT_EQ(GURL("http://127.0.0.1:18888/"),
+            ToAnttpRedirectURL(GURL("http://127.0.0.1:18888/")));
+  EXPECT_EQ(GURL("http://[::1]:18888/"),
+            ToAnttpRedirectURL(GURL("http://[::1]:18888/")));
 }
 
 TEST_F(AnttpUrlTest, LongLabelsSurviveRoundTrip) {
@@ -86,6 +126,11 @@ TEST_F(AnttpUrlTest, SiteForCookies) {
   EXPECT_TRUE(ToTransportSiteForCookies(anttp_site).IsEquivalent(http_site));
   EXPECT_TRUE(ToAnttpSiteForCookies(http_site).IsEquivalent(anttp_site));
   EXPECT_TRUE(ToTransportSiteForCookies(net::SiteForCookies()).IsNull());
+
+  // Loopback http:// sites stay on http://, like their URLs.
+  const auto loopback_site =
+      net::SiteForCookies::FromUrl(GURL("http://localhost:18888/"));
+  EXPECT_TRUE(ToAnttpSiteForCookies(loopback_site).IsEquivalent(loopback_site));
 }
 
 }  // namespace
