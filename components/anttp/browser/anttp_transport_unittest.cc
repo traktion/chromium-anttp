@@ -24,8 +24,8 @@ constexpr char kAnttpUrl[] = "anttp://example/index.html";
 class AnttpTransportTest : public testing::Test {
  protected:
   void SetUp() override {
-    url::AddStandardScheme("anttp",
-                           url::SCHEME_WITH_HOST_PORT_AND_USER_INFORMATION);
+    // As RegisterSchemes() does it.
+    url::AddStandardScheme("anttp", url::SCHEME_WITH_HOST);
     PrefProxyConfigTrackerImpl::RegisterProfilePrefs(prefs_.registry());
   }
 

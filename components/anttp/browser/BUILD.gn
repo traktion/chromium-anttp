@@ -31,12 +31,22 @@ static_library("browser") {
 
 source_set("unit_tests") {
   testonly = true
-  sources = [ "anttp_transport_unittest.cc" ]
+  sources = [
+    "anttp_transport_unittest.cc",
+    "anttp_url_loader_factory_unittest.cc",
+  ]
   deps = [
     ":browser",
     "//base",
+    "//base/test:test_support",
     "//components/prefs:test_support",
     "//components/proxy_config",
+    "//mojo/public/cpp/bindings",
+    "//net",
+    "//net/traffic_annotation:test_support",
+    "//services/network:test_support",
+    "//services/network/public/cpp",
+    "//services/network/public/mojom",
     "//testing/gtest",
     "//url",
   ]

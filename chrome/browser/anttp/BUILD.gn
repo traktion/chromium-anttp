@@ -11,6 +11,7 @@ source_set("browser_tests") {
   defines = [ "HAS_OUT_OF_PROC_TEST_RUNNER" ]
   sources = [
     "anttp_omnibox_browsertest.cc",
+    "anttp_ports_browsertest.cc",
     "anttp_security_state_browsertest.cc",
   ]
   deps = [

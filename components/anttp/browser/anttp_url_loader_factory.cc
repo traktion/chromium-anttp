@@ -29,9 +29,11 @@ namespace {
 constexpr int kMaxRedirects = 20;
 
 // Carries one anttp:// request. Redirects reported by the network service are
-// shown to the client as anttp://; when the client follows one, a new
-// http:// request is started. That way an https:// redirect target is also
-// fetched as http:// through AntTP, matching the anttp:// URL the client sees.
+// shown to the client as anttp:// (dropping any port), except loopback http://
+// targets such as AntTP's own pages, which keep their URL. When the client
+// follows one, a new http:// request is started. That way an https:// redirect
+// target is also fetched as http:// through AntTP, matching the anttp:// URL
+// the client sees.
 class AnttpURLLoader : public network::mojom::URLLoader,
                        public network::mojom::URLLoaderClient {
  public:
@@ -112,7 +114,7 @@ class AnttpURLLoader : public network::mojom::URLLoader,
         headers_update_params.modified_cors_exempt_headers);
 
     request_.url =
-        ToTransportURL(new_url.value_or(ToAnttpURL(redirect.new_url)));
+        ToTransportURL(new_url.value_or(ToAnttpRedirectURL(redirect.new_url)));
     request_.method = redirect.new_method;
     request_.site_for_cookies = redirect.new_site_for_cookies;
     request_.referrer = GURL(redirect.new_referrer);
@@ -161,12 +163,12 @@ class AnttpURLLoader : public network::mojom::URLLoader,
                          network::mojom::URLResponseHeadPtr head) override {
     pending_redirect_ = redirect_info;
     net::RedirectInfo client_info = redirect_info;
-    client_info.new_url = ToAnttpURL(redirect_info.new_url);
+    client_info.new_url = ToAnttpRedirectURL(redirect_info.new_url);
     client_info.new_site_for_cookies =
         ToAnttpSiteForCookies(redirect_info.new_site_for_cookies);
     if (!redirect_info.new_referrer.empty()) {
       client_info.new_referrer =
-          ToAnttpURL(GURL(redirect_info.new_referrer)).spec();
+          ToAnttpRedirectURL(GURL(redirect_info.new_referrer)).spec();
     }
     client_->OnReceiveRedirect(client_info, std::move(head));
   }

@@ -4,6 +4,7 @@
 
 #include "components/anttp/common/anttp_url.h"
 
+#include "base/check.h"
 #include "components/anttp/common/anttp_constants.h"
 #include "net/base/url_util.h"
 #include "net/cookies/site_for_cookies.h"
@@ -26,7 +27,13 @@ bool IsAnttpURL(const GURL& url) {
 }
 
 GURL ToTransportURL(const GURL& url) {
-  return IsAnttpURL(url) ? ReplaceScheme(url, url::kHttpScheme) : url;
+  if (!IsAnttpURL(url)) {
+    return url;
+  }
+  // anttp:// is host-only (see RegisterSchemes()), so there is no port to
+  // carry over.
+  DCHECK(!url.has_port() && !url.has_username() && !url.has_password());
+  return ReplaceScheme(url, url::kHttpScheme);
 }
 
 GURL ToAnttpURL(const GURL& url) {
@@ -38,6 +45,10 @@ bool ShouldRedirectToAnttp(const GURL& url) {
     return false;
   }
   return !(url.SchemeIs(url::kHttpScheme) && net::IsLocalhost(url));
+}
+
+GURL ToAnttpRedirectURL(const GURL& url) {
+  return ShouldRedirectToAnttp(url) ? ToAnttpURL(url) : url;
 }
 
 url::Origin ToTransportOrigin(const url::Origin& origin) {
@@ -67,7 +78,11 @@ net::SiteForCookies ToAnttpSiteForCookies(const net::SiteForCookies& site) {
                         site.scheme() != url::kHttpsScheme)) {
     return site;
   }
-  return net::SiteForCookies::FromUrl(ToAnttpURL(site.RepresentativeUrl()));
+  const GURL url = site.RepresentativeUrl();
+  if (!ShouldRedirectToAnttp(url)) {
+    return site;  // A loopback http:// site, such as AntTP's own pages.
+  }
+  return net::SiteForCookies::FromUrl(ToAnttpURL(url));
 }
 
 }  // namespace anttp

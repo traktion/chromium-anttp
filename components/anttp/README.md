@@ -5,17 +5,21 @@ AntTP proxy (by default `localhost:18888`), which serves Autonomi content.
 
 ## How it works
 
-* **Scheme.** `anttp` is registered as an http-like scheme: standard (host,
-  port, path), secure, CORS- and fetch-enabled, with web storage and service
-  workers. See `common/anttp_schemes.cc`.
+* **Scheme.** `anttp` is registered as an http-like scheme: standard (host
+  and path, no port or user info), secure, CORS- and fetch-enabled, with web
+  storage and service workers. See `common/anttp_schemes.cc`. AntTP addresses
+  content, not network endpoints, so URL parsing drops any port or user info:
+  `anttp://host:8080/` opens as `anttp://host/`.
 * **Transport.** `browser/anttp_url_loader_factory.cc` sends
   `anttp://host/path` to the network service as `http://host/path` and
-  reports redirects back as `anttp://`. Origins, referrers, site-for-cookies
+  reports redirects back as `anttp://`, without any port. A redirect to
+  `http://` on a loopback host (AntTP's own pages, such as
+  `http://localhost:18888/swagger-ui/`) keeps its URL, port included. Origins, referrers, site-for-cookies
   and isolation info are mapped the same way, so CORS and cookies see one
   consistent http world.
 * **Redirects.** `browser/anttp_redirect_interceptor.cc` answers every
   `http://` and `https://` navigation with an internal 307 to the same URL on
-  `anttp://`. Typed URLs, links and bookmarks all end up on `anttp://`.
+  `anttp://`, minus any port or user info. Typed URLs, links and bookmarks all end up on `anttp://`.
   The exception is `http://` on a loopback host (`localhost`, `127.0.0.0/8`,
   `[::1]`), which stays on `http://` and still goes through the proxy. AntTP's
   own pages, such as `http://127.0.0.1/swagger-ui/`, then see an `http:`

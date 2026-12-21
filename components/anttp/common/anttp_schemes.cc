@@ -11,12 +11,12 @@
 namespace anttp {
 
 void RegisterSchemes(content::ContentClient::Schemes* schemes) {
-  // Registered directly rather than through `schemes->standard_schemes`,
-  // which would register it without ports (url::SCHEME_WITH_HOST).
-  url::AddStandardScheme(kAnttpScheme,
-                         url::SCHEME_WITH_HOST_PORT_AND_USER_INFORMATION);
-  url::AddReferrerScheme(kAnttpScheme,
-                         url::SCHEME_WITH_HOST_PORT_AND_USER_INFORMATION);
+  // Host only (url::SCHEME_WITH_HOST): AntTP addresses content, not network
+  // endpoints, so URL parsing drops any port or user info, as in
+  // anttp://host:8080/ -> anttp://host/. Every process parses anttp URLs the
+  // same way, so a port can't reach the proxy.
+  schemes->standard_schemes.push_back(kAnttpScheme);
+  schemes->referrer_schemes.push_back(kAnttpScheme);
   url::AddWebStorageScheme(kAnttpScheme);
   // So document.cookie and the cookie store APIs work on anttp:// pages. This
   // runs in every process, including the network service.
