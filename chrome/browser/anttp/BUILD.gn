@@ -13,6 +13,8 @@ source_set("browser_tests") {
     "anttp_omnibox_browsertest.cc",
     "anttp_ports_browsertest.cc",
     "anttp_security_state_browsertest.cc",
+    "anttp_write_prompt_browsertest.cc",
+    "anttp_write_refusal_browsertest.cc",
   ]
   deps = [
     "//base",
@@ -29,6 +31,7 @@ source_set("browser_tests") {
     "//chrome/test/base:browser_test_waiters",
     "//chrome/test/base:in_process_browser_test",
     "//chrome/test/base:ui_test_utils",
+    "//components/anttp/browser",
     "//components/anttp/common",
     "//components/omnibox/browser",
     "//components/search_engines",
@@ -38,6 +41,11 @@ source_set("browser_tests") {
     "//net",
     "//net:test_support",
     "//testing/gtest",
+    "//ui/base",
+    "//ui/base/mojom",
+    "//ui/events",
+    "//ui/views",
+    "//ui/views:test_support",
     "//url",
   ]
 }

@@ -35,10 +35,11 @@ constexpr char kDisableComponentUpdate[] = "disable-component-update";
 // Removes Chromium's implicit proxy bypass for localhost and loopback.
 constexpr char kDefaultBypassList[] = "<-loopback>";
 
-// Every hostname lookup fails, except for the proxy itself. Requests sent to
-// the proxy never resolve hostnames locally, so this only stops leaks.
+// Every hostname lookup fails, except for AntTP itself: the proxy, and the
+// admin API on 127.0.0.1. Requests sent to the proxy never resolve hostnames
+// locally, so this only stops leaks.
 constexpr char kDefaultHostResolverRules[] =
-    "MAP * ~NOTFOUND , EXCLUDE localhost";
+    "MAP * ~NOTFOUND , EXCLUDE localhost , EXCLUDE 127.0.0.1";
 
 constexpr char kWebRtcProxiedUdpOnly[] = "disable_non_proxied_udp";
 

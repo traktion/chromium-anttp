@@ -42,6 +42,9 @@ class AnttpURLLoaderFactory : public network::SelfDeletingURLLoaderFactory {
     url::Origin initiator;
     base::RepeatingCallback<std::optional<net::IsolationInfo>()>
         get_isolation_info;
+    // Run when AntTP's REST API refuses a request, which the page only sees as
+    // a network error. May be null.
+    base::RepeatingClosure on_api_refused;
   };
 
   // `network_factory` must be a trusted factory, normally

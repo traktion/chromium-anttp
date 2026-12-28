@@ -2,10 +2,17 @@
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 
+import("//build/config/ui.gni")
+
 static_library("browser") {
   sources = [
+    "anttp_admin.h",
+    "anttp_admin_client.cc",
+    "anttp_admin_client.h",
     "anttp_content_browser.cc",
     "anttp_content_browser.h",
+    "anttp_direct_network.cc",
+    "anttp_direct_network.h",
     "anttp_prefs.cc",
     "anttp_prefs.h",
     "anttp_redirect_interceptor.cc",
@@ -14,6 +21,9 @@ static_library("browser") {
     "anttp_transport.h",
     "anttp_url_loader_factory.cc",
     "anttp_url_loader_factory.h",
+    "anttp_write_prompt.h",
+    "anttp_write_prompter.cc",
+    "anttp_write_prompter.h",
   ]
   deps = [
     "//base",
@@ -23,15 +33,28 @@ static_library("browser") {
     "//content/public/browser",
     "//mojo/public/cpp/bindings",
     "//net",
+    "//services/cert_verifier/public/mojom",
     "//services/network/public/cpp",
     "//services/network/public/mojom",
+    "//third_party/blink/public/common",
+    "//ui/base",
     "//url",
   ]
+  if (toolkit_views) {
+    sources += [ "anttp_write_prompt_views.cc" ]
+    deps += [
+      "//components/constrained_window",
+      "//ui/base/mojom",
+    ]
+  } else {
+    sources += [ "anttp_write_prompt_stub.cc" ]
+  }
 }
 
 source_set("unit_tests") {
   testonly = true
   sources = [
+    "anttp_admin_client_unittest.cc",
     "anttp_transport_unittest.cc",
     "anttp_url_loader_factory_unittest.cc",
   ]

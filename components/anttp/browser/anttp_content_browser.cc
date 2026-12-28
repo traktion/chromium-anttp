@@ -4,19 +4,29 @@
 
 #include "components/anttp/browser/anttp_content_browser.h"
 
+#include <map>
+#include <variant>
+#include <vector>
+
 #include "base/functional/bind.h"
+#include "base/no_destructor.h"
 #include "components/anttp/browser/anttp_redirect_interceptor.h"
 #include "components/anttp/browser/anttp_url_loader_factory.h"
+#include "components/anttp/browser/anttp_write_prompter.h"
 #include "components/anttp/common/anttp_constants.h"
 #include "content/public/browser/browser_context.h"
 #include "content/public/browser/child_process_security_policy.h"
+#include "content/public/browser/dedicated_worker_creator.h"
+#include "content/public/browser/dedicated_worker_service.h"
 #include "content/public/browser/global_routing_id.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_process_host.h"
 #include "content/public/browser/storage_partition.h"
 #include "content/public/browser/web_contents.h"
+#include "content/public/common/child_process_id.h"
 #include "net/cookies/site_for_cookies.h"
 #include "services/network/public/cpp/shared_url_loader_factory.h"
+#include "third_party/blink/public/common/tokens/tokens.h"
 
 namespace anttp {
 
@@ -37,6 +47,84 @@ std::optional<net::IsolationInfo> FrameIsolationInfo(
     return std::nullopt;
   }
   return frame->GetIsolationInfoForSubresources();
+}
+
+ApiRefusedCallback& GetApiRefusedCallback() {
+  static base::NoDestructor<ApiRefusedCallback> callback;
+  return *callback;
+}
+
+// Finds the frame that a dedicated worker of `app` belongs to. Chromium doesn't
+// say which worker a factory is for, so this takes any in the same process.
+// They are all the same app, which is what matters.
+class WorkerFrameFinder : public content::DedicatedWorkerService::Observer {
+ public:
+  WorkerFrameFinder(content::ChildProcessId process_id, const url::Origin& app)
+      : process_id_(process_id), app_(app) {}
+
+  content::GlobalRenderFrameHostId Find(
+      content::DedicatedWorkerService* service) {
+    service->EnumerateDedicatedWorkers(this);
+    for (const blink::DedicatedWorkerToken& worker : matches_) {
+      // A nested worker's creator is another worker, so go up to the frame.
+      auto it = creators_.find(worker);
+      while (it != creators_.end()) {
+        if (const auto* frame_id =
+                std::get_if<content::GlobalRenderFrameHostId>(&it->second)) {
+          return *frame_id;
+        }
+        it = creators_.find(std::get<blink::DedicatedWorkerToken>(it->second));
+      }
+    }
+    return {};
+  }
+
+  // content::DedicatedWorkerService::Observer:
+  void OnWorkerCreated(const blink::DedicatedWorkerToken& worker_token,
+                       content::ChildProcessId worker_process_id,
+                       const url::Origin& security_origin,
+                       content::DedicatedWorkerCreator creator) override {
+    creators_.emplace(worker_token, creator);
+    if (worker_process_id == process_id_ && security_origin == app_) {
+      matches_.push_back(worker_token);
+    }
+  }
+  void OnBeforeWorkerDestroyed(
+      const blink::DedicatedWorkerToken& worker_token,
+      content::DedicatedWorkerCreator creator) override {}
+  void OnFinalResponseURLDetermined(
+      const blink::DedicatedWorkerToken& worker_token,
+      const GURL& url) override {}
+
+ private:
+  const content::ChildProcessId process_id_;
+  const url::Origin app_;
+  std::map<blink::DedicatedWorkerToken, content::DedicatedWorkerCreator>
+      creators_;
+  std::vector<blink::DedicatedWorkerToken> matches_;
+};
+
+void OnApiRefused(int render_process_id,
+                  content::GlobalRenderFrameHostId frame_id,
+                  const url::Origin& app) {
+  if (!frame_id) {
+    if (content::RenderProcessHost* process =
+            content::RenderProcessHost::FromID(render_process_id)) {
+      frame_id =
+          WorkerFrameFinder(process->GetID(), app)
+              .Find(
+                  process->GetStoragePartition()->GetDedicatedWorkerService());
+    }
+  }
+  if (GetApiRefusedCallback()) {
+    GetApiRefusedCallback().Run(app, frame_id);
+    return;
+  }
+  if (content::RenderFrameHost* frame =
+          content::RenderFrameHost::FromID(frame_id)) {
+    AnttpWritePrompter::GetOrCreate(frame->GetBrowserContext())
+        ->OnApiRefused(app, frame_id);
+  }
 }
 
 }  // namespace
@@ -61,6 +149,7 @@ CreateNavigationURLLoaderFactory(const std::string& scheme,
   if (!web_contents) {
     return {};
   }
+  AnttpWritePrompter::ObserveTab(web_contents);
   // Navigation requests carry trusted params (isolation info) and need the
   // trusted browser-process factory.
   return AnttpURLLoaderFactory::Create(NetworkFactory(
@@ -101,6 +190,11 @@ void RegisterSubresourceURLLoaderFactories(
             net::SiteForCookies::FromOrigin(client.initiator)));
   }
 
+  client.on_api_refused = base::BindRepeating(
+      &OnApiRefused, render_process_id,
+      frame ? frame->GetGlobalId() : content::GlobalRenderFrameHostId(),
+      client.initiator);
+
   factories->emplace(
       kAnttpScheme,
       AnttpURLLoaderFactory::Create(
@@ -117,6 +211,10 @@ void RegisterBrowserURLLoaderFactories(content::BrowserContext* browser_context,
 std::unique_ptr<content::URLLoaderRequestInterceptor>
 CreateRedirectInterceptor() {
   return std::make_unique<AnttpRedirectInterceptor>();
+}
+
+void SetApiRefusedCallbackForTesting(ApiRefusedCallback callback) {
+  GetApiRefusedCallback() = std::move(callback);
 }
 
 }  // namespace anttp

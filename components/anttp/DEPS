@@ -1,10 +1,20 @@
 include_rules = [
+  "+components/constrained_window",
   "+components/prefs",
   "+components/proxy_config",
   "+content/public/browser",
   "+content/public/common",
   "+mojo/public/cpp",
   "+net",
+  "+services/cert_verifier/public/mojom",
   "+services/network/public",
+  "+third_party/blink/public/common/tokens",
+  "+ui/base",
   "+url",
 ]
+
+specific_include_rules = {
+  r".*_unittest\.cc": [
+    "+services/network/test",
+  ],
+}

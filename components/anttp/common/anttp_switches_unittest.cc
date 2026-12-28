@@ -21,7 +21,7 @@ TEST(AnttpSwitchesTest, DefaultsWithNoFlags) {
   const base::CommandLine cl = Apply({});
   EXPECT_EQ("localhost:18888", cl.GetSwitchValueASCII("proxy-server"));
   EXPECT_EQ("<-loopback>", cl.GetSwitchValueASCII("proxy-bypass-list"));
-  EXPECT_EQ("MAP * ~NOTFOUND , EXCLUDE localhost",
+  EXPECT_EQ("MAP * ~NOTFOUND , EXCLUDE localhost , EXCLUDE 127.0.0.1",
             cl.GetSwitchValueASCII("host-resolver-rules"));
   EXPECT_TRUE(cl.HasSwitch("disable-quic"));
   EXPECT_TRUE(cl.HasSwitch("disable-background-networking"));
