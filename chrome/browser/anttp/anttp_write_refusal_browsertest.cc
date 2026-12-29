@@ -21,9 +21,12 @@
 #include "components/anttp/browser/anttp_content_browser.h"
 #include "content/public/browser/global_routing_id.h"
 #include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/render_process_host.h"
+#include "content/public/browser/visibility.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/test/browser_test.h"
 #include "content/public/test/browser_test_utils.h"
+#include "content/public/test/test_navigation_observer.h"
 #include "net/http/http_status_code.h"
 #include "net/test/embedded_test_server/embedded_test_server.h"
 #include "net/test/embedded_test_server/http_request.h"
@@ -185,6 +188,47 @@ IN_PROC_BROWSER_TEST_F(AnttpWriteRefusalBrowserTest, OtherHostsAreIgnored) {
                             ".then(() => 'response', e => e.name)"));
   EXPECT_EQ(std::vector<std::string>{"OPTIONS other-app/"}, api_requests());
   EXPECT_TRUE(refusals_.empty());
+}
+
+// AntTP let this one through. It fails as the app asked for credentials, which
+// permission to write wouldn't change.
+IN_PROC_BROWSER_TEST_F(AnttpWriteRefusalBrowserTest, OtherErrorsAreIgnored) {
+  set_app_is_allowed();
+  EXPECT_EQ("TypeError",
+            content::EvalJs(web_contents(),
+                            "fetch('//v1.rest.api/x', {credentials: 'include'})"
+                            ".then(() => 'response', e => e.name)"));
+  EXPECT_EQ(std::vector<std::string>{"GET v1.rest.api/x"}, api_requests());
+  EXPECT_TRUE(refusals_.empty());
+}
+
+// Two tabs of an app share a process, and both have a worker.
+IN_PROC_BROWSER_TEST_F(AnttpWriteRefusalBrowserTest, WorkerInVisibleTab) {
+  constexpr char kKeepWorker[] =
+      "new Promise(resolve => {"
+      "  window.worker = new Worker('/worker.js');"
+      "  worker.onmessage = e => resolve(e.data);"
+      "})";
+  content::WebContents* first = web_contents();
+  content::WebContentsAddedObserver added;
+  ASSERT_TRUE(content::ExecJs(first, "window.open('/second') && 0"));
+  content::WebContents* second = added.GetWebContents();
+  ASSERT_TRUE(content::WaitForLoadStop(second));
+  ASSERT_EQ(first->GetPrimaryMainFrame()->GetProcess(),
+            second->GetPrimaryMainFrame()->GetProcess());
+  ASSERT_EQ("TypeError", content::EvalJs(first, kKeepWorker));
+  ASSERT_EQ("TypeError", content::EvalJs(second, kKeepWorker));
+
+  for (content::WebContents* visible : {first, second}) {
+    TabStripModel* tabs = browser()->GetTabStripModel();
+    tabs->ActivateTabAt(tabs->GetIndexOfWebContents(visible));
+    ASSERT_EQ(content::Visibility::VISIBLE, visible->GetVisibility());
+    refusals_.clear();
+    ASSERT_EQ("TypeError", content::EvalJs(visible, kKeepWorker));
+    ASSERT_EQ(1u, refusals_.size());
+    EXPECT_EQ(visible->GetPrimaryMainFrame()->GetGlobalId(),
+              refusals_[0].second);
+  }
 }
 
 // A dedicated worker belongs to a page, so its refusals should lead to it.

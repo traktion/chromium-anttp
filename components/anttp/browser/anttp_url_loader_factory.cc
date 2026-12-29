@@ -18,6 +18,7 @@
 #include "services/network/public/cpp/http_request_headers_update_params.h"
 #include "services/network/public/cpp/resource_request.h"
 #include "services/network/public/cpp/url_loader_completion_status.h"
+#include "services/network/public/mojom/cors.mojom.h"
 #include "services/network/public/mojom/early_hints.mojom.h"
 #include "services/network/public/mojom/url_loader.mojom.h"
 #include "services/network/public/mojom/url_response_head.mojom.h"
@@ -28,6 +29,17 @@ namespace {
 
 // Matches net::URLRequest's own limit.
 constexpr int kMaxRedirects = 20;
+
+// AntTP refuses an app's preflight or request by leaving out the CORS headers.
+// Other CORS errors are mistakes by the app, which permission wouldn't fix.
+bool IsRefusal(const network::URLLoaderCompletionStatus& status) {
+  if (!status.cors_error_status) {
+    return false;
+  }
+  const network::mojom::CorsError error = status.cors_error_status->cors_error;
+  return error == network::mojom::CorsError::kMissingAllowOriginHeader ||
+         error == network::mojom::CorsError::kPreflightMissingAllowOriginHeader;
+}
 
 // Carries one anttp:// request. Redirects reported by the network service are
 // shown to the client as anttp:// (dropping any port), except loopback http://
@@ -189,9 +201,8 @@ class AnttpURLLoader : public network::mojom::URLLoader,
 
   void OnComplete(const network::URLLoaderCompletionStatus& status) override {
     completed_ = true;
-    // AntTP refuses an app's preflight or request by leaving out the CORS
-    // headers. Other failures can look the same, so this is only a hint.
-    if (on_api_refused_ && status.cors_error_status &&
+    // Other failures can look the same as a refusal, so this is only a hint.
+    if (on_api_refused_ && IsRefusal(status) &&
         request_.url.host() == kRestApiHost) {
       on_api_refused_.Run();
     }

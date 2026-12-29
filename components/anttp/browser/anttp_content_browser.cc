@@ -22,6 +22,7 @@
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/render_process_host.h"
 #include "content/public/browser/storage_partition.h"
+#include "content/public/browser/visibility.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/common/child_process_id.h"
 #include "net/cookies/site_for_cookies.h"
@@ -55,8 +56,9 @@ ApiRefusedCallback& GetApiRefusedCallback() {
 }
 
 // Finds the frame that a dedicated worker of `app` belongs to. Chromium doesn't
-// say which worker a factory is for, so this takes any in the same process.
-// They are all the same app, which is what matters.
+// say which worker a factory is for, so this takes any in the same process
+// whose page is active, and one that the user can see if possible. They are all
+// the same app.
 class WorkerFrameFinder : public content::DedicatedWorkerService::Observer {
  public:
   WorkerFrameFinder(content::ChildProcessId process_id, const url::Origin& app)
@@ -65,18 +67,28 @@ class WorkerFrameFinder : public content::DedicatedWorkerService::Observer {
   content::GlobalRenderFrameHostId Find(
       content::DedicatedWorkerService* service) {
     service->EnumerateDedicatedWorkers(this);
+    content::GlobalRenderFrameHostId hidden;
     for (const blink::DedicatedWorkerToken& worker : matches_) {
       // A nested worker's creator is another worker, so go up to the frame.
       auto it = creators_.find(worker);
       while (it != creators_.end()) {
         if (const auto* frame_id =
                 std::get_if<content::GlobalRenderFrameHostId>(&it->second)) {
-          return *frame_id;
+          content::RenderFrameHost* frame =
+              content::RenderFrameHost::FromID(*frame_id);
+          if (frame && frame->IsActive()) {
+            if (content::WebContents::FromRenderFrameHost(frame)
+                    ->GetVisibility() == content::Visibility::VISIBLE) {
+              return *frame_id;
+            }
+            hidden = *frame_id;
+          }
+          break;
         }
         it = creators_.find(std::get<blink::DedicatedWorkerToken>(it->second));
       }
     }
-    return {};
+    return hidden;
   }
 
   // content::DedicatedWorkerService::Observer:

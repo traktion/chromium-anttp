@@ -6,6 +6,7 @@
 #define COMPONENTS_ANTTP_BROWSER_ANTTP_WRITE_PROMPTER_H_
 
 #include <memory>
+#include <string>
 #include <vector>
 
 #include "base/memory/weak_ptr.h"
@@ -14,6 +15,7 @@
 #include "components/anttp/browser/anttp_admin.h"
 #include "components/anttp/browser/anttp_write_prompt.h"
 #include "content/public/browser/global_routing_id.h"
+#include "content/public/browser/weak_document_ptr.h"
 #include "url/origin.h"
 
 namespace content {
@@ -42,14 +44,19 @@ class AnttpWritePrompter : public base::SupportsUserData::Data {
   void OnApiRefused(const url::Origin& app,
                     content::GlobalRenderFrameHostId frame_id);
 
-  void OnOpenedByUser(content::WebContents* web_contents,
-                      const url::Origin& app);
+  // Another page has loaded in the tab.
+  void OnPageChanged(content::WebContents* web_contents,
+                     const url::Origin& page,
+                     bool is_opened_by_user);
 
  private:
-  // An app that is being asked about, or whose prompt was dismissed.
+  // An app that is being asked about, or whose prompt was dismissed. No other
+  // app may ask in `tab` either while it shows `page`, which embeds the app or
+  // is the app itself.
   struct Entry {
     url::Origin app;
     base::WeakPtr<content::WebContents> tab;
+    url::Origin page;
   };
 
   void OnLookup(const url::Origin& app,
@@ -57,6 +64,7 @@ class AnttpWritePrompter : public base::SupportsUserData::Data {
                 base::expected<AppSettings, AdminError> settings);
   void OnChoice(const url::Origin& app,
                 base::WeakPtr<content::WebContents> tab,
+                content::WeakDocumentPtr page,
                 WriteChoice choice);
   void OnSaved(const url::Origin& app,
                base::WeakPtr<content::WebContents> tab,
@@ -68,6 +76,9 @@ class AnttpWritePrompter : public base::SupportsUserData::Data {
   std::vector<Entry> dismissed_;
   base::WeakPtrFactory<AnttpWritePrompter> weak_factory_{this};
 };
+
+// What to tell the user when their choice couldn't be saved.
+std::u16string GetWriteErrorText(const AdminError& error);
 
 }  // namespace anttp
 

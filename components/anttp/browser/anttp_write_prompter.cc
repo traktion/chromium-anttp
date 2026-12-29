@@ -10,6 +10,8 @@
 
 #include "base/command_line.h"
 #include "base/functional/bind.h"
+#include "base/strings/strcat.h"
+#include "base/strings/utf_string_conversions.h"
 #include "base/time/time.h"
 #include "components/anttp/browser/anttp_admin_client.h"
 #include "components/anttp/browser/anttp_direct_network.h"
@@ -45,24 +47,32 @@ class TabObserver : public content::WebContentsObserver,
 
   // content::WebContentsObserver:
   void DidFinishNavigation(content::NavigationHandle* handle) override {
+    if (!handle->IsInPrimaryMainFrame() || !handle->HasCommitted() ||
+        handle->IsSameDocument()) {
+      return;
+    }
     // A page must not be able to bring its own prompt back. Going back or
     // forward doesn't count, as a page can do that too, and it isn't always
     // reported as started by the page.
-    if (!handle->IsInPrimaryMainFrame() || !handle->HasCommitted() ||
-        handle->IsSameDocument() || handle->IsRendererInitiated() ||
-        (handle->GetPageTransition() & ui::PAGE_TRANSITION_FORWARD_BACK)) {
-      return;
-    }
+    is_opened_by_user_ =
+        !handle->IsRendererInitiated() &&
+        !(handle->GetPageTransition() & ui::PAGE_TRANSITION_FORWARD_BACK);
     AnttpWritePrompter::GetOrCreate(web_contents()->GetBrowserContext())
-        ->OnOpenedByUser(web_contents(),
-                         handle->GetRenderFrameHost()->GetLastCommittedOrigin());
+        ->OnPageChanged(web_contents(),
+                        handle->GetRenderFrameHost()->GetLastCommittedOrigin(),
+                        is_opened_by_user_);
   }
+
+  // Whether the user opened the page that the tab shows now.
+  bool is_opened_by_user() const { return is_opened_by_user_; }
 
  private:
   friend class content::WebContentsUserData<TabObserver>;
   explicit TabObserver(content::WebContents* web_contents)
       : content::WebContentsObserver(web_contents),
         content::WebContentsUserData<TabObserver>(*web_contents) {}
+
+  bool is_opened_by_user_ = false;
 
   WEB_CONTENTS_USER_DATA_KEY_DECL();
 };
@@ -125,17 +135,29 @@ void AnttpWritePrompter::OnApiRefused(
       std::ranges::any_of(dismissed_, matches)) {
     return;
   }
-  active_.push_back({app, tab->GetWeakPtr()});
+  active_.push_back({app, tab->GetWeakPtr(),
+                     tab->GetPrimaryMainFrame()->GetLastCommittedOrigin()});
   admin_->GetApp(app.Serialize(),
                  base::BindOnce(&AnttpWritePrompter::OnLookup,
                                 weak_factory_.GetWeakPtr(), app, frame_id));
 }
 
-void AnttpWritePrompter::OnOpenedByUser(content::WebContents* web_contents,
-                                        const url::Origin& app) {
-  std::erase_if(dismissed_, [&](const Entry& entry) {
-    return !entry.tab || entry.app == app || entry.tab.get() == web_contents;
-  });
+void AnttpWritePrompter::OnPageChanged(content::WebContents* web_contents,
+                                       const url::Origin& page,
+                                       bool is_opened_by_user) {
+  if (is_opened_by_user) {
+    std::erase_if(dismissed_, [&](const Entry& entry) {
+      return entry.app == page || entry.tab.get() == web_contents;
+    });
+  }
+  // Other apps may ask in the tab once it shows another page.
+  for (std::vector<Entry>* entries : {&active_, &dismissed_}) {
+    for (Entry& entry : *entries) {
+      if (entry.tab.get() == web_contents && entry.page != page) {
+        entry.tab = nullptr;
+      }
+    }
+  }
 }
 
 void AnttpWritePrompter::OnLookup(
@@ -153,15 +175,32 @@ void AnttpWritePrompter::OnLookup(
   ShowWritePrompt(
       tab, app, IsShared(app),
       base::BindOnce(&AnttpWritePrompter::OnChoice, weak_factory_.GetWeakPtr(),
-                     app, tab->GetWeakPtr()));
+                     app, tab->GetWeakPtr(),
+                     tab->GetPrimaryMainFrame()->GetWeakDocumentPtr()));
 }
 
 void AnttpWritePrompter::OnChoice(const url::Origin& app,
                                   base::WeakPtr<content::WebContents> tab,
+                                  content::WeakDocumentPtr page,
                                   WriteChoice choice) {
-  if (choice == WriteChoice::kDismissed) {
-    dismissed_.push_back({app, tab});
+  if (choice == WriteChoice::kDismissed || choice == WriteChoice::kClosed) {
     Finish(app);
+    if (!tab || tab->IsBeingDestroyed()) {
+      return;  // Closing a tab says nothing about the app in other ones.
+    }
+    content::RenderFrameHost* page_frame = page.AsRenderFrameHostIfValid();
+    if (choice == WriteChoice::kDismissed ||
+        (page_frame && page_frame->IsInPrimaryMainFrame())) {
+      dismissed_.push_back(
+          {app, tab, tab->GetPrimaryMainFrame()->GetLastCommittedOrigin()});
+      return;
+    }
+    // The tab has moved on. If that was the page's doing, it may have been to
+    // get rid of the prompt, so don't let the app ask again.
+    TabObserver* observer = TabObserver::FromWebContents(tab.get());
+    if (!observer || !observer->is_opened_by_user()) {
+      dismissed_.push_back({app, nullptr, app});
+    }
     return;
   }
   auto on_saved = base::BindOnce(&AnttpWritePrompter::OnSaved,
@@ -183,12 +222,28 @@ void AnttpWritePrompter::OnSaved(
     base::expected<AppSettings, AdminError> settings) {
   Finish(app);
   if (!settings.has_value() && tab) {
-    ShowWriteError(tab.get(), app, settings.error().message);
+    ShowWriteError(tab.get(), app, GetWriteErrorText(settings.error()));
   }
 }
 
 void AnttpWritePrompter::Finish(const url::Origin& app) {
   std::erase_if(active_, [&](const Entry& entry) { return entry.app == app; });
+}
+
+std::u16string GetWriteErrorText(const AdminError& error) {
+  switch (error.kind) {
+    case AdminError::Kind::kUnavailable:
+      return u"AntTP didn't answer. Check that it is running, then try again "
+             u"in the app.";
+    case AdminError::Kind::kUnauthorized:
+      return u"AntTP didn't accept the browser's admin token. Check that they "
+             u"use the same token file, then try again in the app.";
+    case AdminError::Kind::kRejected:
+      return error.message.empty()
+                 ? u"AntTP couldn't save it."
+                 : base::StrCat(
+                       {u"AntTP's reason: ", base::UTF8ToUTF16(error.message)});
+  }
 }
 
 }  // namespace anttp

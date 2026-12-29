@@ -23,6 +23,7 @@
 #include "net/http/http_request_headers.h"
 #include "net/http/http_response_headers.h"
 #include "net/http/http_status_code.h"
+#include "net/http/http_util.h"
 #include "net/traffic_annotation/network_traffic_annotation.h"
 #include "services/network/public/cpp/resource_request.h"
 #include "services/network/public/cpp/shared_url_loader_factory.h"
@@ -87,13 +88,15 @@ base::FilePath DefaultTokenFile() {
   return data_directory.AppendASCII("anttp").AppendASCII("admin-token");
 }
 
-// Empty if it can't be read.
+// Empty if it can't be read, or isn't a token.
 std::string ReadToken(const base::FilePath& path) {
   std::string token;
   if (!base::ReadFileToStringWithMaxSize(path, &token, kMaxTokenSize)) {
     return {};
   }
-  return std::string(base::TrimWhitespaceASCII(token, base::TRIM_ALL));
+  token = std::string(base::TrimWhitespaceASCII(token, base::TRIM_ALL));
+  // Setting a header to anything else would crash the browser.
+  return net::HttpUtil::IsValidHeaderValue(token) ? token : std::string();
 }
 
 std::optional<AppSettings> ParseApp(const base::DictValue& dict) {
@@ -124,8 +127,7 @@ std::optional<AppSettings> ParseApp(const base::DictValue& dict) {
 }
 
 base::unexpected<AdminError> InvalidResponse() {
-  return base::unexpected(
-      AdminError{AdminError::Kind::kRejected, "invalid response"});
+  return base::unexpected(AdminError{AdminError::Kind::kRejected, ""});
 }
 
 void ReturnApp(AnttpAdmin::AppCallback callback,
@@ -254,8 +256,8 @@ void AnttpAdminClient::SendWithToken(const char* method,
                                      ResponseCallback callback,
                                      std::string token) {
   if (token.empty()) {
-    std::move(callback).Run(base::unexpected(
-        AdminError{AdminError::Kind::kUnavailable, "no admin token"}));
+    std::move(callback).Run(
+        base::unexpected(AdminError{AdminError::Kind::kUnavailable, ""}));
     return;
   }
 
@@ -304,8 +306,8 @@ void AnttpAdminClient::OnResponse(network::SimpleURLLoader* loader,
 
   // The callback may delete `this`, so it is run last.
   if (!response || status == 0) {
-    std::move(callback).Run(base::unexpected(
-        AdminError{AdminError::Kind::kUnavailable, "no response"}));
+    std::move(callback).Run(
+        base::unexpected(AdminError{AdminError::Kind::kUnavailable, ""}));
     return;
   }
   std::optional<base::DictValue> dict =

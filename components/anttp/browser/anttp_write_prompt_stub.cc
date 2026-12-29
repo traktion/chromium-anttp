@@ -20,7 +20,7 @@ void ShowWritePrompt(content::WebContents* web_contents,
 
 void ShowWriteError(content::WebContents* web_contents,
                     const url::Origin& app,
-                    const std::string& reason) {
+                    const std::u16string& reason) {
   NOTREACHED();
 }
 

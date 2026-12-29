@@ -79,9 +79,10 @@ AntTP proxy (by default `localhost:18888`), which serves Autonomi content.
   browser process. Use `--anttp-admin-port` and `--anttp-admin-token-file` if
   AntTP was given other ones.
 
-  There is one prompt at a time for each app and tab. If it is closed without
-  choosing, it stays away until the user opens or reloads the app; a page
-  can't bring it back by reloading itself.
+  There is one prompt at a time for each app and tab. If the user closes it
+  without choosing, it stays away until they open or reload the app; a page
+  can't bring it back by reloading itself or by leaving. Another app that is
+  opened in the tab can still ask.
 
 ## Wiring
 

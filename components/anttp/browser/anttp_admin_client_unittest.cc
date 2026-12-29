@@ -166,6 +166,19 @@ TEST_F(AnttpAdminClientTest, NothingIsSentWithoutToken) {
   EXPECT_TRUE(requests_.empty());
 }
 
+// These would crash the browser if they were sent as a header.
+TEST_F(AnttpAdminClientTest, InvalidTokenIsNotSent) {
+  for (const std::string& invalid :
+       {std::string("a\nb"), std::string("a\r\nb"), std::string("a\0b", 3)}) {
+    ASSERT_TRUE(base::WriteFile(token_file(), invalid));
+    AppFuture future;
+    client_->GetApp(kApp, future.GetCallback());
+    ASSERT_FALSE(future.Get().has_value());
+    EXPECT_EQ(AdminError::Kind::kUnavailable, future.Get().error().kind);
+  }
+  EXPECT_TRUE(requests_.empty());
+}
+
 TEST_F(AnttpAdminClientTest, NotRunning) {
   network_.AddResponse(
       GURL(kAppUrl), network::mojom::URLResponseHead::New(), "",

@@ -20,8 +20,10 @@ inline constexpr char kWritePromptName[] = "AnttpWritePrompt";
 inline constexpr char kWriteErrorName[] = "AnttpWriteError";
 
 enum class WriteChoice {
-  // Closed without choosing, by the user or with its tab.
+  // The user closed it without choosing.
   kDismissed,
+  // It went away without the user closing it, e.g. with its page or tab.
+  kClosed,
   kAllowAlways,
   kAllowForLimitedTime,
   kBlock,
@@ -38,10 +40,10 @@ void ShowWritePrompt(content::WebContents* web_contents,
                      bool is_shared,
                      base::OnceCallback<void(WriteChoice)> callback);
 
-// Says that the user's choice couldn't be saved. `reason` may be empty.
+// Says that the user's choice couldn't be saved, and why.
 void ShowWriteError(content::WebContents* web_contents,
                     const url::Origin& app,
-                    const std::string& reason);
+                    const std::u16string& reason);
 
 }  // namespace anttp
 

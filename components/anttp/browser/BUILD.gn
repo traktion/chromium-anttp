@@ -45,6 +45,7 @@ static_library("browser") {
     deps += [
       "//components/constrained_window",
       "//ui/base/mojom",
+      "//ui/views",
     ]
   } else {
     sources += [ "anttp_write_prompt_stub.cc" ]
@@ -57,6 +58,7 @@ source_set("unit_tests") {
     "anttp_admin_client_unittest.cc",
     "anttp_transport_unittest.cc",
     "anttp_url_loader_factory_unittest.cc",
+    "anttp_write_prompter_unittest.cc",
   ]
   deps = [
     ":browser",

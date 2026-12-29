@@ -6,7 +6,7 @@
 #include <utility>
 
 #include "base/functional/bind.h"
-#include "base/strings/strcat.h"
+#include "base/memory/weak_ptr.h"
 #include "base/strings/utf_string_conversions.h"
 #include "components/anttp/browser/anttp_write_prompt.h"
 #include "components/constrained_window/constrained_window_views.h"
@@ -14,6 +14,7 @@
 #include "ui/base/models/dialog_model.h"
 #include "ui/base/models/dialog_model_field.h"
 #include "ui/base/mojom/dialog_button.mojom.h"
+#include "ui/views/widget/widget.h"
 
 namespace anttp {
 
@@ -26,7 +27,24 @@ class PromptDelegate : public ui::DialogModelDelegate {
  public:
   explicit PromptDelegate(base::OnceCallback<void(WriteChoice)> callback)
       : callback_(std::move(callback)) {}
-  ~PromptDelegate() override { Choose(WriteChoice::kDismissed); }
+  ~PromptDelegate() override { Choose(WriteChoice::kClosed); }
+
+  void set_widget(base::WeakPtr<views::Widget> widget) {
+    widget_ = std::move(widget);
+  }
+
+  // Runs whenever the dialog closes without a choice. It is only the user's
+  // doing if they used Esc or a close button.
+  void OnClosing() {
+    if (!widget_) {
+      return;
+    }
+    const auto reason = widget_->closed_reason();
+    if (reason == views::Widget::ClosedReason::kEscKeyPressed ||
+        reason == views::Widget::ClosedReason::kCloseButtonClicked) {
+      Choose(WriteChoice::kDismissed);
+    }
+  }
 
   void Choose(WriteChoice choice) {
     if (callback_) {
@@ -41,6 +59,7 @@ class PromptDelegate : public ui::DialogModelDelegate {
 
  private:
   base::OnceCallback<void(WriteChoice)> callback_;
+  base::WeakPtr<views::Widget> widget_;
 };
 
 // The whole address. Labels cut off words that don't fit on a line, so this
@@ -108,24 +127,24 @@ void ShowWritePrompt(content::WebContents* web_contents,
           base::BindOnce(&PromptDelegate::Choose, base::Unretained(delegate),
                          WriteChoice::kBlock),
           ui::DialogModel::Button::Params().SetLabel(u"Block"))
+      .SetCloseActionCallback(base::BindOnce(&PromptDelegate::OnClosing,
+                                             base::Unretained(delegate)))
       // It can appear while the user is typing, so Enter must not choose.
       .OverrideDefaultButton(ui::mojom::DialogButton::kNone)
       .SetIsAlertDialog();
-  constrained_window::ShowWebModal(builder.Build(), web_contents);
+  delegate->set_widget(
+      constrained_window::ShowWebModal(builder.Build(), web_contents)
+          ->GetWeakPtr());
 }
 
 void ShowWriteError(content::WebContents* web_contents,
                     const url::Origin& app,
-                    const std::string& reason) {
+                    const std::u16string& reason) {
   ui::DialogModel::Builder builder;
   builder.SetInternalName(kWriteErrorName)
       .SetTitle(u"Your choice wasn't saved")
       .AddParagraph(ui::DialogModelLabel(AddressText(app)))
-      .AddParagraph(ui::DialogModelLabel(
-          reason.empty() ? u"AntTP didn't answer. Check that it is running, "
-                           u"then try again in the app."
-                         : base::StrCat({u"AntTP's reason: ",
-                                         base::UTF8ToUTF16(reason)})))
+      .AddParagraph(ui::DialogModelLabel(reason))
       .AddOkButton(base::DoNothing());
   constrained_window::ShowWebModal(builder.Build(), web_contents);
 }

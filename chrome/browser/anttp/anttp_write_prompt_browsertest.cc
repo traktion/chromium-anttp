@@ -6,6 +6,8 @@
 // and that AntTP is told the answer, with stand-ins for AntTP's proxy and its
 // admin API.
 
+#include "components/anttp/browser/anttp_write_prompt.h"
+
 #include <memory>
 #include <optional>
 #include <string>
@@ -29,7 +31,7 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/test/base/in_process_browser_test.h"
-#include "components/anttp/browser/anttp_write_prompt.h"
+#include "chrome/test/base/ui_test_utils.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/test/browser_test.h"
@@ -41,6 +43,7 @@
 #include "net/test/embedded_test_server/http_response.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "ui/base/mojom/dialog_button.mojom.h"
+#include "ui/base/window_open_disposition.h"
 #include "ui/events/event.h"
 #include "ui/events/keycodes/keyboard_codes.h"
 #include "ui/views/controls/button/button.h"
@@ -60,6 +63,7 @@ using net::test_server::HttpRequest;
 using net::test_server::HttpResponse;
 
 constexpr char kApp[] = "anttp://my-app/";
+constexpr char kOtherApp[] = "anttp://other-app/";
 constexpr char kPut[] =
     "fetch('anttp://v1.rest.api/pointer', {method: 'PUT', body: 'x'})"
     ".then(() => 'response', e => e.name)";
@@ -283,6 +287,53 @@ IN_PROC_BROWSER_TEST_F(AnttpWritePromptBrowserTest, DismissedUntilUserReloads) {
     observer.Wait();
   }
   Dismiss(WriteAndWaitForPrompt());
+}
+
+// The prompt closes with its page, which isn't the user's answer.
+IN_PROC_BROWSER_TEST_F(AnttpWritePromptBrowserTest, UserOpensOtherApp) {
+  views::Widget* prompt = WriteAndWaitForPrompt();
+  views::test::WidgetDestroyedWaiter waiter(prompt);
+  ASSERT_TRUE(content::NavigateToURL(web_contents(), GURL(kOtherApp)));
+  waiter.Wait();
+  Dismiss(WriteAndWaitForPrompt());
+  ASSERT_TRUE(content::NavigateToURL(web_contents(), GURL(kApp)));
+  Dismiss(WriteAndWaitForPrompt());
+}
+
+IN_PROC_BROWSER_TEST_F(AnttpWritePromptBrowserTest, ClosingTabIsNoAnswer) {
+  content::WebContents* first = web_contents();
+  ASSERT_TRUE(ui_test_utils::NavigateToURLWithDisposition(
+      browser(), GURL(kApp), WindowOpenDisposition::kNewForegroundTab,
+      ui_test_utils::BROWSER_TEST_WAIT_FOR_LOAD_STOP));
+  ASSERT_NE(first, web_contents());
+  views::Widget* prompt = WriteAndWaitForPrompt();
+  views::test::WidgetDestroyedWaiter waiter(prompt);
+  web_contents()->Close();
+  waiter.Wait();
+  ASSERT_TRUE(base::test::RunUntil([&] { return web_contents() == first; }));
+  Dismiss(WriteAndWaitForPrompt());
+}
+
+// Dismissing one app's prompt doesn't silence the next app in the tab.
+IN_PROC_BROWSER_TEST_F(AnttpWritePromptBrowserTest, LinkToOtherApp) {
+  Dismiss(WriteAndWaitForPrompt());
+  ASSERT_TRUE(
+      content::NavigateToURLFromRenderer(web_contents(), GURL(kOtherApp)));
+  Dismiss(WriteAndWaitForPrompt());
+  // The first app is still silent, as the user didn't open it.
+  ASSERT_TRUE(content::NavigateToURLFromRenderer(web_contents(), GURL(kApp)));
+  WriteWithoutPrompt();
+}
+
+// A page can't get another try by leaving while its prompt is open.
+IN_PROC_BROWSER_TEST_F(AnttpWritePromptBrowserTest, PageClosesItsPrompt) {
+  views::Widget* prompt = WriteAndWaitForPrompt();
+  views::test::WidgetDestroyedWaiter waiter(prompt);
+  ASSERT_TRUE(
+      content::NavigateToURLFromRenderer(web_contents(), GURL(kOtherApp)));
+  waiter.Wait();
+  ASSERT_TRUE(content::NavigateToURLFromRenderer(web_contents(), GURL(kApp)));
+  WriteWithoutPrompt();
 }
 
 IN_PROC_BROWSER_TEST_F(AnttpWritePromptBrowserTest, OnePromptForManyWrites) {
