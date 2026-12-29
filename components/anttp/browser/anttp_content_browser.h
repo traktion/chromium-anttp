@@ -8,8 +8,10 @@
 #include <memory>
 #include <optional>
 
+#include "base/functional/callback.h"
 #include "content/public/browser/content_browser_client.h"
 #include "content/public/browser/frame_tree_node_id.h"
+#include "content/public/browser/global_routing_id.h"
 #include "mojo/public/cpp/bindings/pending_remote.h"
 #include "services/network/public/mojom/url_loader_factory.mojom-forward.h"
 #include "url/origin.h"
@@ -54,6 +56,15 @@ void RegisterBrowserURLLoaderFactories(content::BrowserContext* browser_context,
 // navigations to anttp://.
 std::unique_ptr<content::URLLoaderRequestInterceptor>
 CreateRedirectInterceptor();
+
+// Replaces the prompt that is shown when AntTP's REST API refuses a request
+// from `app`, which is the origin
+// the browser has checked, not one given by the page. `frame_id` is empty if
+// the request has no frame, e.g. from a service worker.
+using ApiRefusedCallback =
+    base::RepeatingCallback<void(const url::Origin& app,
+                                 content::GlobalRenderFrameHostId frame_id)>;
+void SetApiRefusedCallbackForTesting(ApiRefusedCallback callback);
 
 }  // namespace anttp
 

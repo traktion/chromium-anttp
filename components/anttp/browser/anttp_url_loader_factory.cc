@@ -8,6 +8,7 @@
 
 #include "base/functional/bind.h"
 #include "base/memory/self_deleting.h"
+#include "components/anttp/common/anttp_constants.h"
 #include "components/anttp/common/anttp_url.h"
 #include "mojo/public/cpp/bindings/receiver.h"
 #include "net/base/net_errors.h"
@@ -17,6 +18,7 @@
 #include "services/network/public/cpp/http_request_headers_update_params.h"
 #include "services/network/public/cpp/resource_request.h"
 #include "services/network/public/cpp/url_loader_completion_status.h"
+#include "services/network/public/mojom/cors.mojom.h"
 #include "services/network/public/mojom/early_hints.mojom.h"
 #include "services/network/public/mojom/url_loader.mojom.h"
 #include "services/network/public/mojom/url_response_head.mojom.h"
@@ -27,6 +29,17 @@ namespace {
 
 // Matches net::URLRequest's own limit.
 constexpr int kMaxRedirects = 20;
+
+// AntTP refuses an app's preflight or request by leaving out the CORS headers.
+// Other CORS errors are mistakes by the app, which permission wouldn't fix.
+bool IsRefusal(const network::URLLoaderCompletionStatus& status) {
+  if (!status.cors_error_status) {
+    return false;
+  }
+  const network::mojom::CorsError error = status.cors_error_status->cors_error;
+  return error == network::mojom::CorsError::kMissingAllowOriginHeader ||
+         error == network::mojom::CorsError::kPreflightMissingAllowOriginHeader;
+}
 
 // Carries one anttp:// request. Redirects reported by the network service are
 // shown to the client as anttp:// (dropping any port), except loopback http://
@@ -44,14 +57,16 @@ class AnttpURLLoader : public network::mojom::URLLoader,
       uint32_t options,
       network::ResourceRequest transport_request,
       mojo::PendingRemote<network::mojom::URLLoaderClient> client,
-      const net::MutableNetworkTrafficAnnotationTag& traffic_annotation)
+      const net::MutableNetworkTrafficAnnotationTag& traffic_annotation,
+      base::RepeatingClosure on_api_refused)
       : network_factory_(std::move(network_factory)),
         receiver_(this, std::move(loader_receiver)),
         client_(std::move(client)),
         request_id_(request_id),
         options_(options),
         request_(std::move(transport_request)),
-        traffic_annotation_(traffic_annotation) {
+        traffic_annotation_(traffic_annotation),
+        on_api_refused_(std::move(on_api_refused)) {
     receiver_.set_disconnect_handler(
         base::BindOnce(&AnttpURLLoader::Destroy, base::Unretained(this)));
     client_.set_disconnect_handler(
@@ -186,6 +201,11 @@ class AnttpURLLoader : public network::mojom::URLLoader,
 
   void OnComplete(const network::URLLoaderCompletionStatus& status) override {
     completed_ = true;
+    // Other failures can look the same as a refusal, so this is only a hint.
+    if (on_api_refused_ && IsRefusal(status) &&
+        request_.url.host() == kRestApiHost) {
+      on_api_refused_.Run();
+    }
     client_->OnComplete(status);
   }
 
@@ -200,6 +220,7 @@ class AnttpURLLoader : public network::mojom::URLLoader,
   const uint32_t options_;
   network::ResourceRequest request_;  // Always in transport (http) form.
   const net::MutableNetworkTrafficAnnotationTag traffic_annotation_;
+  const base::RepeatingClosure on_api_refused_;
 
   std::optional<net::RedirectInfo> pending_redirect_;  // Transport form.
   int redirect_count_ = 0;
@@ -323,7 +344,9 @@ void AnttpURLLoaderFactory::CreateLoaderAndStart(
   // Owns itself; deleted when either end disconnects.
   new AnttpURLLoader(std::move(network_factory), std::move(loader), request_id,
                      options, std::move(transport_request), std::move(client),
-                     traffic_annotation);
+                     traffic_annotation,
+                     renderer_client_ ? renderer_client_->on_api_refused
+                                      : base::RepeatingClosure());
 }
 
 }  // namespace anttp

@@ -32,7 +32,7 @@ AntTP proxy (by default `localhost:18888`), which serves Autonomi content.
   |---|---|
   | `--proxy-server=localhost:18888` | `--proxy-server`, `--no-proxy-server`, `--proxy-pac-url` or `--proxy-auto-detect` |
   | `--proxy-bypass-list=<-loopback>` | `--proxy-bypass-list` (only added together with the default proxy) |
-  | `--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE localhost` | `--host-resolver-rules` (only added together with the default proxy) |
+  | `--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE localhost , EXCLUDE 127.0.0.1` | `--host-resolver-rules` (only added together with the default proxy) |
   | `--disable-quic`, `--disable-background-networking`, `--disable-component-update` | always added |
   | `--force-webrtc-ip-handling-policy=disable_non_proxied_udp` | `--force-webrtc-ip-handling-policy` |
   | `--disable-features=RejectNonCompliantHttpHosts,HttpsUpgrades,NetworkTimeServiceQuerying,AimEnabled` | merged into your list; skipped for features you `--enable-features` |
@@ -65,6 +65,24 @@ AntTP proxy (by default `localhost:18888`), which serves Autonomi content.
 * **Long host names.** Autonomi addresses are 64 hex characters, one more
   than DNS allows in a label. URL parsing accepts them; disabling
   `RejectNonCompliantHttpHosts` lets the HTTP stack send them to the proxy.
+
+* **Asking before an app may write.** AntTP started with `--app-permissions`
+  refuses writes from apps the user hasn't allowed. The page only sees a
+  network error, but `AnttpURLLoader` sees the CORS error for `v1.rest.api`.
+  `browser/anttp_write_prompter.cc` then looks the app up through AntTP's
+  admin API, and if it is undecided asks the user in a dialog on its tab. The
+  choice is sent to AntTP, and the user tries again in the app.
+
+  The calls (`browser/anttp_admin_client.cc`) go straight to
+  `127.0.0.1:18886`, not through the proxy, from a network context of their
+  own. The token is read from AntTP's file for each call, and never leaves the
+  browser process. Use `--anttp-admin-port` and `--anttp-admin-token-file` if
+  AntTP was given other ones.
+
+  There is one prompt at a time for each app and tab. If the user closes it
+  without choosing, it stays away until they open or reload the app; a page
+  can't bring it back by reloading itself or by leaving. Another app that is
+  opened in the tab can still ask.
 
 ## Wiring
 
@@ -101,6 +119,13 @@ pages. Cookies are shared both ways between JavaScript (`anttp://`) and HTTP
 
 * Subresource requests use the trusted browser-process network factory, with
   the initiator checked and isolation info attached here. ORB is not applied.
+* There is no prompt for a refused write (AntTP still refuses it) if it comes
+  from a service worker or shared worker, which has no tab; if it is a
+  `no-cors` request or a form submission, which has no CORS error; if it is
+  sent to `http://v1.rest.api`, which `//v1.rest.api` means on an
+  `http://localhost` page; or on Android, which has no dialog yet. Apps can
+  still be allowed with `anttp apps allow`.
+* The prompt's text is only in English, as it isn't in a `.grd` file.
 * The omnibox still offers http(s) for scheme-less input; the redirect
   interceptor then moves the navigation to `anttp://`.
 * An embedded AntTP will replace the proxy hop: only the network factory

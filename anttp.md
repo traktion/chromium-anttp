@@ -38,6 +38,11 @@ components/anttp/
 │   ├── anttp_url_loader_factory.{h,cc}   anttp -> http transport + redirects
 │   ├── anttp_redirect_interceptor.{h,cc} http(s) -> anttp navigation redirect
 │   ├── anttp_content_browser.{h,cc}      glue for ContentBrowserClient hooks
+│   ├── anttp_admin.h                     interface to AntTP's admin API
+│   ├── anttp_admin_client.{h,cc}         the same, over HTTP with the token
+│   ├── anttp_direct_network.{h,cc}       network context that uses no proxy
+│   ├── anttp_write_prompter.{h,cc}       when to ask about an app that may not write
+│   ├── anttp_write_prompt.h, _views.cc   the dialog (_stub.cc on Android)
 │   └── anttp_prefs.{h,cc}                profile pref default overrides
 ├── policy/
 │   └── anttp_policy_provider.{h,cc}  lowest-priority policy defaults (no omnibox search)
@@ -107,13 +112,21 @@ Total: 44 files, about 1,600 lines added, most of them in `components/anttp/`.
   `AnttpURLLoaderFactory::Create()` knows about the proxy hop. Embedding
   AntTP later means swapping that factory.
 
+* **Writes need the user's permission.** When AntTP refuses an app's write
+  (`--app-permissions`), the browser asks the user and tells AntTP through its
+  private admin API. This needed no changes to core files: `AnttpURLLoader`
+  notices the refusal, `AnttpWritePrompter` decides whether to ask, and the
+  dialog is a generic `constrained_window::ShowWebModal()`. `AnttpAdmin` is the
+  interface to the admin API, which an embedded AntTP can implement with direct
+  calls. See `components/anttp/README.md` for the rules and limits.
+
 ### Default switches
 
 | Default | Skipped when you pass |
 |---|---|
 | `--proxy-server=localhost:18888` | `--proxy-server`, `--no-proxy-server`, `--proxy-pac-url` or `--proxy-auto-detect` |
 | `--proxy-bypass-list=<-loopback>` (removes the implicit loopback bypass) | `--proxy-bypass-list` (only added with the default proxy) |
-| `--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE localhost` (no DNS leaks) | `--host-resolver-rules` (only added with the default proxy) |
+| `--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE localhost , EXCLUDE 127.0.0.1` (no DNS leaks) | `--host-resolver-rules` (only added with the default proxy) |
 | `--disable-quic`, `--disable-background-networking`, `--disable-component-update` | always added |
 | `--force-webrtc-ip-handling-policy=disable_non_proxied_udp` | `--force-webrtc-ip-handling-policy` |
 | `--disable-features=RejectNonCompliantHttpHosts,HttpsUpgrades,NetworkTimeServiceQuerying,AimEnabled` | merged into your list; a feature you already name in `--enable-features` or `--disable-features` is skipped |
@@ -288,6 +301,11 @@ sequenceDiagram
   back on, and `--disable-anttp-defaults` / `--enable-anttp-search` keep
   search. `AutocompleteInputTest.InputTypeWithLongLabels` covers the
   omnibox long-label rule (in `components_unittests`).
+* **Write permission:** `anttp_write_refusal_browsertest.cc` covers noticing a
+  refusal with and without a preflight, and from workers.
+  `anttp_write_prompt_browsertest.cc` covers each choice, trying again,
+  dismissing, a failure to save, a wrong token and AntTP not running. Also
+  checked by hand on Linux with a real AntTP (`--app-permissions`).
 * **End-to-end (headless Chrome against a stand-in proxy):**
   * a 64-character host label loads; its origin is `anttp://…`, it is a
     secure context, and localStorage works
