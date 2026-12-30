@@ -170,11 +170,6 @@ void ReturnApps(AnttpAdmin::AppsCallback callback,
 
 }  // namespace
 
-AppSettings::AppSettings() = default;
-AppSettings::AppSettings(const AppSettings&) = default;
-AppSettings& AppSettings::operator=(const AppSettings&) = default;
-AppSettings::~AppSettings() = default;
-
 // static
 AnttpAdminClient::Config AnttpAdminClient::Config::FromCommandLine(
     const base::CommandLine& command_line) {

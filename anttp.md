@@ -40,10 +40,12 @@ components/anttp/
 │   ├── anttp_content_browser.{h,cc}      glue for ContentBrowserClient hooks
 │   ├── anttp_admin.h                     interface to AntTP's admin API
 │   ├── anttp_admin_client.{h,cc}         the same, over HTTP with the token
+│   ├── anttp_admin_service.{h,cc}        a profile's admin API connection and prompter
 │   ├── anttp_direct_network.{h,cc}       network context that uses no proxy
 │   ├── anttp_write_prompter.{h,cc}       when to ask about an app that may not write
 │   ├── anttp_write_prompt.h, _views.cc   the dialog (_stub.cc on Android)
-│   └── anttp_prefs.{h,cc}                profile pref default overrides
+│   ├── anttp_prefs.{h,cc}                profile pref default overrides
+│   └── webui/                            chrome://permissions (Mojo, HTML and TypeScript)
 ├── policy/
 │   └── anttp_policy_provider.{h,cc}  lowest-priority policy defaults (no omnibox search)
 └── renderer/
@@ -60,7 +62,7 @@ All the hook calls are wrapped in `#if BUILDFLAG(ENABLE_ANTTP)`.
 | `chrome/common/chrome_content_client.cc` | `anttp::RegisterSchemes()` in `AddAdditionalSchemes()` |
 | `chrome/browser/chrome_content_browser_client.cc` | anttp factory in `CreateNonNetworkNavigationURLLoaderFactory()`, `RegisterNonNetworkSubresourceURLLoaderFactories()`, `RegisterNonNetworkWorkerMainResourceURLLoaderFactories()` and `RegisterNonNetworkServiceWorkerUpdateURLLoaderFactories()`. `anttp::CreateRedirectInterceptor()` is added first in `WillCreateURLLoaderRequestInterceptors()` |
 | `chrome/browser/profiles/profile_io_data.cc` | `IsHandledProtocol()` returns true for `anttp` |
-| `chrome/browser/browser_process_impl.cc` | `anttp::RegisterWebSafeScheme()` (ChildProcessSecurityPolicy) |
+| `chrome/browser/browser_process_impl.cc` | `anttp::RegisterWebSafeScheme()` (ChildProcessSecurityPolicy) and `anttp::RegisterPermissionsPage()` |
 | `chrome/browser/prefs/browser_prefs.cc` | `anttp::OverrideProfilePrefDefaults()` at the end of `RegisterProfilePrefs()` |
 | `chrome/renderer/chrome_content_renderer_client.cc` | `anttp::RegisterRendererSchemes()` at the start of `RenderThreadStarted()` |
 | `chrome/browser/ui/startup/bad_flags_prompt.cc` | Skips the "unsupported command-line flag" warning for anttp's own default `--host-resolver-rules` value (`anttp::IsDefaultSwitchValue()`) |
@@ -69,6 +71,8 @@ All the hook calls are wrapped in `#if BUILDFLAG(ENABLE_ANTTP)`.
 | `components/omnibox/browser/autocomplete_input.cc` | Typed hosts with labels over 63 characters are classed as URLs (not search queries) when the `RejectNonCompliantHttpHosts` net feature is disabled, as anttp does. Other host rules still apply. No anttp dependency; upstream behaviour is unchanged because the feature is on by default |
 | `net/cookies/cookie_monster.{h,cc}` | New `static AddDefaultCookieableScheme()`. The default cookieable scheme list (http, https, ws, wss) was hard-coded and is now a `base::NoDestructor` vector that can be extended |
 | `chrome/BUILD.gn`, `chrome/app/BUILD.gn`, `chrome/browser/BUILD.gn`, `chrome/browser/profiles/BUILD.gn`, `chrome/browser/prefs/BUILD.gn`, `chrome/browser/ui/startup/BUILD.gn`, `chrome/browser/policy/BUILD.gn`, `chrome/common/BUILD.gn`, `chrome/renderer/BUILD.gn`, `components/BUILD.gn` | deps on `//components/anttp/...` |
+| `chrome/chrome_paks.gni` | packs the files of `chrome://permissions` when `enable_anttp` is set |
+| `tools/gritsettings/resource_ids.spec` | an ID range for those files |
 | `chrome/test/BUILD.gn` | adds `anttp_omnibox_browsertest.cc` to `browser_tests` when `enable_anttp` is set |
 
 Total: 44 files, about 1,600 lines added, most of them in `components/anttp/`.
@@ -119,6 +123,12 @@ Total: 44 files, about 1,600 lines added, most of them in `components/anttp/`.
   dialog is a generic `constrained_window::ShowWebModal()`. `AnttpAdmin` is the
   interface to the admin API, which an embedded AntTP can implement with direct
   calls. See `components/anttp/README.md` for the rules and limits.
+
+* **`chrome://permissions` manages which apps may write.** It is built in, so
+  that no downloaded code can change permissions. The page is registered with
+  `WebUIConfigMap` and its Mojo interface with
+  `WebUIBrowserInterfaceBrokerRegistry`, both of which are public, so it needs
+  no entry in Chromium's own lists of pages and interface binders.
 
 ### Default switches
 
@@ -306,6 +316,9 @@ sequenceDiagram
   `anttp_write_prompt_browsertest.cc` covers each choice, trying again,
   dismissing, a failure to save, a wrong token and AntTP not running. Also
   checked by hand on Linux with a real AntTP (`--app-permissions`).
+* **Permissions page:** `anttp_permissions_page_browsertest.cc` covers listing
+  and changing apps, reconnecting, errors, asking again about a removed app,
+  and that web pages can't open the page and it never gets the token.
 * **End-to-end (headless Chrome against a stand-in proxy):**
   * a 64-character host label loads; its origin is `anttp://…`, it is a
     secure context, and localStorage works

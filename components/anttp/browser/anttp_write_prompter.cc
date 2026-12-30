@@ -8,21 +8,16 @@
 #include <optional>
 #include <utility>
 
-#include "base/command_line.h"
 #include "base/functional/bind.h"
 #include "base/strings/strcat.h"
 #include "base/strings/utf_string_conversions.h"
-#include "base/time/time.h"
-#include "components/anttp/browser/anttp_admin_client.h"
-#include "components/anttp/browser/anttp_direct_network.h"
+#include "components/anttp/browser/anttp_admin_service.h"
 #include "components/anttp/common/anttp_constants.h"
-#include "content/public/browser/browser_context.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "content/public/browser/web_contents_user_data.h"
-#include "services/network/public/cpp/shared_url_loader_factory.h"
 #include "ui/base/page_transition_types.h"
 #include "url/url_constants.h"
 
@@ -30,14 +25,11 @@ namespace anttp {
 
 namespace {
 
-const char kUserDataKey[] = "anttp_write_prompter";
-
-constexpr base::TimeDelta kLimitedTime = base::Minutes(15);
-
-// Whether AntTP serves many apps from this origin, by path. Must match
-// App::is_shared() in AntTP, which refuses to allow these for good.
-bool IsShared(const url::Origin& app) {
-  return app.host() == "localhost" || app.GetURL().HostIsIPAddress();
+// AntTP gives origins as anttp://, while a page's own can also be http://.
+std::string_view WithoutScheme(std::string_view origin) {
+  const size_t separator = origin.find("://");
+  return separator == std::string_view::npos ? origin
+                                             : origin.substr(separator + 3);
 }
 
 class TabObserver : public content::WebContentsObserver,
@@ -57,10 +49,11 @@ class TabObserver : public content::WebContentsObserver,
     is_opened_by_user_ =
         !handle->IsRendererInitiated() &&
         !(handle->GetPageTransition() & ui::PAGE_TRANSITION_FORWARD_BACK);
-    AnttpWritePrompter::GetOrCreate(web_contents()->GetBrowserContext())
-        ->OnPageChanged(web_contents(),
-                        handle->GetRenderFrameHost()->GetLastCommittedOrigin(),
-                        is_opened_by_user_);
+    AnttpAdminService::GetOrCreate(web_contents()->GetBrowserContext())
+        .prompter()
+        .OnPageChanged(web_contents(),
+                       handle->GetRenderFrameHost()->GetLastCommittedOrigin(),
+                       is_opened_by_user_);
   }
 
   // Whether the user opened the page that the tab shows now.
@@ -81,27 +74,7 @@ WEB_CONTENTS_USER_DATA_KEY_IMPL(TabObserver);
 
 }  // namespace
 
-// static
-AnttpWritePrompter* AnttpWritePrompter::GetOrCreate(
-    content::BrowserContext* context) {
-  auto* prompter =
-      static_cast<AnttpWritePrompter*>(context->GetUserData(kUserDataKey));
-  if (!prompter) {
-    auto owned =
-        std::make_unique<AnttpWritePrompter>(std::make_unique<AnttpAdminClient>(
-            AnttpAdminClient::Config::FromCommandLine(
-                *base::CommandLine::ForCurrentProcess()),
-            base::BindRepeating(
-                &AnttpDirectNetwork::GetFactory,
-                base::Owned(std::make_unique<AnttpDirectNetwork>()))));
-    prompter = owned.get();
-    context->SetUserData(kUserDataKey, std::move(owned));
-  }
-  return prompter;
-}
-
-AnttpWritePrompter::AnttpWritePrompter(std::unique_ptr<AnttpAdmin> admin)
-    : admin_(std::move(admin)) {}
+AnttpWritePrompter::AnttpWritePrompter(AnttpAdmin& admin) : admin_(admin) {}
 
 AnttpWritePrompter::~AnttpWritePrompter() = default;
 
@@ -160,6 +133,12 @@ void AnttpWritePrompter::OnPageChanged(content::WebContents* web_contents,
   }
 }
 
+void AnttpWritePrompter::ForgetDismissal(std::string_view origin) {
+  std::erase_if(dismissed_, [&](const Entry& entry) {
+    return WithoutScheme(entry.app.Serialize()) == WithoutScheme(origin);
+  });
+}
+
 void AnttpWritePrompter::OnLookup(
     const url::Origin& app,
     content::GlobalRenderFrameHostId frame_id,
@@ -173,7 +152,7 @@ void AnttpWritePrompter::OnLookup(
   }
   content::WebContents* tab = content::WebContents::FromRenderFrameHost(frame);
   ShowWritePrompt(
-      tab, app, IsShared(app),
+      tab, app, IsSharedOrigin(app.Serialize()),
       base::BindOnce(&AnttpWritePrompter::OnChoice, weak_factory_.GetWeakPtr(),
                      app, tab->GetWeakPtr(),
                      tab->GetPrimaryMainFrame()->GetWeakDocumentPtr()));
@@ -211,7 +190,7 @@ void AnttpWritePrompter::OnChoice(const url::Origin& app,
   }
   admin_->AllowApp(app.Serialize(),
                    choice == WriteChoice::kAllowForLimitedTime
-                       ? std::make_optional(kLimitedTime)
+                       ? std::make_optional(kLimitedPermission)
                        : std::nullopt,
                    std::move(on_saved));
 }

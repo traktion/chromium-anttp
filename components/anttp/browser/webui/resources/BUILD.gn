@@ -1,0 +1,23 @@
+# Copyright 2026 The Chromium Authors
+# Use of this source code is governed by a BSD-style license that can be
+# found in the LICENSE file.
+
+import("//ui/webui/resources/tools/build_webui.gni")
+
+build_webui("build") {
+  grd_prefix = "anttp_permissions"
+  static_files = [
+    "permissions.css",
+    "permissions.html",
+  ]
+  ts_files = [ "permissions.ts" ]
+  mojo_files_deps =
+      [ "//components/anttp/browser/webui:mojo_bindings_ts__generator" ]
+  mojo_files = [ "$root_gen_dir/components/anttp/browser/webui/anttp_permissions.mojom-webui.ts" ]
+  ts_deps = [
+    "//ui/webui/resources/js:build_ts",
+    "//ui/webui/resources/mojo:build_ts",
+  ]
+  webui_context_type = "trusted"
+  grit_output_dir = "$root_gen_dir/components"
+}
