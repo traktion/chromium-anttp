@@ -31,6 +31,9 @@ using FactoryMap = content::ContentBrowserClient::NonNetworkURLLoaderFactoryMap;
 // Call once at browser startup: lets renderers request anttp:// URLs.
 void RegisterWebSafeScheme();
 
+// Call once at browser startup: adds chrome://permissions.
+void RegisterPermissionsPage();
+
 // True for anttp, so the embedder doesn't hand it to the OS.
 bool IsHandledProtocol(std::string_view scheme);
 

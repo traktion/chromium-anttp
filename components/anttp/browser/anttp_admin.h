@@ -7,6 +7,7 @@
 
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "base/functional/callback.h"
@@ -14,6 +15,14 @@
 #include "base/types/expected.h"
 
 namespace anttp {
+
+// How long an app is allowed for, unless it is allowed for good.
+inline constexpr base::TimeDelta kLimitedPermission = base::Minutes(15);
+
+// Whether AntTP serves many apps from this origin, by path: localhost and IP
+// addresses. Must match App::is_shared() in AntTP, which refuses to allow
+// these for good.
+bool IsSharedOrigin(std::string_view origin);
 
 enum class WritePermission { kUndecided, kAllowed, kBlocked };
 

@@ -582,6 +582,10 @@
     "META": {"sizes": {"includes": [10]}},
     "includes": [4170],
   },
+  "<(SHARED_INTERMEDIATE_DIR)/components/anttp/browser/webui/resources/resources.grd": {
+    "META": {"sizes": {"includes": [10]}},
+    "includes": [4175],
+  },
   "<(SHARED_INTERMEDIATE_DIR)/chrome/browser/resources/lens/overlay/resources.grd": {
     "META": {"sizes": {"includes": [90]}},
     "includes": [4180],

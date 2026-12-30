@@ -84,6 +84,17 @@ AntTP proxy (by default `localhost:18888`), which serves Autonomi content.
   can't bring it back by reloading itself or by leaving. Another app that is
   opened in the tab can still ask.
 
+* **Managing apps.** `chrome://permissions` lists the apps that are allowed or
+  blocked, and can allow, block or remove them. The page
+  (`browser/webui/`) talks to `AnttpPermissionsUI` in the browser process over
+  Mojo, which calls the admin API. The page never gets the token, and web pages
+  can't open or frame it. It refreshes every few seconds while it is visible,
+  as permissions run out and AntTP can restart. Removing an app also undoes a
+  prompt that was dismissed, so that the browser asks again.
+
+  `AnttpAdminService` holds a profile's connection to the admin API, for the
+  prompt and this page.
+
 ## Wiring
 
 Behind the `enable_anttp` GN arg (default true). Embedder hooks in `//chrome`:
@@ -94,12 +105,15 @@ Behind the `enable_anttp` GN arg (default true). Embedder hooks in `//chrome`:
 | `chrome/common/chrome_content_client.cc` | `anttp::RegisterSchemes()` |
 | `chrome/browser/chrome_content_browser_client.cc` | factory hooks and `anttp::CreateRedirectInterceptor()` |
 | `chrome/browser/profiles/profile_io_data.cc` | `anttp::IsHandledProtocol()` |
-| `chrome/browser/browser_process_impl.cc` | `anttp::RegisterWebSafeScheme()` |
+| `chrome/browser/browser_process_impl.cc` | `anttp::RegisterWebSafeScheme()` and `anttp::RegisterPermissionsPage()` |
 | `chrome/browser/prefs/browser_prefs.cc` | `anttp::OverrideProfilePrefDefaults()` |
 | `chrome/renderer/chrome_content_renderer_client.cc` | `anttp::RegisterRendererSchemes()` |
 | `chrome/browser/ui/startup/bad_flags_prompt.cc` | `anttp::IsDefaultSwitchValue()` (no warning for anttp's own defaults) |
 | `chrome/browser/policy/chrome_browser_policy_connector.{h,cc}` | `anttp::CreatePolicyProvider()`, added last, plus an `anttp_policy_provider()` accessor |
 | `chrome/browser/policy/profile_policy_connector.cc` | adds `anttp_policy_provider()` to the profile's providers |
+
+The files of `chrome://permissions` are listed in `chrome/chrome_paks.gni`, which
+packs them, and `tools/gritsettings/resource_ids.spec`, which gives them IDs.
 
 One `//components/omnibox` change: `autocomplete_input.cc` treats long host
 labels as valid when `RejectNonCompliantHttpHosts` is disabled.
@@ -125,7 +139,8 @@ pages. Cookies are shared both ways between JavaScript (`anttp://`) and HTTP
   sent to `http://v1.rest.api`, which `//v1.rest.api` means on an
   `http://localhost` page; or on Android, which has no dialog yet. Apps can
   still be allowed with `anttp apps allow`.
-* The prompt's text is only in English, as it isn't in a `.grd` file.
+* The text of the prompt and of `chrome://permissions` is only in English, as it
+  isn't in a `.grd` file for translation.
 * The omnibox still offers http(s) for scheme-less input; the redirect
   interceptor then moves the navigation to `anttp://`.
 * An embedded AntTP will replace the proxy hop: only the network factory

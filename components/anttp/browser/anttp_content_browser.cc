@@ -10,9 +10,11 @@
 
 #include "base/functional/bind.h"
 #include "base/no_destructor.h"
+#include "components/anttp/browser/anttp_admin_service.h"
 #include "components/anttp/browser/anttp_redirect_interceptor.h"
 #include "components/anttp/browser/anttp_url_loader_factory.h"
 #include "components/anttp/browser/anttp_write_prompter.h"
+#include "components/anttp/browser/webui/anttp_permissions_ui.h"
 #include "components/anttp/common/anttp_constants.h"
 #include "content/public/browser/browser_context.h"
 #include "content/public/browser/child_process_security_policy.h"
@@ -134,8 +136,9 @@ void OnApiRefused(int render_process_id,
   }
   if (content::RenderFrameHost* frame =
           content::RenderFrameHost::FromID(frame_id)) {
-    AnttpWritePrompter::GetOrCreate(frame->GetBrowserContext())
-        ->OnApiRefused(app, frame_id);
+    AnttpAdminService::GetOrCreate(frame->GetBrowserContext())
+        .prompter()
+        .OnApiRefused(app, frame_id);
   }
 }
 
@@ -144,6 +147,10 @@ void OnApiRefused(int render_process_id,
 void RegisterWebSafeScheme() {
   content::ChildProcessSecurityPolicy::GetInstance()->RegisterWebSafeScheme(
       kAnttpScheme);
+}
+
+void RegisterPermissionsPage() {
+  AnttpPermissionsUI::Register();
 }
 
 bool IsHandledProtocol(std::string_view scheme) {

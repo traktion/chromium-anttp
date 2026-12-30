@@ -1,0 +1,34 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+module anttp.mojom;
+
+enum AppState {
+  kUndecided,
+  kAllowed,
+  kBlocked,
+};
+
+// An app that may or may not write. All text is untrusted.
+struct App {
+  // anttp://<host>, or "none" for programs that send no origin.
+  string origin;
+  AppState state;
+  // Set if it is only allowed for a limited time.
+  uint32? expires_in_seconds;
+  // Whether many apps share this origin, so it can't be allowed for good.
+  bool is_shared;
+};
+
+// What chrome://permissions can do, in the browser process.
+interface PermissionsPageHandler {
+  // Every app that is allowed or blocked, or why they can't be listed.
+  ListApps() => (array<App>? apps, string error);
+
+  // These return an empty string, or why it failed.
+  AllowApp(string origin, bool for_limited_time) => (string error);
+  BlockApp(string origin) => (string error);
+  // The browser asks about the app again when it next tries to write.
+  RemoveApp(string origin) => (string error);
+};

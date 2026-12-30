@@ -6,9 +6,12 @@ import("//build/config/ui.gni")
 
 static_library("browser") {
   sources = [
+    "anttp_admin.cc",
     "anttp_admin.h",
     "anttp_admin_client.cc",
     "anttp_admin_client.h",
+    "anttp_admin_service.cc",
+    "anttp_admin_service.h",
     "anttp_content_browser.cc",
     "anttp_content_browser.h",
     "anttp_direct_network.cc",
@@ -24,13 +27,18 @@ static_library("browser") {
     "anttp_write_prompt.h",
     "anttp_write_prompter.cc",
     "anttp_write_prompter.h",
+    "webui/anttp_permissions_ui.cc",
+    "webui/anttp_permissions_ui.h",
   ]
   deps = [
     "//base",
+    "//components/anttp/browser/webui:mojo_bindings",
+    "//components/anttp/browser/webui/resources",
     "//components/anttp/common",
     "//components/prefs",
     "//components/proxy_config",
     "//content/public/browser",
+    "//content/public/common",
     "//mojo/public/cpp/bindings",
     "//net",
     "//services/cert_verifier/public/mojom",
@@ -38,6 +46,7 @@ static_library("browser") {
     "//services/network/public/mojom",
     "//third_party/blink/public/common",
     "//ui/base",
+    "//ui/webui",
     "//url",
   ]
   if (toolkit_views) {
@@ -56,6 +65,7 @@ source_set("unit_tests") {
   testonly = true
   sources = [
     "anttp_admin_client_unittest.cc",
+    "anttp_admin_unittest.cc",
     "anttp_transport_unittest.cc",
     "anttp_url_loader_factory_unittest.cc",
     "anttp_write_prompter_unittest.cc",

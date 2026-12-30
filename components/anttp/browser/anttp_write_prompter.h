@@ -5,12 +5,12 @@
 #ifndef COMPONENTS_ANTTP_BROWSER_ANTTP_WRITE_PROMPTER_H_
 #define COMPONENTS_ANTTP_BROWSER_ANTTP_WRITE_PROMPTER_H_
 
-#include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
+#include "base/memory/raw_ref.h"
 #include "base/memory/weak_ptr.h"
-#include "base/supports_user_data.h"
 #include "base/types/expected.h"
 #include "components/anttp/browser/anttp_admin.h"
 #include "components/anttp/browser/anttp_write_prompt.h"
@@ -19,22 +19,19 @@
 #include "url/origin.h"
 
 namespace content {
-class BrowserContext;
 class WebContents;
 }  // namespace content
 
 namespace anttp {
 
 // Decides whether to ask the user about an app that AntTP has refused, and
-// tells AntTP the answer. There is one for each profile.
-class AnttpWritePrompter : public base::SupportsUserData::Data {
+// tells AntTP the answer. Owned by the profile's AnttpAdminService.
+class AnttpWritePrompter {
  public:
-  static AnttpWritePrompter* GetOrCreate(content::BrowserContext* context);
-
-  explicit AnttpWritePrompter(std::unique_ptr<AnttpAdmin> admin);
+  explicit AnttpWritePrompter(AnttpAdmin& admin);
   AnttpWritePrompter(const AnttpWritePrompter&) = delete;
   AnttpWritePrompter& operator=(const AnttpWritePrompter&) = delete;
-  ~AnttpWritePrompter() override;
+  ~AnttpWritePrompter();
 
   // Notes when the user opens or reloads a page in this tab, after which its
   // app may ask again. Call when a tab starts to load an anttp:// page.
@@ -48,6 +45,10 @@ class AnttpWritePrompter : public base::SupportsUserData::Data {
   void OnPageChanged(content::WebContents* web_contents,
                      const url::Origin& page,
                      bool is_opened_by_user);
+
+  // Lets an app ask again, even if its prompt was dismissed. `origin` is as
+  // AntTP gives it.
+  void ForgetDismissal(std::string_view origin);
 
  private:
   // An app that is being asked about, or whose prompt was dismissed. No other
@@ -71,7 +72,7 @@ class AnttpWritePrompter : public base::SupportsUserData::Data {
                base::expected<AppSettings, AdminError> settings);
   void Finish(const url::Origin& app);
 
-  const std::unique_ptr<AnttpAdmin> admin_;
+  const raw_ref<AnttpAdmin> admin_;
   std::vector<Entry> active_;
   std::vector<Entry> dismissed_;
   base::WeakPtrFactory<AnttpWritePrompter> weak_factory_{this};
