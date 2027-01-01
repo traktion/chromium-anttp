@@ -93,7 +93,17 @@ AntTP proxy (by default `localhost:18888`), which serves Autonomi content.
   prompt that was dismissed, so that the browser asks again.
 
   `AnttpAdminService` holds a profile's connection to the admin API, for the
-  prompt and this page.
+  prompt, `chrome://permissions`, and `chrome://contacts`.
+
+* **Managing contacts.** `chrome://contacts` is a Lit WebUI page
+  (`browser/webui/contacts/`) backed by `AnttpContactsUI` and
+  `AnttpContactsCache`. Contacts are loaded when a profile starts and watched
+  via `GET /contacts?after=<revision>` so every open tab stays in sync and
+  other browser-process features can look up signers synchronously. Nicknames
+  are checked for exact and visually confusable lookalikes (`anttp_nickname_check.cc`),
+  claims are shown as untrusted plain text without links, and
+  `chrome://contacts/?identity=<address>` expands an existing contact or offers
+  to add an unknown one.
 
 ## Wiring
 
@@ -105,15 +115,17 @@ Behind the `enable_anttp` GN arg (default true). Embedder hooks in `//chrome`:
 | `chrome/common/chrome_content_client.cc` | `anttp::RegisterSchemes()` |
 | `chrome/browser/chrome_content_browser_client.cc` | factory hooks and `anttp::CreateRedirectInterceptor()` |
 | `chrome/browser/profiles/profile_io_data.cc` | `anttp::IsHandledProtocol()` |
-| `chrome/browser/browser_process_impl.cc` | `anttp::RegisterWebSafeScheme()` and `anttp::RegisterPermissionsPage()` |
+| `chrome/browser/browser_process_impl.cc` | `anttp::RegisterWebSafeScheme()`, `anttp::RegisterPermissionsPage()` and `anttp::RegisterContactsPage()` |
+| `chrome/browser/profiles/profile_impl.cc` | `anttp::StartContactsCache(this)` |
 | `chrome/browser/prefs/browser_prefs.cc` | `anttp::OverrideProfilePrefDefaults()` |
 | `chrome/renderer/chrome_content_renderer_client.cc` | `anttp::RegisterRendererSchemes()` |
 | `chrome/browser/ui/startup/bad_flags_prompt.cc` | `anttp::IsDefaultSwitchValue()` (no warning for anttp's own defaults) |
 | `chrome/browser/policy/chrome_browser_policy_connector.{h,cc}` | `anttp::CreatePolicyProvider()`, added last, plus an `anttp_policy_provider()` accessor |
 | `chrome/browser/policy/profile_policy_connector.cc` | adds `anttp_policy_provider()` to the profile's providers |
 
-The files of `chrome://permissions` are listed in `chrome/chrome_paks.gni`, which
-packs them, and `tools/gritsettings/resource_ids.spec`, which gives them IDs.
+The files of `chrome://permissions` and `chrome://contacts` are listed in
+`chrome/chrome_paks.gni`, which packs them, and
+`tools/gritsettings/resource_ids.spec`, which gives them IDs.
 
 One `//components/omnibox` change: `autocomplete_input.cc` treats long host
 labels as valid when `RejectNonCompliantHttpHosts` is disabled.

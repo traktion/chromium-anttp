@@ -1,0 +1,216 @@
+/* Copyright 2026 The Chromium Authors
+ * Use of this source code is governed by a BSD-style license that can be
+ * found in the LICENSE file. */
+
+/* #css_wrapper_metadata_start
+ * #type=style-lit
+ * #import=chrome://resources/cr_elements/cr_icons_lit.css.js
+ * #import=chrome://resources/cr_elements/cr_shared_style_lit.css.js
+ * #import=chrome://resources/cr_elements/cr_shared_vars.css.js
+ * #include=cr-icons-lit cr-shared-style-lit
+ * #css_wrapper_metadata_end */
+
+:host {
+  display: block;
+  margin-bottom: 10px;
+}
+
+.card {
+  background: var(--card-bg, var(--cr-card-background-color, #fff));
+  border: 1px solid var(--card-border, var(--cr-separator-color, rgba(0, 0, 0, 0.12)));
+  border-radius: 10px;
+  box-shadow: var(--cr-card-shadow);
+  overflow: hidden;
+}
+
+.card-header {
+  align-items: center;
+  cursor: pointer;
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+  padding: 12px 16px;
+}
+
+.card-header:hover {
+  background: var(--cr-hover-background-color);
+}
+
+.card-summary {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.card-title-row {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.nickname {
+  font-size: 15px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.nickname.unnamed {
+  color: var(--cr-secondary-text-color);
+  font-style: italic;
+}
+
+.identity-row {
+  align-items: center;
+  color: var(--cr-secondary-text-color);
+  display: inline-flex;
+  font-family: monospace;
+  font-size: 12px;
+  gap: 4px;
+}
+
+.badges {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.badge {
+  align-items: center;
+  border-radius: 12px;
+  display: inline-flex;
+  font-size: 12px;
+  font-weight: 500;
+  gap: 4px;
+  padding: 2px 10px;
+  white-space: nowrap;
+}
+
+.badge cr-icon {
+  --iron-icon-height: 14px;
+  --iron-icon-width: 14px;
+  height: 14px;
+  width: 14px;
+}
+
+.badge.state-known {
+  background: var(--badge-known-bg, #e6f4ea);
+  color: var(--badge-known-fg, #137333);
+}
+
+.badge.state-blocked {
+  background: var(--badge-blocked-bg, #fce8e6);
+  color: var(--badge-blocked-fg, #c5221f);
+}
+
+.badge.key-current {
+  background: var(--badge-neutral-bg, rgba(0, 0, 0, 0.06));
+  color: var(--badge-neutral-fg, var(--cr-secondary-text-color));
+}
+
+.badge.key-superseded,
+.badge.key-unresolved {
+  background: var(--badge-warn-bg, #fef7e0);
+  color: var(--badge-warn-fg, #b06000);
+}
+
+.badge.key-compromised {
+  background: var(--badge-blocked-bg, #fce8e6);
+  color: var(--badge-blocked-fg, #c5221f);
+}
+
+.card-controls {
+  align-items: center;
+  display: flex;
+  flex: none;
+  gap: 4px;
+}
+
+.card-details {
+  border-top: 1px solid var(--card-border, var(--cr-separator-color, rgba(0, 0, 0, 0.12)));
+  padding: 14px 16px 16px;
+}
+
+.details-grid {
+  display: grid;
+  gap: 10px 16px;
+  grid-template-columns: 140px 1fr;
+  margin: 0;
+}
+
+.details-grid dt {
+  color: var(--cr-secondary-text-color);
+  font-size: 12px;
+  font-weight: 500;
+  padding-top: 4px;
+}
+
+.details-grid dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.mono-field {
+  align-items: center;
+  display: inline-flex;
+  font-family: monospace;
+  font-size: 12px;
+  gap: 4px;
+  max-width: 100%;
+}
+
+.claims-header {
+  color: var(--cr-secondary-text-color);
+  font-size: 12px;
+  margin-bottom: 6px;
+}
+
+.claims-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.claims-list li {
+  font-size: 13px;
+  margin-bottom: 4px;
+  overflow-wrap: anywhere;
+}
+
+.claim-key {
+  color: var(--cr-secondary-text-color);
+  font-weight: 500;
+}
+
+.notes-text {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.muted {
+  color: var(--cr-secondary-text-color);
+}
+
+.detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+  margin-top: 16px;
+}
+
+.small-copy {
+  --cr-icon-button-icon-size: 16px;
+  --cr-icon-button-size: 26px;
+  margin: 0;
+}
+
+@media (max-width: 600px) {
+  .details-grid {
+    grid-template-columns: 1fr;
+  }
+}

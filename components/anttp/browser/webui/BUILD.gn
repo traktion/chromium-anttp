@@ -8,3 +8,8 @@ mojom("mojo_bindings") {
   sources = [ "anttp_permissions.mojom" ]
   webui_module_path = "/"
 }
+
+mojom("contacts_mojo_bindings") {
+  sources = [ "anttp_contacts.mojom" ]
+  webui_module_path = "/"
+}

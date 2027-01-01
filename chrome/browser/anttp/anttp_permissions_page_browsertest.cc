@@ -198,6 +198,11 @@ class AnttpPermissionsPageBrowserTest : public InProcessBrowserTest {
       response->set_code(net::HTTP_UNAUTHORIZED);
       return response;
     }
+    if (request.GetURL().path() != "/apps") {
+      response->set_code(net::HTTP_NOT_FOUND);
+      response->set_content(R"({"error": "not found"})");
+      return response;
+    }
 
     base::AutoLock lock(lock_);
     std::string origin;

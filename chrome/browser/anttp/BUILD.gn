@@ -10,6 +10,7 @@ source_set("browser_tests") {
   testonly = true
   defines = [ "HAS_OUT_OF_PROC_TEST_RUNNER" ]
   sources = [
+    "anttp_contacts_page_browsertest.cc",
     "anttp_omnibox_browsertest.cc",
     "anttp_permissions_page_browsertest.cc",
     "anttp_ports_browsertest.cc",

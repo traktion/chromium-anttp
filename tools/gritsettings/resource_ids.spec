@@ -1428,6 +1428,10 @@
     "META": {"sizes": {"includes": [50]}},
     "includes": [7505],
   },
+  "<(SHARED_INTERMEDIATE_DIR)/components/anttp/browser/webui/contacts/resources.grd": {
+    "META": {"sizes": {"includes": [20]}},
+    "includes": [7560],
+  },
   # END components/ section.
 
   # START ios/ section.

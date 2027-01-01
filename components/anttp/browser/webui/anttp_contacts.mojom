@@ -1,0 +1,99 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+module anttp.mojom;
+
+enum ContactState {
+  kKnown,
+  kBlocked,
+};
+
+enum KeyStatus {
+  kCurrent,
+  kSuperseded,
+  kCompromised,
+  kUnresolved,
+};
+
+enum ContactsConnectionState {
+  kLoading,
+  kConnected,
+  kUnavailable,
+  kUnauthorized,
+  kError,
+};
+
+struct Claim {
+  string key;
+  string value;
+};
+
+// An identity in AntTP's private contacts list. All text is untrusted.
+struct Contact {
+  string identity;
+  string? nickname;
+  ContactState state;
+  string? notes;
+  // Milliseconds since the Unix epoch (UTC).
+  double created_ms;
+  double updated_ms;
+  string public_key;
+  string head;
+  KeyStatus key_status;
+  array<Claim> claims;
+  double resolved_ms;
+};
+
+// Input to add a contact. `address` may be any document in its chain.
+struct NewContact {
+  string address;
+  string? nickname;
+  ContactState state;
+  string? notes;
+};
+
+// Partial update to an existing contact. Null fields stay as they are; empty
+// string for `notes` clears them.
+struct ContactUpdate {
+  string identity;
+  string? nickname;
+  ContactState? state;
+  string? notes;
+};
+
+struct FailedRefresh {
+  string identity;
+  string error;
+};
+
+struct NicknameMatch {
+  string identity;
+  string nickname;
+  bool is_exact;
+};
+
+// Pushed from the browser process to every open chrome://contacts tab.
+interface ContactsPage {
+  OnContactsUpdated(array<Contact> contacts,
+                    ContactsConnectionState state,
+                    string error);
+};
+
+// What chrome://contacts can do, in the browser process.
+interface ContactsPageHandler {
+  AddContact(NewContact contact)
+      => (Contact? contact, string error, string? existing_identity);
+  UpdateContact(ContactUpdate update) => (Contact? contact, string error);
+  RemoveContact(string identity) => (string error);
+  RefreshContact(string identity) => (Contact? contact, string error);
+  RefreshAllContacts() => (array<FailedRefresh> failed, string error);
+  CheckNickname(string nickname, string? exclude_identity)
+      => (array<NicknameMatch> matches);
+};
+
+// Binds a page's handler and registers it to receive live updates.
+interface ContactsPageHandlerFactory {
+  CreatePageHandler(pending_remote<ContactsPage> page,
+                    pending_receiver<ContactsPageHandler> handler);
+};

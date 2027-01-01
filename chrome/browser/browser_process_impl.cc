@@ -416,6 +416,7 @@ void BrowserProcessImpl::Init() {
 #if BUILDFLAG(ENABLE_ANTTP)
   anttp::RegisterWebSafeScheme();
   anttp::RegisterPermissionsPage();
+  anttp::RegisterContactsPage();
 #endif  // BUILDFLAG(ENABLE_ANTTP)
 
 #if BUILDFLAG(ENABLE_WEBUI_NTP)

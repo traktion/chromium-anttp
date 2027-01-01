@@ -125,6 +125,10 @@
 #include "chrome/common/chrome_switches.h"
 #include "chrome/common/pref_names.h"
 #include "chrome/common/url_constants.h"
+#include "components/anttp/buildflags.h"
+#if BUILDFLAG(ENABLE_ANTTP)
+#include "components/anttp/browser/anttp_content_browser.h"
+#endif
 #include "components/background_sync/background_sync_controller_impl.h"
 #include "components/bookmarks/browser/bookmark_model.h"
 #include "components/browser_sync/sync_to_signin_migration.h"
@@ -930,6 +934,12 @@ void ProfileImpl::DoFinalInit(CreateMode create_mode) {
   }
 
   NotifyProfileInitializationComplete();
+
+#if BUILDFLAG(ENABLE_ANTTP)
+  if (!IsSystemProfile()) {
+    anttp::StartContactsCache(this);
+  }
+#endif  // BUILDFLAG(ENABLE_ANTTP)
 
   RecordPrefValuesAfterProfileInitialization();
 

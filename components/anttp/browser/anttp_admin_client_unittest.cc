@@ -235,5 +235,174 @@ TEST(AnttpAdminClientConfigTest, FromCommandLine) {
   }
 }
 
+using ContactFuture = base::test::TestFuture<base::expected<Contact, AdminError>>;
+using ContactsFuture =
+    base::test::TestFuture<base::expected<ContactList, AdminError>>;
+using RefreshedFuture =
+    base::test::TestFuture<base::expected<RefreshedContacts, AdminError>>;
+
+constexpr char kContactsUrl[] = "http://127.0.0.1:18886/contacts";
+constexpr char kContactJson[] = R"({
+  "identity": "aaaa",
+  "nickname": "Alice",
+  "state": "known",
+  "notes": "Verified in person",
+  "created": "2026-12-30T15:00:00Z",
+  "updated": "2026-12-30T15:05:00Z",
+  "public_key": "pub1234",
+  "head": "bbbb",
+  "key_status": "current",
+  "claims": {"nickname": "alice-claimed", "website": "anttp://alice"},
+  "resolved": "2026-12-30T15:06:00Z"
+})";
+
+TEST_F(AnttpAdminClientTest, ListAndWatchContacts) {
+  network_.AddResponse(
+      kContactsUrl,
+      std::string(R"({"revision": 4, "contacts": [)") + kContactJson + "]}");
+  ContactsFuture list_future;
+  client_->ListContacts(list_future.GetCallback());
+  ASSERT_TRUE(list_future.Get().has_value());
+  EXPECT_EQ(4u, list_future.Get()->revision);
+  ASSERT_EQ(1u, list_future.Get()->contacts.size());
+  const Contact& c = list_future.Get()->contacts[0];
+  EXPECT_EQ("aaaa", c.identity);
+  EXPECT_EQ("Alice", c.nickname);
+  EXPECT_EQ(ContactState::kKnown, c.state);
+  EXPECT_EQ("Verified in person", c.notes);
+  EXPECT_EQ("pub1234", c.public_key);
+  EXPECT_EQ("bbbb", c.head);
+  EXPECT_EQ(KeyStatus::kCurrent, c.key_status);
+  EXPECT_EQ("alice-claimed", c.claims.at("nickname"));
+  EXPECT_EQ("anttp://alice", c.claims.at("website"));
+
+  constexpr char kWatchUrl[] = "http://127.0.0.1:18886/contacts?after=4";
+  network_.AddResponse(kWatchUrl, R"({"revision": 5, "contacts": []})");
+  ContactsFuture watch_future;
+  auto cancel = client_->WatchContacts(4, watch_future.GetCallback());
+  ASSERT_TRUE(watch_future.Get().has_value());
+  EXPECT_EQ(5u, watch_future.Get()->revision);
+  EXPECT_TRUE(watch_future.Get()->contacts.empty());
+}
+
+TEST_F(AnttpAdminClientTest, CancelWatchContacts) {
+  bool called = false;
+  {
+    auto cancel = client_->WatchContacts(
+        1, base::BindLambdaForTesting(
+               [&](base::expected<ContactList, AdminError>) { called = true; }));
+  }
+  task_environment_.RunUntilIdle();
+  EXPECT_FALSE(called);
+}
+
+TEST_F(AnttpAdminClientTest, AddUpdateRemoveAndRefreshContact) {
+  network_.AddResponse(kContactsUrl, kContactJson, net::HTTP_CREATED);
+  NewContact add;
+  add.address = "bbbb";
+  add.nickname = "Alice";
+  add.state = ContactState::kKnown;
+  add.notes = "Verified in person";
+  ContactFuture added;
+  client_->AddContact(std::move(add), added.GetCallback());
+  ASSERT_TRUE(added.Get().has_value());
+  EXPECT_EQ("aaaa", added.Get()->identity);
+  EXPECT_EQ("POST", requests_[0].method);
+  EXPECT_EQ(
+      R"({"address":"bbbb","nickname":"Alice","notes":"Verified in person","state":"known"})",
+      network::GetUploadData(requests_[0]));
+
+  network_.AddResponse(kContactsUrl, kContactJson, net::HTTP_OK);
+  ContactUpdate update;
+  update.identity = "aaaa";
+  update.state = ContactState::kBlocked;
+  update.notes = "";
+  ContactFuture updated;
+  client_->UpdateContact(std::move(update), updated.GetCallback());
+  ASSERT_TRUE(updated.Get().has_value());
+  EXPECT_EQ("PUT", requests_[1].method);
+  EXPECT_EQ(R"({"identity":"aaaa","notes":"","state":"blocked"})",
+            network::GetUploadData(requests_[1]));
+
+  constexpr char kOneUrl[] = "http://127.0.0.1:18886/contacts?identity=aaaa";
+  network_.AddResponse(kOneUrl, kContactJson, net::HTTP_OK);
+  ContactFuture got, removed;
+  client_->GetContact("aaaa", got.GetCallback());
+  ASSERT_TRUE(got.Get().has_value());
+  client_->RemoveContact("aaaa", removed.GetCallback());
+  ASSERT_TRUE(removed.Get().has_value());
+  EXPECT_EQ("GET", requests_[2].method);
+  EXPECT_EQ("DELETE", requests_[3].method);
+
+  constexpr char kRefreshOneUrl[] =
+      "http://127.0.0.1:18886/contacts/refresh?identity=aaaa";
+  network_.AddResponse(kRefreshOneUrl, kContactJson, net::HTTP_OK);
+  ContactFuture refreshed_one;
+  client_->RefreshContact("aaaa", refreshed_one.GetCallback());
+  ASSERT_TRUE(refreshed_one.Get().has_value());
+  EXPECT_EQ("POST", requests_[4].method);
+
+  constexpr char kRefreshAllUrl[] = "http://127.0.0.1:18886/contacts/refresh";
+  network_.AddResponse(
+      kRefreshAllUrl,
+      std::string(R"({"revision": 6, "contacts": [)") + kContactJson +
+          R"(], "failed": [{"identity": "cccc", "error": "offline"}]})");
+  RefreshedFuture refreshed_all;
+  client_->RefreshAllContacts(refreshed_all.GetCallback());
+  ASSERT_TRUE(refreshed_all.Get().has_value());
+  EXPECT_EQ(6u, refreshed_all.Get()->list.revision);
+  ASSERT_EQ(1u, refreshed_all.Get()->failed.size());
+  EXPECT_EQ("cccc", refreshed_all.Get()->failed[0].identity);
+  EXPECT_EQ("offline", refreshed_all.Get()->failed[0].error);
+}
+
+TEST_F(AnttpAdminClientTest, AddContactConflictIncludesIdentity) {
+  network_.AddResponse(
+      kContactsUrl,
+      R"({"error": "[aaaa] is already a contact", "identity": "aaaa"})",
+      net::HTTP_CONFLICT);
+  NewContact add;
+  add.address = "bbbb";
+  add.nickname = "Alice";
+  ContactFuture added;
+  client_->AddContact(std::move(add), added.GetCallback());
+  ASSERT_FALSE(added.Get().has_value());
+  EXPECT_EQ(AdminError::Kind::kRejected, added.Get().error().kind);
+  EXPECT_EQ("[aaaa] is already a contact", added.Get().error().message);
+  EXPECT_EQ("aaaa", added.Get().error().conflict_identity);
+}
+
+TEST_F(AnttpAdminClientTest, ParsesMillisecondTimestampsAndRejectsBadRevision) {
+  network_.AddResponse(
+      kContactsUrl,
+      R"({"revision": 1, "contacts": [{
+        "identity": "aaaa",
+        "nickname": "Alice",
+        "state": "known",
+        "created": "2026-12-30T15:00:00.123Z",
+        "updated": "2026-12-30T15:05:00.456Z",
+        "public_key": "pub1234",
+        "head": "aaaa",
+        "key_status": "current",
+        "claims": {},
+        "resolved": "2026-12-30T15:06:00.789Z"
+      }]})");
+  ContactsFuture ok_future;
+  client_->ListContacts(ok_future.GetCallback());
+  ASSERT_TRUE(ok_future.Get().has_value());
+  ASSERT_EQ(1u, ok_future.Get()->contacts.size());
+  EXPECT_GT(ok_future.Get()->contacts[0].updated,
+            ok_future.Get()->contacts[0].created);
+
+  for (const char* bad :
+       {R"({"revision": 1.5, "contacts": []})",
+        R"({"revision": -1, "contacts": []})"}) {
+    network_.AddResponse(kContactsUrl, bad);
+    ContactsFuture bad_future;
+    client_->ListContacts(bad_future.GetCallback());
+    EXPECT_FALSE(bad_future.Get().has_value()) << bad;
+  }
+}
+
 }  // namespace
 }  // namespace anttp
