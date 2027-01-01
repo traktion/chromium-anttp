@@ -34,6 +34,13 @@ void RegisterWebSafeScheme();
 // Call once at browser startup: adds chrome://permissions.
 void RegisterPermissionsPage();
 
+// Call once at browser startup: adds chrome://contacts.
+void RegisterContactsPage();
+
+// Call once when a profile finishes initializing: loads contacts from AntTP
+// and watches for changes in the background.
+void StartContactsCache(content::BrowserContext* browser_context);
+
 // True for anttp, so the embedder doesn't hand it to the OS.
 bool IsHandledProtocol(std::string_view scheme);
 

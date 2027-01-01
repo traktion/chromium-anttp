@@ -212,8 +212,14 @@ template("chrome_extra_paks") {
       "//ui/webui/resources",
     ]
     if (enable_anttp) {
-      sources += [ "$root_gen_dir/components/anttp_permissions_resources.pak" ]
-      deps += [ "//components/anttp/browser/webui/resources" ]
+      sources += [
+        "$root_gen_dir/components/anttp_contacts_resources.pak",
+        "$root_gen_dir/components/anttp_permissions_resources.pak",
+      ]
+      deps += [
+        "//components/anttp/browser/webui/contacts:resources",
+        "//components/anttp/browser/webui/resources",
+      ]
     }
     if (defined(invoker.deps)) {
       deps += invoker.deps

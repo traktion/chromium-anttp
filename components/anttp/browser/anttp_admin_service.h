@@ -9,6 +9,7 @@
 
 #include "base/supports_user_data.h"
 #include "components/anttp/browser/anttp_admin.h"
+#include "components/anttp/browser/anttp_contacts_cache.h"
 #include "components/anttp/browser/anttp_write_prompter.h"
 
 namespace content {
@@ -30,10 +31,12 @@ class AnttpAdminService : public base::SupportsUserData::Data {
 
   AnttpAdmin& admin() { return *admin_; }
   AnttpWritePrompter& prompter() { return prompter_; }
+  AnttpContactsCache& contacts() { return contacts_; }
 
  private:
   const std::unique_ptr<AnttpAdmin> admin_;
   AnttpWritePrompter prompter_{*admin_};
+  AnttpContactsCache contacts_{*admin_};
 };
 
 }  // namespace anttp

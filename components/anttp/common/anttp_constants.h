@@ -27,6 +27,9 @@ inline constexpr char kEnableAnttpSearchSwitch[] = "enable-anttp-search";
 // chrome://permissions, where the user manages which apps may write.
 inline constexpr char kPermissionsPageHost[] = "permissions";
 
+// chrome://contacts, where the user manages known and blocked identities.
+inline constexpr char kContactsPageHost[] = "contacts";
+
 // AntTP's private admin API: its port on 127.0.0.1, and the file AntTP writes
 // its token to. They are only needed if AntTP was told to use other ones.
 inline constexpr int kDefaultAdminPort = 18886;

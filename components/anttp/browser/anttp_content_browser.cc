@@ -14,6 +14,7 @@
 #include "components/anttp/browser/anttp_redirect_interceptor.h"
 #include "components/anttp/browser/anttp_url_loader_factory.h"
 #include "components/anttp/browser/anttp_write_prompter.h"
+#include "components/anttp/browser/webui/anttp_contacts_ui.h"
 #include "components/anttp/browser/webui/anttp_permissions_ui.h"
 #include "components/anttp/common/anttp_constants.h"
 #include "content/public/browser/browser_context.h"
@@ -151,6 +152,17 @@ void RegisterWebSafeScheme() {
 
 void RegisterPermissionsPage() {
   AnttpPermissionsUI::Register();
+}
+
+void RegisterContactsPage() {
+  AnttpContactsUI::Register();
+}
+
+void StartContactsCache(content::BrowserContext* browser_context) {
+  if (!browser_context) {
+    return;
+  }
+  AnttpAdminService::GetOrCreate(browser_context).contacts().Start();
 }
 
 bool IsHandledProtocol(std::string_view scheme) {

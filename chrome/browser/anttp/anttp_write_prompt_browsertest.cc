@@ -198,6 +198,11 @@ class AnttpWritePromptBrowserTest : public InProcessBrowserTest {
       response->set_code(net::HTTP_UNAUTHORIZED);
       return response;
     }
+    if (request.GetURL().path() != "/apps") {
+      response->set_code(net::HTTP_NOT_FOUND);
+      response->set_content(R"({"error": "not found"})");
+      return response;
+    }
     base::AutoLock lock(lock_);
     admin_requests_.push_back(std::string(base::TrimWhitespaceASCII(
         base::StrCat({request.method_string, " ", request.relative_url, " ",
