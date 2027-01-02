@@ -165,6 +165,8 @@ ts_library("build_ts") {
     "//chrome/test/data/webui/tab_search:build_ts",
     "//chrome/test/data/webui/webui_toolbar:build_ts",
     "//components/anttp/browser/webui/contacts:build_ts",
+    "//components/anttp/browser/webui/resources:build_ts",
+    "//components/anttp/browser/webui/shared:build_ts",
     "//components/commerce/core/internals/resources:build_ts",
     "//components/download/resources/download_internals:build_ts",
     "//components/neterror/resources:build_ts",

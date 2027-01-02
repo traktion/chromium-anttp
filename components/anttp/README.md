@@ -84,13 +84,16 @@ AntTP proxy (by default `localhost:18888`), which serves Autonomi content.
   can't bring it back by reloading itself or by leaving. Another app that is
   opened in the tab can still ask.
 
-* **Managing apps.** `chrome://permissions` lists the apps that are allowed or
-  blocked, and can allow, block or remove them. The page
-  (`browser/webui/`) talks to `AnttpPermissionsUI` in the browser process over
-  Mojo, which calls the admin API. The page never gets the token, and web pages
-  can't open or frame it. It refreshes every few seconds while it is visible,
-  as permissions run out and AntTP can restart. Removing an app also undoes a
-  prompt that was dismissed, so that the browser asks again.
+* **Managing apps.** `chrome://permissions` is a Lit WebUI page
+  (`browser/webui/resources/`) that lists the apps that are allowed or
+  blocked, lets you filter by state or origin, and can allow, block or remove
+  them. It shares its Chromium `cr_elements` styling and page assets
+  (`browser/webui/shared/`) with `chrome://contacts`. The page talks to
+  `AnttpPermissionsUI` in the browser process over Mojo, which calls the admin
+  API. The page never gets the token, and web pages can't open or frame it. It
+  refreshes every few seconds while it is visible, as permissions run out and
+  AntTP can restart. Removing an app also undoes a prompt that was dismissed,
+  so that the browser asks again.
 
   `AnttpAdminService` holds a profile's connection to the admin API, for the
   prompt, `chrome://permissions`, and `chrome://contacts`.

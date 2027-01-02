@@ -125,13 +125,18 @@ class AnttpPermissionsPageBrowserTest : public InProcessBrowserTest {
 
   // Each app as "origin|state|button,button", one on each line.
   std::string Rows() {
-    return content::EvalJs(web_contents(), R"(
-        [...document.querySelectorAll('#apps li')].map(row => [
+    return content::EvalJs(web_contents(), R"((() => {
+        const root = document.querySelector('permissions-app')?.shadowRoot;
+        if (!root) {
+          return '';
+        }
+        return [...root.querySelectorAll('#apps li')].map(row => [
           row.querySelector('.origin').textContent.trim(),
-          row.querySelector('.state').textContent,
-          [...row.querySelectorAll('button')].filter(b => !b.hidden)
+          row.querySelector('.state').textContent.trim(),
+          [...row.querySelectorAll('cr-button')].filter(b => !b.hidden)
               .map(b => b.className).join(','),
-        ].join('|')).join('\n'))")
+        ].join('|')).join('\n');
+      })())")
         .ExtractString();
   }
 
@@ -142,22 +147,28 @@ class AnttpPermissionsPageBrowserTest : public InProcessBrowserTest {
   }
 
   std::string Error() {
-    return content::EvalJs(web_contents(),
-                           "const e = document.querySelector('#error');"
-                           "e.hidden ? '' : e.textContent")
+    return content::EvalJs(web_contents(), R"((() => {
+        const e = document.querySelector('permissions-app')?.shadowRoot
+            ?.querySelector('#error');
+        return e ? e.textContent.trim() : '';
+      })())")
         .ExtractString();
   }
 
   bool IsEmptyTextShown() {
-    return content::EvalJs(web_contents(),
-                           "!document.querySelector('#empty').hidden")
+    return content::EvalJs(web_contents(), R"((() => {
+        return Boolean(document.querySelector('permissions-app')?.shadowRoot
+            ?.querySelector('#empty'));
+      })())")
         .ExtractBool();
   }
 
   void Click(std::string_view button) {
     ASSERT_TRUE(content::ExecJs(
-        web_contents(), base::StrCat({"document.querySelector('#apps li .",
-                                      button, "').click()"})));
+        web_contents(),
+        base::StrCat({"document.querySelector('permissions-app').shadowRoot"
+                      ".querySelector('#apps li .",
+                      button, "').click()"})));
   }
 
   net::EmbeddedTestServer admin_server_;
@@ -357,6 +368,68 @@ IN_PROC_BROWSER_TEST_F(AnttpPermissionsPageBrowserTest, RemovedAppAsksAgain) {
   write_and_dismiss(app);
 }
 
+IN_PROC_BROWSER_TEST_F(AnttpPermissionsPageBrowserTest, FiltersApps) {
+  SetApp("anttp://alpha", {"allowed"});
+  SetApp("anttp://beta", {"blocked"});
+  OpenPage();
+  WaitForRows(
+      "anttp://alpha|Allowed|allow-limited,block,remove\n"
+      "anttp://beta|Blocked|allow,allow-limited,remove");
+
+  ASSERT_TRUE(content::ExecJs(web_contents(), R"(
+      document.querySelector('permissions-app').shadowRoot
+          .querySelector('#filter-allowed').click();)"));
+  WaitForRows("anttp://alpha|Allowed|allow-limited,block,remove");
+
+  ASSERT_TRUE(content::ExecJs(web_contents(), R"(
+      document.querySelector('permissions-app').shadowRoot
+          .querySelector('#filter-blocked').click();)"));
+  WaitForRows("anttp://beta|Blocked|allow,allow-limited,remove");
+
+  ASSERT_TRUE(content::ExecJs(web_contents(), R"(
+      document.querySelector('permissions-app').shadowRoot
+          .querySelector('#filter-all').click();)"));
+  WaitForRows(
+      "anttp://alpha|Allowed|allow-limited,block,remove\n"
+      "anttp://beta|Blocked|allow,allow-limited,remove");
+
+  ASSERT_TRUE(content::ExecJs(web_contents(), R"(
+      document.querySelector('permissions-app').shadowRoot
+          .querySelector('cr-toolbar')
+          .dispatchEvent(new CustomEvent('search-changed', {detail: 'alpha'}));)"));
+  WaitForRows("anttp://alpha|Allowed|allow-limited,block,remove");
+
+  ASSERT_TRUE(content::ExecJs(web_contents(), R"(
+      document.querySelector('permissions-app').shadowRoot
+          .querySelector('cr-toolbar')
+          .dispatchEvent(new CustomEvent('search-changed', {detail: 'zzz'}));)"));
+  WaitForRows("");
+  EXPECT_EQ(true, content::EvalJs(web_contents(), R"(
+      Boolean(document.querySelector('permissions-app').shadowRoot
+          .querySelector('#no-matches')))"));
+}
+
+IN_PROC_BROWSER_TEST_F(AnttpPermissionsPageBrowserTest,
+                       UsesSharedWebUIComponentsAndAssets) {
+  SetApp(kApp, {"allowed"});
+  OpenPage();
+  WaitForRows("anttp://my-app|Allowed|allow-limited,block,remove");
+  EXPECT_EQ(true, content::EvalJs(web_contents(), R"((() => {
+      const app = document.querySelector('permissions-app');
+      const root = app?.shadowRoot;
+      if (!root) {
+        return false;
+      }
+      const hasSharedLink = Boolean(
+          document.querySelector('link[href="/shared/anttp/page.css"]'));
+      const hasToolbar = Boolean(root.querySelector('cr-toolbar'));
+      const hasCard = Boolean(root.querySelector('#apps li.card'));
+      const hasBadge = Boolean(root.querySelector('.badge.positive cr-icon'));
+      const hasCrButton = Boolean(root.querySelector('#apps li cr-button'));
+      return hasSharedLink && hasToolbar && hasCard && hasBadge && hasCrButton;
+    })())"));
+}
+
 IN_PROC_BROWSER_TEST_F(AnttpPermissionsPageBrowserTest, WebPagesCannotOpenIt) {
   ASSERT_TRUE(content::NavigateToURL(web_contents(), GURL(kApp)));
   // In a frame.
@@ -390,8 +463,11 @@ IN_PROC_BROWSER_TEST_F(AnttpPermissionsPageBrowserTest, TokenIsNotInPage) {
   OpenPage();
   WaitForRows("anttp://my-app|Allowed|allow-limited,block,remove");
   EXPECT_EQ(false, content::EvalJs(web_contents(), R"((async () => {
-      const urls = ['', 'permissions.js', 'anttp_permissions.mojom-webui.js']
-          .map(file => 'chrome://permissions/' + file);
+      const urls = [
+        '', 'app.js', 'app.html.js', 'app.css.js',
+        'shared/anttp/page.css', 'shared/anttp/shared_style.css.js',
+        'anttp_permissions.mojom-webui.js',
+      ].map(file => 'chrome://permissions/' + file);
       // fetch() doesn't support chrome://.
       const load = url => new Promise((resolve, reject) => {
         const request = new XMLHttpRequest();
@@ -407,7 +483,12 @@ IN_PROC_BROWSER_TEST_F(AnttpPermissionsPageBrowserTest, TokenIsNotInPage) {
       const {PermissionsPageHandler} = await import(
           'chrome://permissions/anttp_permissions.mojom-webui.js');
       const answer = await PermissionsPageHandler.getRemote().listApps();
-      texts.push(JSON.stringify(answer), document.documentElement.outerHTML);
+      const shadowHtml =
+          document.querySelector('permissions-app')?.shadowRoot?.innerHTML ||
+          '';
+      texts.push(
+          JSON.stringify(answer), document.documentElement.outerHTML,
+          shadowHtml);
       return texts.some(t => t.includes('secret-token'));
     })())"));
 }

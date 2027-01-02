@@ -42,6 +42,7 @@ static_library("browser") {
     "//components/anttp/browser/webui:mojo_bindings",
     "//components/anttp/browser/webui/contacts:resources",
     "//components/anttp/browser/webui/resources",
+    "//components/anttp/browser/webui/shared:resources",
     "//components/anttp/common",
     "//components/prefs",
     "//components/proxy_config",
