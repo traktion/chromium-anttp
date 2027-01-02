@@ -582,10 +582,6 @@
     "META": {"sizes": {"includes": [10]}},
     "includes": [4170],
   },
-  "<(SHARED_INTERMEDIATE_DIR)/components/anttp/browser/webui/resources/resources.grd": {
-    "META": {"sizes": {"includes": [10]}},
-    "includes": [4175],
-  },
   "<(SHARED_INTERMEDIATE_DIR)/chrome/browser/resources/lens/overlay/resources.grd": {
     "META": {"sizes": {"includes": [90]}},
     "includes": [4180],
@@ -1431,6 +1427,14 @@
   "<(SHARED_INTERMEDIATE_DIR)/components/anttp/browser/webui/contacts/resources.grd": {
     "META": {"sizes": {"includes": [20]}},
     "includes": [7560],
+  },
+  "<(SHARED_INTERMEDIATE_DIR)/components/anttp/browser/webui/resources/resources.grd": {
+    "META": {"sizes": {"includes": [20]}},
+    "includes": [7580],
+  },
+  "<(SHARED_INTERMEDIATE_DIR)/components/anttp/browser/webui/shared/resources.grd": {
+    "META": {"sizes": {"includes": [10]}},
+    "includes": [7600],
   },
   # END components/ section.
 

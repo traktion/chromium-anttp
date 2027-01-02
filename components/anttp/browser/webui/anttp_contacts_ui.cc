@@ -17,6 +17,8 @@
 #include "components/anttp/common/anttp_constants.h"
 #include "components/grit/anttp_contacts_resources.h"
 #include "components/grit/anttp_contacts_resources_map.h"
+#include "components/grit/anttp_webui_shared_resources.h"
+#include "components/grit/anttp_webui_shared_resources_map.h"
 #include "content/public/browser/browser_context.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_ui.h"
@@ -156,6 +158,7 @@ AnttpContactsUI::AnttpContactsUI(content::WebUI* web_ui)
       web_ui->GetWebContents()->GetBrowserContext(), kContactsPageHost);
   webui::SetupWebUIDataSource(source, kAnttpContactsResources,
                               IDR_ANTTP_CONTACTS_CONTACTS_HTML);
+  source->AddResourcePaths(kAnttpWebuiSharedResources);
 }
 
 AnttpContactsUI::~AnttpContactsUI() = default;
